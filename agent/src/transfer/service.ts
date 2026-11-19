@@ -1,0 +1,447 @@
+/**
+ * File transfer in the agent (docs/file-transfer.md): the file.* link methods, offers from the
+ * computer, the HTTPS transfer port, and the timers that end transfers nobody finishes. The link
+ * carries control messages only; bytes go over the transfer port, pinned and token-authorised.
+ */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { AgentError, badRequest, rateLimited } from '../errors';
+import type { TransferLabel } from '../events';
+import {
+  DEFAULT_TRANSFER_CHUNK_SIZE,
+  type FileEndpoint,
+  type FileEventMessage,
+  type FileMethods,
+  type FileTicket,
+  type Platform,
+} from '../protocol';
+import { RateLimiter, type RateLimit } from '../rateLimit';
+import { loadOrCreateIdentity, type TlsIdentity } from './cert';
+import { CLEANUP_INTERVAL_MS, removeStaleParts, STALE_PART_MS } from './cleanup';
+import { TransferHttpsServer } from './httpsServer';
+import { InvalidNameError, sanitizeName } from './names';
+import { ProgressReporter, type TransferProgress } from './progress';
+import { markReceived } from './quarantine';
+import {
+  chunkCount,
+  doneBytes,
+  isValidChunkSize,
+  newTransferId,
+  partFileFor,
+  preallocatePart,
+  TRANSFER_ID,
+  TransferStore,
+  type DownloadRecord,
+  type TransferRecord,
+  type UploadRecord,
+} from './records';
+import { TransferRoutes, type TransferFaults } from './routes';
+import { checkSpace, freeBytesOnDisk } from './space';
+import { TokenStore, type TokenTimes } from './tokens';
+
+/** An offer, or an upload, that no request ever started ends after this. */
+export const UNSTARTED_TTL_MS = 10 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 60 * 1000;
+/** No single file over 1 TiB: a typo in a size, not a real file. */
+export const MAX_FILE_SIZE = 2 ** 40;
+/** A name longer than this is not a file name. Sanitizing cuts it to 240 bytes anyway. */
+const MAX_RAW_NAME_LENGTH = 4096;
+/** Open transfers per device; it finishes or cancels some before starting more. */
+export const MAX_OPEN_TRANSFERS_PER_DEVICE = 16;
+/** Offers waiting for one device. */
+export const MAX_OFFERS_PER_DEVICE = 64;
+/** file.* requests per device: a phone resuming several transfers asks for a few tokens at once. */
+export const FILE_REQUEST_RATE: RateLimit = { burst: 64, refillMs: 250 };
+
+/** How server.ts reaches a device's sessions. */
+export interface FileLinkPort {
+  sendTo(deviceId: string, message: FileEventMessage): void;
+  connected(): Set<string>;
+}
+
+/** What server.ts calls. */
+export interface FileLinkHandler {
+  bind(port: FileLinkPort): void;
+  /** A file.* method from a signed-in device. Throws AgentError. */
+  handleLink(deviceId: string, method: string, params: Record<string, unknown>): Promise<unknown>;
+  /** A device signed in: it gets the offers still waiting for it. */
+  deviceSignedIn(deviceId: string): void;
+  /** A device was unpaired: its offers and transfers end, and its transfer connections close. */
+  deviceUnpaired(deviceId: string): void;
+}
+
+export interface FileTransfersDeps {
+  /** The agent home: the TLS identity and the transfer records live there. */
+  home: string;
+  /** The transfer port to listen on (0 for any free one). */
+  port: number;
+  /** Where uploads go, read on each offer. */
+  receiveDir: () => string;
+  isPaired: (deviceId: string) => boolean;
+  /** A device's name, for log lines. */
+  deviceName: (deviceId: string) => string;
+  platform: Platform;
+  log: (line: string) => void;
+  emit: (event: ({ type: 'transfer.progress' } & TransferProgress & TransferLabel) | ({ type: 'transfer.ended'; outcome: 'done' | 'cancelled' | 'expired'; savedPath?: string } & TransferLabel)) => void;
+  /** Defaults to 0.0.0.0 (tests pass 127.0.0.1). */
+  host?: string;
+  now?: () => number;
+  tokenTimes?: TokenTimes;
+  /** Test-only faults on the transfer port. */
+  faults?: TransferFaults;
+  /** Marks a received file as downloaded (quarantine.ts). Tests stub it. */
+  markReceived?: (file: string) => Promise<void>;
+  freeBytes?: (folder: string) => Promise<number>;
+}
+
+/** A file the computer put up for a device (file.offered), until the device pulls or declines it. */
+interface Offer {
+  offerId: string;
+  deviceId: string;
+  sourcePath: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+  createdAt: number;
+}
+
+type Params = Record<string, unknown>;
+
+const labelOf = (record: TransferRecord): TransferLabel => ({ transferId: record.id, deviceId: record.deviceId, direction: record.direction, name: record.name });
+
+function errorCode(err: unknown): string {
+  return (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'error';
+}
+
+export class FileTransfers implements FileLinkHandler {
+  private readonly tokens: TokenStore;
+  private readonly transfers: TransferStore;
+  private readonly routes: TransferRoutes;
+  private readonly server: TransferHttpsServer;
+  private readonly progress: ProgressReporter<TransferLabel>;
+  private readonly offers = new Map<string, Offer>();
+  private readonly limiters = new Map<string, RateLimiter>();
+  private readonly now: () => number;
+  private link: FileLinkPort = { sendTo: () => {}, connected: () => new Set() };
+  /** Offers run one at a time, so two can't both pass the free-space check on the same bytes. */
+  private offerQueue: Promise<unknown> = Promise.resolve();
+  private timers: NodeJS.Timeout[] = [];
+  private boundPort = 0;
+
+  private constructor(
+    private readonly deps: FileTransfersDeps,
+    private readonly identity: TlsIdentity,
+  ) {
+    this.now = deps.now ?? Date.now;
+    this.tokens = new TokenStore(deps.tokenTimes, this.now);
+    this.transfers = new TransferStore(deps.home, (file) => deps.log(`File transfer: dropped an unreadable transfer record (${file}).`));
+    this.progress = new ProgressReporter((progress, label) => deps.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
+    this.routes = new TransferRoutes({
+      tokens: this.tokens,
+      transfers: this.transfers,
+      faults: deps.faults ?? {},
+      now: this.now,
+      isPaired: deps.isPaired,
+      claimConnection: (key, deviceId) => this.server.limits.claim(key, deviceId),
+      progress: {
+        set: (record, bytesDone) => this.progress.set(record.id, bytesDone, record.size, labelOf(record)),
+        add: (record, bytes) => {
+          if (!this.progress.has(record.id)) this.progress.set(record.id, doneBytes(record), record.size, labelOf(record));
+          this.progress.add(record.id, bytes);
+        },
+      },
+      uploaded: (record, savedAs) => this.uploaded(record, savedAs),
+      downloaded: (record) => this.ended(record, 'done'),
+      log: deps.log,
+    });
+    this.server = new TransferHttpsServer(identity, this.routes.handler, this.now);
+  }
+
+  /**
+   * Makes or loads the TLS identity, loads the open transfers, and listens on the transfer port.
+   * Throws when the port is taken (TransferPortInUseError) or the identity can't be used.
+   */
+  static async start(deps: FileTransfersDeps): Promise<FileTransfers> {
+    const transfers = new FileTransfers(deps, loadOrCreateIdentity(deps.home));
+    transfers.boundPort = await transfers.server.listen(deps.port, deps.host);
+    transfers.timers = [
+      setInterval(() => transfers.sweep(), SWEEP_INTERVAL_MS),
+      setInterval(() => void transfers.cleanUp(), CLEANUP_INTERVAL_MS),
+    ];
+    for (const timer of transfers.timers) timer.unref();
+    void transfers.cleanUp();
+    return transfers;
+  }
+
+  get port(): number {
+    return this.boundPort;
+  }
+
+  get endpoint(): FileEndpoint {
+    return { port: this.boundPort, spkiSha256: this.identity.spkiSha256 };
+  }
+
+  async stop(): Promise<void> {
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers = [];
+    await this.server.close();
+    for (const record of this.transfers.all()) await this.routes.closePart(record.id);
+  }
+
+  bind(port: FileLinkPort): void {
+    this.link = port;
+  }
+
+  async handleLink(deviceId: string, method: string, params: Params): Promise<unknown> {
+    if (!this.limiterFor(deviceId).tryTake()) throw rateLimited('This device is sending file requests too fast. Wait a moment and try again.');
+    switch (method as keyof FileMethods) {
+      case 'file.offer':
+        return this.serialized(() => this.offerUpload(deviceId, params));
+      case 'file.pull':
+        return this.pull(deviceId, params);
+      case 'file.token':
+        return this.newToken(deviceId, params);
+      case 'file.cancel':
+        return this.cancel(deviceId, params);
+      default:
+        throw badRequest(`"${method}" is not a method this agent knows. Update the AuthDeck agent on the computer.`);
+    }
+  }
+
+  deviceSignedIn(deviceId: string): void {
+    for (const offer of this.offers.values()) if (offer.deviceId === deviceId) this.sendOffer(offer);
+  }
+
+  deviceUnpaired(deviceId: string): void {
+    for (const [offerId, offer] of this.offers) if (offer.deviceId === deviceId) this.offers.delete(offerId);
+    this.tokens.revokeDevice(deviceId);
+    this.server.limits.closeDevice(deviceId);
+    for (const record of this.transfers.all()) {
+      if (record.deviceId === deviceId) void this.endTransfer(record, 'cancelled');
+    }
+    this.limiters.delete(deviceId);
+  }
+
+  /**
+   * Puts a file on this computer up for a paired device: it gets `file.offered` now if it is
+   * connected, or when it next signs in, for 10 minutes. The device pulls it with `file.pull`.
+   */
+  async offerToDevice(deviceId: string, sourcePath: string): Promise<{ offerId: string; name: string; size: number }> {
+    if (!this.deps.isPaired(deviceId)) throw new Error('That device is not paired with this computer. Pair it again, then send the file.');
+    const resolved = path.resolve(sourcePath);
+    const stats = await fsp.stat(resolved).catch(() => null);
+    if (!stats?.isFile()) throw new Error(`${path.basename(resolved)} is not a file that can be read. Pick a file, not a folder.`);
+    if (stats.size > MAX_FILE_SIZE) throw new Error(`${path.basename(resolved)} is over 1 TiB, which is more than AuthDeck sends.`);
+    await fsp.access(resolved, fs.constants.R_OK).catch(() => {
+      throw new Error(`AuthDeck Agent can't read ${path.basename(resolved)}. Check its permissions.`);
+    });
+    const waiting = [...this.offers.values()].filter((offer) => offer.deviceId === deviceId).length;
+    if (waiting >= MAX_OFFERS_PER_DEVICE) throw new Error(`${MAX_OFFERS_PER_DEVICE} files are already waiting for that device. Wait for it to take them.`);
+    const offer: Offer = {
+      offerId: newTransferId(),
+      deviceId,
+      sourcePath: resolved,
+      name: sanitizeName(path.basename(resolved)),
+      size: stats.size,
+      mtimeMs: stats.mtimeMs,
+      createdAt: this.now(),
+    };
+    this.offers.set(offer.offerId, offer);
+    this.deps.log(`File transfer: offered "${offer.name}" (${offer.size} bytes) to ${this.deps.deviceName(deviceId)}.`);
+    if (this.link.connected().has(deviceId)) this.sendOffer(offer);
+    return { offerId: offer.offerId, name: offer.name, size: offer.size };
+  }
+
+  /** Ends offers and transfers nobody started, and forgets dead tokens. Runs every minute. */
+  sweep(): void {
+    const now = this.now();
+    this.tokens.sweep();
+    for (const [offerId, offer] of this.offers) if (now - offer.createdAt >= UNSTARTED_TTL_MS) this.offers.delete(offerId);
+    for (const record of this.transfers.all()) {
+      if (record.startedAt === null && now - record.createdAt >= UNSTARTED_TTL_MS) void this.endTransfer(record, 'expired');
+    }
+  }
+
+  /** Ends transfers idle for a week and deletes `.part` files idle for a week. At start-up and daily. */
+  async cleanUp(): Promise<void> {
+    const now = this.now();
+    try {
+      for (const record of this.transfers.all()) {
+        if (now - record.activeAt >= STALE_PART_MS) await this.endTransfer(record, 'expired');
+      }
+      const uploads = this.transfers.all().filter((record): record is UploadRecord => record.direction === 'upload');
+      const keep = new Set(uploads.map((record) => record.partFile));
+      const folders = new Set([this.deps.receiveDir(), ...uploads.map((record) => record.receiveDir)]);
+      let removed = 0;
+      for (const folder of folders) removed += await removeStaleParts(folder, now, keep);
+      if (removed > 0) this.deps.log(`File transfer: deleted ${removed} unfinished file${removed === 1 ? '' : 's'} idle for a week.`);
+    } catch (err) {
+      this.deps.log(`File transfer: clean-up failed (${errorCode(err)}); it runs again tomorrow.`);
+    }
+  }
+
+  // Link methods ----------------------------------------------------------------------------------
+
+  private serialized<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.offerQueue.then(task, task);
+    this.offerQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private ticket(record: TransferRecord): FileTicket {
+    return { ...this.endpoint, transferId: record.id, token: this.tokens.issue({ transferId: record.id, deviceId: record.deviceId }) };
+  }
+
+  private chunkSizeFrom(params: Params): number {
+    const chunkSize = params.chunkSize ?? DEFAULT_TRANSFER_CHUNK_SIZE;
+    if (!isValidChunkSize(chunkSize)) throw badRequest('"chunkSize" must be a whole number of bytes from 1 MiB to 64 MiB.');
+    return chunkSize;
+  }
+
+  private async offerUpload(deviceId: string, params: Params): Promise<FileMethods['file.offer']['result']> {
+    const { name, size } = params;
+    if (typeof name !== 'string' || name.length > MAX_RAW_NAME_LENGTH) throw badRequest('"name" must be the file\'s name.');
+    if (!Number.isSafeInteger(size) || (size as number) < 0 || (size as number) > MAX_FILE_SIZE) throw badRequest('"size" must be a whole number of bytes, up to 1 TiB.');
+    const chunkSize = this.chunkSizeFrom(params);
+    const open = this.transfers.all().filter((record) => record.deviceId === deviceId).length;
+    if (open >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw rateLimited(`This device already has ${MAX_OPEN_TRANSFERS_PER_DEVICE} transfers open. Finish or cancel some first.`);
+    let safeName: string;
+    try {
+      safeName = sanitizeName(name);
+    } catch (err) {
+      if (err instanceof InvalidNameError) throw badRequest(err.message);
+      throw err;
+    }
+    const receiveDir = this.deps.receiveDir();
+    try {
+      await fsp.mkdir(receiveDir, { recursive: true });
+    } catch (err) {
+      this.deps.log(`File transfer: could not make the receive folder (${errorCode(err)}).`);
+      throw new AgentError('failed', 'The computer could not open the folder for received files.', 'Pick another folder under "Save received files to" in AuthDeck Agent.');
+    }
+    const space = checkSpace(size as number, await (this.deps.freeBytes ?? freeBytesOnDisk)(receiveDir), this.transfers.all());
+    if (!space.ok) {
+      this.deps.log(`File transfer: refused "${safeName}" from ${this.deps.deviceName(deviceId)}: not enough free space.`);
+      return { ...this.endpoint, refused: 'insufficient_space', needed: space.needed, free: space.free };
+    }
+    const id = newTransferId();
+    const partFile = partFileFor(receiveDir, id);
+    await preallocatePart(partFile, size as number);
+    const now = this.now();
+    const record: UploadRecord = {
+      id,
+      direction: 'upload',
+      deviceId,
+      name: safeName,
+      size: size as number,
+      chunkSize,
+      chunkSha256: new Array<string | null>(chunkCount(size as number, chunkSize)).fill(null),
+      createdAt: now,
+      startedAt: null,
+      activeAt: now,
+      receiveDir,
+      partFile,
+    };
+    await this.transfers.add(record);
+    this.deps.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
+    return { ...this.ticket(record), name: safeName, size: record.size, chunkSize };
+  }
+
+  private async pull(deviceId: string, params: Params): Promise<FileMethods['file.pull']['result']> {
+    const offer = typeof params.offerId === 'string' ? this.offers.get(params.offerId) : undefined;
+    if (!offer || offer.deviceId !== deviceId) throw new AgentError('not_found', 'That file is no longer offered.', 'Send it again from the computer.');
+    const chunkSize = this.chunkSizeFrom(params);
+    const open = this.transfers.all().filter((record) => record.deviceId === deviceId).length;
+    if (open >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw rateLimited(`This device already has ${MAX_OPEN_TRANSFERS_PER_DEVICE} transfers open. Finish or cancel some first.`);
+    this.offers.delete(offer.offerId);
+    const stats = await fsp.stat(offer.sourcePath).catch(() => null);
+    if (!stats || stats.size !== offer.size || stats.mtimeMs !== offer.mtimeMs) {
+      throw new AgentError('not_found', 'The file changed or moved on the computer since it was offered.', 'Send it again from the computer.');
+    }
+    const now = this.now();
+    const record: DownloadRecord = {
+      id: newTransferId(),
+      direction: 'download',
+      deviceId,
+      name: offer.name,
+      size: offer.size,
+      chunkSize,
+      chunkSha256: new Array<string | null>(chunkCount(offer.size, chunkSize)).fill(null),
+      createdAt: now,
+      startedAt: null,
+      activeAt: now,
+      sourcePath: offer.sourcePath,
+      sourceMtimeMs: offer.mtimeMs,
+    };
+    await this.transfers.add(record);
+    return { ...this.ticket(record), name: record.name, size: record.size, chunkSize };
+  }
+
+  private newToken(deviceId: string, params: Params): FileTicket {
+    const record = typeof params.transferId === 'string' ? this.transfers.get(params.transferId) : undefined;
+    // Another device's transfer looks the same as none at all.
+    if (!record || record.deviceId !== deviceId) throw new AgentError('not_found', 'The computer has no such transfer.', 'Start the transfer again.');
+    record.activeAt = this.now();
+    return this.ticket(record);
+  }
+
+  /** Idempotent: an unknown id, or another device's, is left alone and answered the same way. */
+  private async cancel(deviceId: string, params: Params): Promise<FileEndpoint> {
+    const { transferId, offerId } = params;
+    if (typeof transferId === 'string' && TRANSFER_ID.test(transferId)) {
+      const record = this.transfers.get(transferId);
+      if (record?.deviceId === deviceId) await this.endTransfer(record, 'cancelled');
+    } else if (typeof offerId === 'string' && TRANSFER_ID.test(offerId)) {
+      if (this.offers.get(offerId)?.deviceId === deviceId) this.offers.delete(offerId);
+    } else {
+      throw badRequest('Send the "transferId" to cancel, or the "offerId" to decline.');
+    }
+    return this.endpoint;
+  }
+
+  // Endings ---------------------------------------------------------------------------------------
+
+  private sendOffer(offer: Offer): void {
+    this.link.sendTo(offer.deviceId, { event: 'file.offered', data: { offerId: offer.offerId, name: offer.name, size: offer.size } });
+  }
+
+  private limiterFor(deviceId: string): RateLimiter {
+    let limiter = this.limiters.get(deviceId);
+    if (!limiter) this.limiters.set(deviceId, (limiter = new RateLimiter(FILE_REQUEST_RATE, this.now)));
+    return limiter;
+  }
+
+  /** Ends a transfer that did not finish: its tokens, its `.part` and its record. */
+  private async endTransfer(record: TransferRecord, outcome: 'cancelled' | 'expired'): Promise<void> {
+    if (this.transfers.get(record.id) !== record) return;
+    this.tokens.revokeTransfer(record.id);
+    await this.transfers.remove(record.id);
+    if (record.direction === 'upload') {
+      await this.routes.closePart(record.id);
+      await fsp.rm(record.partFile, { force: true }).catch((err: unknown) => {
+        this.deps.log(`File transfer: could not delete an unfinished file yet (${errorCode(err)}); clean-up retries it.`);
+      });
+    }
+    this.deps.log(`File transfer: "${record.name}" ${outcome === 'cancelled' ? 'was cancelled' : 'expired unfinished'}.`);
+    this.ended(record, outcome);
+  }
+
+  private async uploaded(record: UploadRecord, savedAs: string): Promise<void> {
+    const savedPath = path.join(record.receiveDir, savedAs);
+    try {
+      await (this.deps.markReceived ?? ((file) => markReceived(file, { platform: this.deps.platform, now: this.now })))(savedPath);
+    } catch (err) {
+      this.deps.log(`File transfer: could not mark "${savedAs}" as downloaded (${errorCode(err)}); open it with care.`);
+    }
+    this.deps.log(`File transfer: saved "${savedAs}" from ${this.deps.deviceName(record.deviceId)} (${record.size} bytes).`);
+    this.ended(record, 'done', savedPath);
+  }
+
+  private ended(record: TransferRecord, outcome: 'done' | 'cancelled' | 'expired', savedPath?: string): void {
+    if (outcome === 'done') this.progress.finish(record.id);
+    else this.progress.forget(record.id);
+    if (outcome === 'done' && record.direction === 'download') this.deps.log(`File transfer: ${this.deps.deviceName(record.deviceId)} received "${record.name}".`);
+    this.deps.emit({ type: 'transfer.ended', ...labelOf(record), outcome, ...(savedPath !== undefined ? { savedPath } : {}) });
+  }
+}

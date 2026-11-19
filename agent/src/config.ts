@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_PORT, type DeviceForm } from './protocol';
+import { DEFAULT_PORT, DEFAULT_TRANSFER_PORT, type DeviceForm } from './protocol';
 import { toBase64Url, fromBase64Url } from './vault/bytes';
 import { generateLinkKey, linkKeyFromSecret, LINK_KEY_BYTES, type LinkKeyPair } from './link/keys';
 
@@ -51,6 +51,10 @@ export interface AgentConfig {
   shell?: ShellPreference;
   /** Shared folder (Dropbox, iCloud, Syncthing, Git…) that holds team vaults, one folder per vault. */
   teamFolder?: string;
+  /** The HTTPS port for file bytes (docs/file-transfer.md). Missing in configs written before file transfer. */
+  transferPort?: number;
+  /** Where files sent from devices are saved; receiveDirFor gives the default. Read on each offer. */
+  receiveDir?: string;
 }
 
 const PIN_DIGITS = 6;
@@ -107,6 +111,11 @@ export function carryOverLegacyHome(env: NodeJS.ProcessEnv = process.env, userHo
   return legacyHome;
 }
 
+/** The folder received files go to: agent.json's `receiveDir`, or ~/Downloads/AuthDeck. Made on first use, not here. */
+export function receiveDirFor(config: Pick<AgentConfig, 'receiveDir'>, userHome: string = os.homedir()): string {
+  return config.receiveDir ? path.resolve(userHome, config.receiveDir) : path.join(userHome, 'Downloads', 'AuthDeck');
+}
+
 export function configPath(home: string): string {
   return path.join(home, 'agent.json');
 }
@@ -139,6 +148,7 @@ function defaults(): AgentConfig {
     agentId: crypto.randomUUID(),
     name: friendlyHostname(),
     port: DEFAULT_PORT,
+    transferPort: DEFAULT_TRANSFER_PORT,
     pin: generatePin(),
     pairSecret: generatePairSecret(),
     devices: [],

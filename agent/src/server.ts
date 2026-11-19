@@ -10,6 +10,7 @@ import type { PairedDevice } from './config';
 import type { ActionFailure, AgentEventListener } from './events';
 import type { EnvLinkHandler } from './env/envAgent';
 import type { EnvPeer } from './env/peers';
+import type { FileLinkHandler } from './transfer/service';
 import { AgentError, badRequest, rateLimited, toProtocolError } from './errors';
 import { sendableApps, sendableFocus, sendableForks, sendableListing } from './resultLimits';
 import type { FocusTracker } from './focus';
@@ -35,6 +36,7 @@ import {
   type EventMessage,
   type EventName,
   type Events,
+  type FileEventMessage,
   type HelloResponse,
   type Method,
   type DeviceForm,
@@ -161,6 +163,8 @@ export interface ServerDeps {
    * ENV_FEATURE only when it passes one.
    */
   env?: EnvLinkHandler;
+  /** File transfer. Without it file.* methods are unknown; agent.ts lists FILE_TRANSFER_FEATURE only when it passes one. */
+  files?: FileLinkHandler;
   random?: RandomBytes;
 }
 
@@ -326,11 +330,20 @@ export class AgentServer {
       log: (line) => deps.log(logSafe(line)),
       // An unpaired device's grants end however the unpairing was noticed.
       emit: (event) => {
-        if (event.type === 'device.revoked') this.guarded('ending an unpaired device\'s grants', () => {}, () => deps.env?.deviceUnpaired(event.deviceId));
+        if (event.type === 'device.revoked') {
+          this.guarded('ending an unpaired device\'s grants', () => {}, () => deps.env?.deviceUnpaired(event.deviceId));
+          this.guarded('ending an unpaired device\'s transfers', () => {}, () => deps.files?.deviceUnpaired(event.deviceId));
+        }
         deps.emit(event);
       },
     };
     deps.env?.bind({ peers: () => [...this.sessions].filter((s) => !s.dead && s.envPeer !== null).map((s) => s.envPeer!) });
+    deps.files?.bind({
+      sendTo: (deviceId, message) => {
+        for (const session of this.sessions) if (session.deviceId === deviceId) this.sendEvent(session, message);
+      },
+      connected: () => this.connectedDeviceIds(),
+    });
     this.random = deps.random ?? nodeRandom;
     this.now = deps.now ?? Date.now;
     this.joins = new JoinRelay({
@@ -424,7 +437,7 @@ export class AgentServer {
   }
 
   /** Events go only to a device still paired with its key, even if no one told this process it was unpaired. */
-  private sendEvent(session: Session, message: EventMessage | EnvEventMessage): void {
+  private sendEvent(session: Session, message: EventMessage | EnvEventMessage | FileEventMessage): void {
     this.guarded('sending an event', () => this.cutOff(session), () => {
       if (session.dead) return;
       if (!this.pairedOrCutOff(session)) return;
@@ -761,7 +774,7 @@ export class AgentServer {
   }
 
   /** Encrypts and sends; nothing is ever sent in the clear once a device is in. */
-  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage): void {
+  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage | FileEventMessage): void {
     if (!session.channel || session.socket.readyState !== session.socket.OPEN) return;
     for (const frame of session.channel.seal(JSON.stringify(message))) session.socket.send(frame);
   }
@@ -1021,6 +1034,7 @@ export class AgentServer {
         return this.joins.cancel(session.deviceId!, params);
       default:
         if (this.deps.env && session.envPeer && String(method).startsWith('env.')) return this.deps.env.handleLink(session.envPeer, method, params);
+        if (this.deps.files && String(method).startsWith('file.')) return this.deps.files.handleLink(session.deviceId!, method, params);
         throw badRequest(`"${String(method)}" is not a method this agent knows. Update the AuthDeck agent on the computer.`);
     }
   }
@@ -1110,6 +1124,7 @@ export class AgentServer {
     this.deps.emit({ type: 'device.connected', deviceId, deviceName });
     // Sent after the handshake's last message goes out.
     setImmediate(() => {
+      if (!session.dead) this.guarded('sending waiting file offers', () => {}, () => this.deps.files?.deviceSignedIn(deviceId));
       // The same rule as every other event: only to a device still paired, and a focus lookup that
       // fails is just not sent.
       this.deps.focus.current().then(
