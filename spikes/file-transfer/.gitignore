@@ -1,0 +1,5 @@
+kotlin-client/build/
+kotlin-client/.gradle/
+kotlin-client/.kotlin/
+swift-client/.build/
+swift-client/ftclient
