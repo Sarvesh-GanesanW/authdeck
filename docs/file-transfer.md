@@ -34,6 +34,10 @@ connected to the computer.
   <name>` to pick the device. It shows progress until each file has arrived, and exits 0 when all
   did, 77 when the phone declined one, and 75 when one wasn't taken or was cancelled.
 
+Files inside the agent's own folder (`~/.authdeck`, or wherever `AUTHDECK_HOME` points: its keys,
+settings and transfer records) are never sent; the agent refuses them, whichever way they were
+picked, and says so.
+
 The phone asks before it saves a file: **Save** or **Decline**. To skip the question for one
 computer, turn on "Save files from <computer> without asking" in its sheet. A file the phone
 doesn't take within 10 minutes is withdrawn.
@@ -135,6 +139,8 @@ tokens and the pin.
 - The agent creates the `.part` itself (exclusive create, `O_NOFOLLOW`, mode 0600) and keeps that
   one file handle open for the transfer's life: every chunk, the size check and the final chmod go
   through the handle, never the path. See [The partial folder](#the-partial-folder).
+- For a download, the agent opens the offered file once, when the device pulls it, and reads
+  every chunk through that handle at the chunk's offset.
 
 **Reliability.**
 
@@ -155,7 +161,16 @@ tokens and the pin.
   the file through it. Files shared into AuthDeck on iOS are AuthDeck's own copies and are deleted
   when their upload ends. A file that changed since it was offered (size or modification time) is
   refused, on both sides.
-- **Finish.** Before placing an upload, the agent calls `fsync` and checks the size. It never
+- **A download's source.** When the computer offers a file, the agent resolves links (`realpath`)
+  and keeps the real path, its device and inode, size and modification time. A source inside the
+  agent home is refused. `file.pull` opens the file and checks all four; the handle stays open
+  until the transfer ends, so a file or link moved in at the path later is never read. After an
+  agent restart the source is reopened with `O_NOFOLLOW` and checked the same way; a mismatch is
+  `409 source_changed`. Each chunk also re-checks the size and modification time through the
+  handle, which catches an edit in place.
+- **Finish.** Before placing an upload, the agent calls `fsync` and checks the size. Where the
+  partial folder could not be shown private (FAT, exFAT, Windows), it then re-hashes every chunk
+  through the open handle (see [The partial folder](#the-partial-folder)). It never
   overwrites a file: it claims the final name with an exclusive create (`open(…, 'wx')`, which fails
   if the name exists and never follows a planted link), then renames the `.part` over that
   placeholder. A taken name becomes "name (1).ext" and so on, up to 9999. This works on FAT, exFAT
@@ -215,9 +230,13 @@ characters.
 `{ transferId, deviceId, idle deadline, hard deadline, revoked }`. Lookup is by hash, so no
 comparison leaks timing about the token.
 
-**Connections.** The port allows **256 connections** in all and **8 per device**. A connection
-belongs to a device once a request on it shows that device's valid token; one over the device's
-limit gets `503 too_many_connections`. Connections that haven't shown a token ("unproven") are
+**Connections.** The port allows **256 connections** in all and **16 per device**. The phone runs
+at most **3 transfers at once** (uploads and downloads together, the rest wait in its queue) with
+**4 connections** each, so 12 at most, with room left for a transfer's connections that are still
+closing while the next one opens. A connection belongs to a device once a request on it shows that
+device's valid token; one over the device's limit gets `503 too_many_connections`, whose message
+says the device is over its connection limit. The phone treats that 503 as **wait**: it waits for
+one of its own connections to free up and tries again, without counting it as a failed attempt. Connections that haven't shown a token ("unproven") are
 capped at 8 per address: a ninth from the same address closes that address's oldest. When the
 port is full, a newcomer closes the oldest unproven connection of **the address holding the most
 unproven connections** (on a tie, the one holding the oldest). A neighbour opening sockets from a
@@ -244,8 +263,8 @@ so a refused peer can't keep using it.
 | 404 | `transfer_unknown` | the transfer is gone (cancelled, expired, or finished); start again |
 | 404 | `not_found` | no such route; client bug |
 | 405 | `wrong_direction`, `method_not_allowed` | client bug; stop |
-| 409 | `chunk_busy` | the same chunk is already arriving on another connection, or finish came while one was; back off and retry |
-| 409 | `chunks_missing` `{ chunks }` | finish came too early; send those chunks |
+| 409 | `chunk_busy` | the same chunk is already arriving on another connection, or the transfer is finishing and takes no more chunks; back off and retry, or wait for the finish reply |
+| 409 | `chunks_missing` `{ chunks }` | finish came too early: an upload is missing those chunks (send them), or a download has not been sent them yet (fetch them) |
 | 409 | `chunk_mismatch` `{ chunks }` | the manifest disagrees with the agent; those chunks are reset, so resend them |
 | 409 | `source_changed` | the computer's file changed or moved during a download; start again |
 | 409 | `part_replaced` | another program replaced the upload's unfinished file on the computer; the transfer has ended, so start again |
@@ -253,12 +272,25 @@ so a refused peer can't keep using it.
 | 413 | `body_too_large` | a JSON body over 1 MB; client bug |
 | 416 | `range_required`, `range_not_chunk` | ask for exactly one chunk |
 | 500 | `size_mismatch`, `internal` | the agent's fault; its log has the error code |
-| 503 | `too_many_connections` | the device holds 8 connections already; use fewer |
+| 503 | `too_many_connections` | the device is over its limit of 16 connections; wait for one of its connections to close, then retry (not a failed attempt) |
 | 507 | `disk_full` | the disk filled during a write; tell the user how much room is needed |
 | 5xx, network error | — | retry with backoff, 250 ms doubling to 4 s, 10 attempts |
 
 Not enough room for an upload is not an HTTP error any more: `file.offer` answers
 `insufficient_space` before a transfer exists.
+
+**Finish, cancel and chunks.** Finish and cancel of one transfer (from the phone, the computer, an
+unpair, or a timer) run one after the other, never interleaved, so a file finish placed always gets
+its downloaded-file mark, and a cancelled transfer is never placed. Once an upload's finish starts:
+
+1. new chunk PUTs get `409 chunk_busy` ("the transfer is finishing");
+2. the agent waits for chunk writes already arriving to be stored or fail;
+3. then come the checks, in order: every chunk done (`chunks_missing`), the manifest
+   (`chunk_mismatch`), `fsync` and the size, the re-hash where the folder isn't private
+   (`chunk_mismatch`), then the rename into place and the mark.
+
+A failed finish lets chunks in again. A download's finish is refused with `409 chunks_missing
+{ chunks }` until every chunk has been sent in full at least once.
 
 **Resume, step by step.**
 
@@ -304,6 +336,26 @@ or external volume, so the agent doesn't trust the path between writes:
 - **Windows** has no `O_NOFOLLOW`. Creating a symlink there needs administrator rights or
   Developer Mode by default, so another account can't plant one in the usual set-up, and the
   identity checks still apply: Node reports the NTFS file id as the inode number.
+- **Re-hash where the folder isn't private.** The identity checks stop a swap or a link, not a
+  write into the same file. On FAT and exFAT any account may open any file read-write, and on
+  Windows the owner check doesn't run, so there finish reads the whole `.part` back through its
+  handle and compares every chunk with the hash taken as it arrived. Changed chunks are reset and
+  the phone gets `409 chunk_mismatch { chunks }` and resends them. Whether the folder was shown
+  private is kept in the transfer record (`partPrivate`). In a POSIX folder that passed the owner
+  and 0700 check only the agent's own account can write the `.part`, and that account could change
+  the finished file anyway, so finish skips the extra read there to stay fast.
+- **Clean-up** (at start-up and daily) `lstat`s `.authdeck-partial` and skips it unless it is a
+  real folder, not a link, and, on macOS and Linux, owned by the agent's own account. It deletes
+  only week-old files named `<32 hex characters>.part`, so another program's `movie.mkv.part` is
+  never touched, and stops if the folder is swapped while it runs.
+- **Transfer records** (`<agent home>/transfers/<id>.json`) are checked on load: the receive folder
+  and a download's source must be absolute paths, the `.part` path must be exactly
+  `<receive folder>/.authdeck-partial/<id>.part` (the agent never deletes a path read back from a
+  record), and a download must carry its source's device and inode. A record that fails is dropped
+  and the log says so.
+- **Errors from the file system** in a `file.*` request reach the device as a plain error; the log
+  gets only the error code and the first 8 characters of the transfer id, never the message, which
+  names paths.
 
 ### Names
 
@@ -312,10 +364,20 @@ file name: it is NFC-normalised; control characters (C0, DEL and C1 such as U+00
 paragraph separators U+2028 and U+2029, path separators and the characters Windows forbids become
 `_`; **Unicode format characters** (bidi overrides, zero-width joiners, which can make "exe.txt"
 read as "txt.exe") become `_` too; leading dots and spaces, and trailing dots and spaces, are
-dropped; Windows device names like `CON` get a `_` prefix, judged on the part before the first dot
+dropped; Windows device names like `CON` (and the console names `CONIN$` and `CONOUT$`) get a `_` prefix, judged on the part before the first dot
 with trailing spaces and dots removed, so `CON .txt` and `NUL .tar.gz` are caught; and it is cut to
 240 bytes. A name with nothing left is refused. The agent sanitizes the names it offers to a phone
 the same way, and the phones also refuse any name that isn't one plain name (no `/`).
+
+**Checks on the phones and the desktop app** (review 2):
+
+- The Android share target refuses content URIs that name another user (`0@…`), as well as
+  `file://` and AuthDeck's own URIs.
+- A phone saves a download under the name and size the computer offered (`file.offered`), and
+  refuses a `file.pull` reply whose name or size differs.
+- The phones strip Unicode format characters from names before showing or saving them.
+- The desktop app refuses paths inside the agent home before asking the agent to send them, and
+  escapes notification text on Linux, where notifications read markup.
 
 Every transfer line in the agent's log goes through the same `logSafe` as the link server's lines,
 so a device's name or a file name can't carry control or format characters into the log.
@@ -538,11 +600,11 @@ require a LAN-only network; and how much memory a share extension may use.
 
 | Threat | What they can do | What stops it | Left open |
 |---|---|---|---|
-| **LAN attacker** (sees and changes traffic, can connect to 47475) | Read or change file bytes in flight; impersonate the agent; use a transfer | TLS 1.3, and the phone checks the agent's key against the pin it got over Noise, not a CA. A wrong pin is refused before any request is sent. Every request needs a token that only a paired device can get, over Noise. A changed chunk would fail TLS first, and the hash check second. Connection limits (256 in all, 8 per device, 8 unproven per address; a full port evicts from the address holding the most unproven connections), a 10-second handshake and 5-second header deadline, and a closed connection after every 401, 403 or 503 | They can see that 47475 is open and read the certificate, which shows only what `GET /authdeck/hello` already shows: an AuthDeck agent is here. A flood of handshakes still costs the agent CPU. A neighbour with about 256 addresses can still crowd a phone off a full port (see Connections). |
+| **LAN attacker** (sees and changes traffic, can connect to 47475) | Read or change file bytes in flight; impersonate the agent; use a transfer | TLS 1.3, and the phone checks the agent's key against the pin it got over Noise, not a CA. A wrong pin is refused before any request is sent. Every request needs a token that only a paired device can get, over Noise. A changed chunk would fail TLS first, and the hash check second. Connection limits (256 in all, 16 per device, 8 unproven per address; a full port evicts from the address holding the most unproven connections), a 10-second handshake and 5-second header deadline, and a closed connection after every 401, 403 or 503 | They can see that 47475 is open and read the certificate, which shows only what `GET /authdeck/hello` already shows: an AuthDeck agent is here. A flood of handshakes still costs the agent CPU. A neighbour with about 256 addresses can still crowd a phone off a full port (see Connections). |
 | **Stolen token** (a bug that leaks it, or someone with access to the phone's memory) | Act on **one** transfer, until it finishes, 15 idle minutes pass, or 24 hours are up. Upload: write chunks into that `.part`. Download: read that one file. | A token covers one transfer and one device; the agent stores only its hash; it is never logged or written to disk on either side; it travels only inside Noise and inside TLS to the pinned key; it ends at finish, cancel and unpair. An upload is checked against the *phone's* manifest at finish, so a chunk the thief changed shows up as `chunk_mismatch` and is resent. | Binding the token to the TLS session (RFC 9266 exporter) would make a stolen token useless, but URLSession has no way to read the exporter. Not planned. |
 | **Malicious paired device** | It can already run commands as you, so file transfer gives it nothing new in power. In bytes: send files into the receive folder; download files the computer offered. | Names are sanitized, files land only in the receive folder and never overwrite, and downloads need an `offerId` the *computer* created: there is no way to ask for an arbitrary path. At most 16 open transfers per device, and offers must fit in free space less what open uploads still owe. Unpairing revokes its tokens, closes its transfer connections, cancels its transfers and deletes their `.part` files; an offer or pull still waiting on the disk when the unpair lands checks again afterwards, deletes its `.part` and is refused with the not-paired error, so nothing is left behind. Received files carry the downloaded-file mark. | It can fill the disk up to the 256 MiB reserve, one transfer after another. The agent's log names every file it saves and the device it came from. |
 | **Path traversal in names** | `../../.ssh/authorized_keys`, `C:\Windows\…`, `CON`, `CON .txt`, control characters (C0 and C1), line separators, bidi tricks, a 4 KB name | `sanitizeName` keeps one plain name (see [Names](#names)). `.part` files are named by a random id. The final name is claimed with an exclusive create, which never follows a planted link. | Tested in `agent/test/transfer/`. |
-| **Local process or account that can write in the receive folder** (a shared or external volume, or a pre-made `.authdeck-partial`) | Swap a `.part` for a symlink so the phone's bytes go into a file it chose, a chmod turns a 0600 file into 0644, or the "received file" is the link | The `.part` is created exclusive with `O_NOFOLLOW` and written only through the handle opened then; size and chmod use the handle; after a restart it is reopened with `O_NOFOLLOW` and must be the same device and inode; after the rename the placed entry must be that inode, or it is unlinked and the transfer ends. `.authdeck-partial` that is a link is refused; one owned by another account or writable by others is refused where the volume keeps permissions (see [The partial folder](#the-partial-folder)). | On a volume without permissions (FAT, exFAT) anyone with access can delete or replace a `.part`: the transfer then fails with `part_replaced` instead of writing elsewhere. Tested in `agent/test/ftattacks/partSymlink.test.ts`. |
+| **Local process or account that can write in the receive folder** (a shared or external volume, or a pre-made `.authdeck-partial`) | Swap a `.part` for a symlink so the phone's bytes go into a file it chose, a chmod turns a 0600 file into 0644, or the "received file" is the link | The `.part` is created exclusive with `O_NOFOLLOW` and written only through the handle opened then; size and chmod use the handle; after a restart it is reopened with `O_NOFOLLOW` and must be the same device and inode; after the rename the placed entry must be that inode, or it is unlinked and the transfer ends. `.authdeck-partial` that is a link is refused; one owned by another account or writable by others is refused where the volume keeps permissions (see [The partial folder](#the-partial-folder)). | On a volume without permissions (FAT, exFAT) anyone with access can delete or replace a `.part`: the transfer then fails with `part_replaced` instead of writing elsewhere. A write into the `.part` itself is caught by finish's re-hash (FAT, exFAT, Windows) and the changed chunks are resent; after placing, the file sits in a folder they can write anyway. Clean-up skips a linked or foreign `.authdeck-partial`. Tested in `agent/test/ftattacks/partSymlink.test.ts` and `agent/test/ftattacks2/`. |
 | **Hostile computer (a paired agent turned bad, or one the phone wrongly trusts)** | Offer many or huge downloads to fill the phone; answer with redirects or endless error bodies | The phone limits downloads running at once and counts space promised to open downloads before taking another. Both phone engines refuse HTTP redirects and read at most 64 KB of an error body. Forgetting a computer on the phone cancels its transfers. The Android share target refuses `file://` URIs and AuthDeck's own content URIs, so a share can't send the app's private files. | — |
 | **Disk filling** | Offer a huge file, or many at once | The offer is refused unless free space, less what every open upload still owes, holds the file plus 256 MiB (tested with a 1 TiB offer). Offers are checked one at a time, so two can't pass on the same bytes. `ENOSPC` maps to 507. Uploads never started end after 10 minutes, transfers idle for a week end, and `.part` files idle for a week are deleted at start-up and daily. | — |
 

@@ -9,7 +9,11 @@
  * that is when the neighbour brings about MAX_SOCKETS addresses (docs/file-transfer.md).
  */
 export const MAX_SOCKETS = 256;
-export const MAX_SOCKETS_PER_DEVICE = 8;
+/**
+ * The phone runs at most 3 transfers at once (uploads and downloads together) with 4 connections
+ * each: 12, with room for a transfer's connections that are closing while the next one opens.
+ */
+export const MAX_SOCKETS_PER_DEVICE = 16;
 export const MAX_UNPROVEN_PER_ADDRESS = 8;
 
 interface Connection {

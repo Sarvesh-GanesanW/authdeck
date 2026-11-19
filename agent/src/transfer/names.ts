@@ -8,9 +8,9 @@ import path from 'node:path';
 /** Most file systems cap a name at 255 bytes; leave room for " (9999)". */
 const MAX_NAME_BYTES = 240;
 const MAX_COLLISION_SUFFIX = 9999;
-// Windows refuses these as names whatever the extension. Windows also drops trailing spaces and
+// Windows refuses these as names whatever the extension (CONIN$ and CONOUT$ open the console). Windows also drops trailing spaces and
 // dots from the stem, so "CON .txt" is CON too: the stem is tested after trimming them.
-const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 // Control characters (C0, DEL and C1), line and paragraph separators, path separators and the
 // characters Windows forbids.
 const FORBIDDEN_CHARACTERS = /[\p{Cc}\p{Zl}\p{Zp}<>:"/\\|?*]/gu;

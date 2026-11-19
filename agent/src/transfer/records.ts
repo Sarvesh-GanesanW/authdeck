@@ -41,15 +41,24 @@ export interface FileIdentity {
 export interface UploadRecord extends RecordBase {
   direction: 'upload';
   receiveDir: string;
+  /** Always `partFileFor(receiveDir, id)`; a record saying otherwise is refused on load. */
   partFile: string;
   /** The `.part` the agent created: a file found at `partFile` later must be this one. */
   partIdentity: FileIdentity;
+  /**
+   * Whether the partial folder was shown to be private (owned by the agent's user, 0700). False on
+   * Windows and on volumes without permissions (FAT, exFAT): there finish re-hashes the `.part`.
+   */
+  partPrivate: boolean;
 }
 
 export interface DownloadRecord extends RecordBase {
   direction: 'download';
+  /** The real path (links resolved) when it was offered. */
   sourcePath: string;
   sourceMtimeMs: number;
+  /** The file offered: a file opened at `sourcePath` later must be this one. */
+  sourceIdentity: FileIdentity;
 }
 
 export type TransferRecord = UploadRecord | DownloadRecord;
@@ -121,23 +130,28 @@ async function ensurePartialDir(folder: string): Promise<void> {
 /**
  * Refuses a partial folder another account could write in: owned by someone else, or writable by
  * group or others. Only where the volume keeps permissions (`keepsPermissions`): FAT and exFAT
- * report made-up owners and modes, and there the identity checks are what protect the upload.
+ * report made-up owners and modes, and there the identity checks and finish's re-hash are what
+ * protect the upload. Returns whether the folder was shown private; false when the check could not
+ * run (no permissions on the volume, or Windows, which has no POSIX owner to compare).
  */
-async function assertPartialDirPrivate(folder: string, keepsPermissions: boolean): Promise<void> {
+async function assertPartialDirPrivate(folder: string, keepsPermissions: boolean): Promise<boolean> {
   const uid = process.getuid?.();
-  if (!keepsPermissions || uid === undefined) return;
+  if (!keepsPermissions || uid === undefined) return false;
   const stats = await fsp.lstat(folder);
   if (stats.uid !== uid || (stats.mode & GROUP_OR_OTHER_WRITE) !== 0) {
     throw new UnsafePartialDirError(
       `"${PARTIAL_DIR}" in the receive folder belongs to another account or others can write in it. Delete that folder (the agent makes a private one), or pick another folder under "Save received files to".`,
     );
   }
+  return true;
 }
 
 /** A `.part` the agent created, open for the whole transfer. */
 export interface OpenPart {
   handle: fsp.FileHandle;
   identity: FileIdentity;
+  /** The partial folder was shown private (see `assertPartialDirPrivate`). */
+  isPrivate: boolean;
 }
 
 /**
@@ -152,9 +166,9 @@ export async function preallocatePart(partFile: string, size: number): Promise<O
   try {
     // A volume without permissions reports some other mode for a file just made 0600.
     const keepsPermissions = ((await handle.stat()).mode & 0o777) === PART_MODE;
-    await assertPartialDirPrivate(folder, keepsPermissions);
+    const isPrivate = await assertPartialDirPrivate(folder, keepsPermissions);
     await handle.truncate(size);
-    return { handle, identity: await fileIdentity(handle) };
+    return { handle, identity: await fileIdentity(handle), isPrivate };
   } catch (err) {
     await handle.close();
     await fsp.rm(partFile, { force: true });
@@ -179,10 +193,53 @@ export async function reopenPart(partFile: string, expected: FileIdentity): Prom
   }
 }
 
+/** What a download's source was when offered: the file a later open must find. */
+export interface SourceSnapshot {
+  sourcePath: string;
+  sourceIdentity: FileIdentity;
+  size: number;
+  sourceMtimeMs: number;
+}
+
+/** The file offered for download is gone, was replaced, or was changed since. */
+export class SourceChangedError extends Error {}
+
+// O_NONBLOCK: a FIFO put at the path would otherwise block the open until someone writes to it.
+const SOURCE_OPEN_FLAGS = fs.constants.O_RDONLY | NO_FOLLOW | (fs.constants.O_NONBLOCK ?? 0);
+
+/** Opens a file to send, read-only, without following a link at the path or blocking on a FIFO. */
+export const openForSending = (file: string): Promise<fsp.FileHandle> => fsp.open(file, SOURCE_OPEN_FLAGS);
+
+/**
+ * Opens a download's source for the whole transfer: every chunk is read through this handle, so a
+ * file or link put at the path later is never served. Refuses a link at the path, and anything
+ * that is not the offered file with the offered size and modification time.
+ */
+export async function openSource(expected: SourceSnapshot): Promise<fsp.FileHandle> {
+  let handle: fsp.FileHandle;
+  try {
+    handle = await openForSending(expected.sourcePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ELOOP' || code === 'EISDIR') throw new SourceChangedError('The offered file is gone or was replaced.');
+    throw err;
+  }
+  try {
+    const stats = await handle.stat();
+    const isSame = stats.isFile() && stats.size === expected.size && stats.mtimeMs === expected.sourceMtimeMs && sameFile(await fileIdentity(handle), expected.sourceIdentity);
+    if (!isSame) throw new SourceChangedError('The offered file was changed or replaced.');
+    return handle;
+  } catch (err) {
+    await handle.close();
+    throw err;
+  }
+}
+
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 // macOS reports negative inode numbers for empty files on exFAT.
 const isDecimal = (value: unknown): boolean => typeof value === 'string' && /^-?\d{1,20}$/.test(value);
+const isAbsolutePath = (value: unknown): value is string => isText(value) && path.isAbsolute(value);
 const isIdentity = (value: unknown): value is FileIdentity => {
   const id = value as { dev?: unknown; ino?: unknown } | null;
   return typeof id === 'object' && id !== null && isDecimal(id.dev) && isDecimal(id.ino);
@@ -196,8 +253,13 @@ function isRecord(value: unknown): value is TransferRecord {
   if (r.startedAt !== null && !isCount(r.startedAt)) return false;
   if (!Array.isArray(r.chunkSha256) || r.chunkSha256.length !== chunkCount(r.size, r.chunkSize)) return false;
   if (!r.chunkSha256.every((sha: unknown) => sha === null || (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)))) return false;
-  if (r.direction === 'upload') return isText(r.receiveDir) && isText(r.partFile) && isIdentity(r.partIdentity);
-  return r.direction === 'download' && isText(r.sourcePath) && typeof r.sourceMtimeMs === 'number';
+  if (r.direction === 'upload') {
+    // The `.part` path is derived, never read back: a record naming another file would have the
+    // agent delete that file when the transfer ends.
+    const isOwnPart = isAbsolutePath(r.receiveDir) && r.partFile === partFileFor(r.receiveDir, r.id);
+    return isOwnPart && isIdentity(r.partIdentity) && typeof r.partPrivate === 'boolean';
+  }
+  return r.direction === 'download' && isAbsolutePath(r.sourcePath) && typeof r.sourceMtimeMs === 'number' && isIdentity(r.sourceIdentity);
 }
 
 export class TransferStore {

@@ -3,7 +3,6 @@
  * computer, the HTTPS transfer port, and the timers that end transfers nobody finishes. The link
  * carries control messages only; bytes go over the transfer port, pinned and token-authorised.
  */
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AgentError, badRequest, rateLimited } from '../errors';
@@ -27,15 +26,20 @@ import { markReceived } from './quarantine';
 import {
   chunkCount,
   doneBytes,
+  fileIdentity,
   isValidChunkSize,
   newTransferId,
+  openForSending,
+  openSource,
   partFileFor,
   preallocatePart,
+  SourceChangedError,
   TRANSFER_ID,
   UnsafePartialDirError,
   type OpenPart,
   TransferStore,
   type DownloadRecord,
+  type FileIdentity,
   type TransferRecord,
   type UploadRecord,
 } from './records';
@@ -102,7 +106,9 @@ export interface FileTransfersDeps {
 interface Offer {
   offerId: string;
   deviceId: string;
+  /** The real path (links resolved). */
   sourcePath: string;
+  sourceIdentity: FileIdentity;
   name: string;
   size: number;
   mtimeMs: number;
@@ -123,6 +129,21 @@ const notPaired = (): AgentError =>
 
 function errorCode(err: unknown): string {
   return (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'error';
+}
+
+/** A Node file-system error: its message names the paths involved. */
+const isFileSystemError = (err: unknown): boolean => err instanceof Error && typeof (err as NodeJS.ErrnoException).syscall === 'string';
+
+/** The first 8 characters of a transfer id: enough to find it in the log, and no path. */
+const shortId = (id: unknown): string => (typeof id === 'string' && TRANSFER_ID.test(id) ? id.slice(0, 8) : '-');
+
+/** Case-insensitive file systems are the default on macOS and Windows. */
+const FOLDS_CASE = process.platform === 'darwin' || process.platform === 'win32';
+
+/** Whether `file` is `folder` or inside it; both are real paths. */
+function isInside(file: string, folder: string): boolean {
+  const relative = path.relative(FOLDS_CASE ? folder.toLowerCase() : folder, FOLDS_CASE ? file.toLowerCase() : file);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 export class FileTransfers implements FileLinkHandler {
@@ -168,7 +189,8 @@ export class FileTransfers implements FileLinkHandler {
       },
       uploaded: (record, savedAs) => this.uploaded(record, savedAs),
       downloaded: (record) => this.ended(record, 'done'),
-      failed: (record) => this.endTransfer(record, 'cancelled'),
+      // Called from inside a chunk PUT or a finish already holding the transfer's turn.
+      failed: (record) => this.endTransferNow(record, 'cancelled'),
       log: this.log,
     });
     this.server = new TransferHttpsServer(identity, this.routes.handler, this.now);
@@ -202,7 +224,7 @@ export class FileTransfers implements FileLinkHandler {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
     await this.server.close();
-    for (const record of this.transfers.all()) await this.routes.closePart(record.id);
+    for (const record of this.transfers.all()) await this.routes.closeFile(record.id);
   }
 
   bind(port: FileLinkPort): void {
@@ -211,13 +233,31 @@ export class FileTransfers implements FileLinkHandler {
 
   async handleLink(deviceId: string, method: string, params: Params): Promise<unknown> {
     if (!this.limiterFor(deviceId).tryTake()) throw rateLimited('This device is sending file requests too fast. Wait a moment and try again.');
+    try {
+      return await this.dispatch(deviceId, method, params);
+    } catch (err) {
+      if (!isFileSystemError(err)) throw err;
+      throw this.fileSystemFailure(method, params.transferId ?? params.offerId, err);
+    }
+  }
+
+  /**
+   * A file-system error inside a file.* method. Its message and stack name full paths, so the log
+   * gets only its code and the transfer's short id, and the device a plain AgentError.
+   */
+  private fileSystemFailure(method: string, transferId: unknown, err: unknown): AgentError {
+    this.log(`File transfer: ${method} failed on the computer (${errorCode(err)}, transfer ${shortId(transferId)}).`);
+    return new AgentError('failed', 'The computer could not read or write the file.', 'Check the folder for received files in AuthDeck Agent, then try again.');
+  }
+
+  private dispatch(deviceId: string, method: string, params: Params): Promise<unknown> {
     switch (method as keyof FileMethods) {
       case 'file.offer':
         return this.serialized(() => this.offerUpload(deviceId, params));
       case 'file.pull':
         return this.pull(deviceId, params);
       case 'file.token':
-        return this.newToken(deviceId, params);
+        return Promise.resolve(this.newToken(deviceId, params));
       case 'file.cancel':
         return this.cancel(deviceId, params);
       default:
@@ -234,7 +274,7 @@ export class FileTransfers implements FileLinkHandler {
     this.tokens.revokeDevice(deviceId);
     this.server.limits.closeDevice(deviceId);
     for (const record of this.transfers.all()) {
-      if (record.deviceId === deviceId) void this.endTransfer(record, 'cancelled');
+      if (record.deviceId === deviceId) void this.endTransfer(record, 'cancelled').catch((err: unknown) => this.log(`File transfer: ending a transfer failed (${errorCode(err)}).`));
     }
     this.limiters.delete(deviceId);
   }
@@ -245,22 +285,23 @@ export class FileTransfers implements FileLinkHandler {
    */
   async offerToDevice(deviceId: string, sourcePath: string): Promise<{ offerId: string; name: string; size: number }> {
     if (!this.deps.isPaired(deviceId)) throw new Error('That device is not paired with this computer. Pair it again, then send the file.');
-    const resolved = path.resolve(sourcePath);
-    const stats = await fsp.stat(resolved).catch(() => null);
-    if (!stats?.isFile()) throw new Error(`${path.basename(resolved)} is not a file that can be read. Pick a file, not a folder.`);
-    if (stats.size > MAX_FILE_SIZE) throw new Error(`${path.basename(resolved)} is over 1 TiB, which is more than AuthDeck sends.`);
-    await fsp.access(resolved, fs.constants.R_OK).catch(() => {
-      throw new Error(`AuthDeck Agent can't read ${path.basename(resolved)}. Check its permissions.`);
-    });
+    const shown = path.basename(path.resolve(sourcePath));
+    const real = await fsp.realpath(sourcePath).catch(() => null);
+    if (real === null) throw new Error(`${shown} is not a file that can be read. Pick a file, not a folder.`);
+    if (isInside(real, await this.realHome())) {
+      throw new Error(`${shown} is one of AuthDeck Agent's own files (its keys and settings), which are never sent. Pick another file.`);
+    }
+    const source = await this.readSource(real, shown);
     const waiting = [...this.offers.values()].filter((offer) => offer.deviceId === deviceId).length;
     if (waiting >= MAX_OFFERS_PER_DEVICE) throw new Error(`${MAX_OFFERS_PER_DEVICE} files are already waiting for that device. Wait for it to take them.`);
     const offer: Offer = {
       offerId: newTransferId(),
       deviceId,
-      sourcePath: resolved,
-      name: sanitizeName(path.basename(resolved)),
-      size: stats.size,
-      mtimeMs: stats.mtimeMs,
+      sourcePath: real,
+      sourceIdentity: source.identity,
+      name: sanitizeName(shown),
+      size: source.size,
+      mtimeMs: source.mtimeMs,
       createdAt: this.now(),
     };
     this.offers.set(offer.offerId, offer);
@@ -268,6 +309,26 @@ export class FileTransfers implements FileLinkHandler {
     this.emit({ type: 'transfer.offered', ...offerLabelOf(offer) });
     if (this.link.connected().has(deviceId)) this.sendOffer(offer);
     return { offerId: offer.offerId, name: offer.name, size: offer.size };
+  }
+
+  /** The agent home with links resolved; the home itself as given when it doesn't exist yet. */
+  private async realHome(): Promise<string> {
+    return fsp.realpath(this.deps.home).catch(() => path.resolve(this.deps.home));
+  }
+
+  /** Opens the file to be offered once: it must be a readable regular file of at most 1 TiB. */
+  private async readSource(real: string, shown: string): Promise<{ identity: FileIdentity; size: number; mtimeMs: number }> {
+    const handle = await openForSending(real).catch(() => {
+      throw new Error(`AuthDeck Agent can't read ${shown}. Check its permissions.`);
+    });
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile()) throw new Error(`${shown} is not a file that can be read. Pick a file, not a folder.`);
+      if (stats.size > MAX_FILE_SIZE) throw new Error(`${shown} is over 1 TiB, which is more than AuthDeck sends.`);
+      return { identity: await fileIdentity(handle), size: stats.size, mtimeMs: stats.mtimeMs };
+    } finally {
+      await handle.close();
+    }
   }
 
   /**
@@ -299,7 +360,9 @@ export class FileTransfers implements FileLinkHandler {
     this.tokens.sweep();
     for (const offer of [...this.offers.values()]) if (now - offer.createdAt >= UNSTARTED_TTL_MS) this.endOffer(offer, 'expired');
     for (const record of this.transfers.all()) {
-      if (record.startedAt === null && now - record.createdAt >= UNSTARTED_TTL_MS) void this.endTransfer(record, 'expired');
+      if (record.startedAt === null && now - record.createdAt >= UNSTARTED_TTL_MS) {
+        void this.endTransfer(record, 'expired').catch((err: unknown) => this.log(`File transfer: ending a transfer failed (${errorCode(err)}).`));
+      }
     }
   }
 
@@ -367,7 +430,7 @@ export class FileTransfers implements FileLinkHandler {
     }
     const id = newTransferId();
     const partFile = partFileFor(receiveDir, id);
-    const part = await this.createPart(partFile, size as number);
+    const part = await this.createPart(partFile, size as number, id);
     if (!this.deps.isPaired(deviceId)) {
       // Unpaired while this offer waited on the disk: deviceUnpaired could not see it yet.
       await part.handle.close();
@@ -389,8 +452,10 @@ export class FileTransfers implements FileLinkHandler {
       receiveDir,
       partFile,
       partIdentity: part.identity,
+      // Windows has no POSIX owner to check, whatever the volume: always re-hashed at finish.
+      partPrivate: part.isPrivate && this.deps.platform !== 'windows',
     };
-    this.routes.adoptPart(id, part.handle);
+    this.routes.adoptFile(id, part.handle);
     await this.transfers.add(record);
     this.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
     return { ...this.ticket(record), name: safeName, size: record.size, chunkSize };
@@ -403,12 +468,13 @@ export class FileTransfers implements FileLinkHandler {
     const open = this.transfers.all().filter((record) => record.deviceId === deviceId).length;
     if (open >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw rateLimited(`This device already has ${MAX_OPEN_TRANSFERS_PER_DEVICE} transfers open. Finish or cancel some first.`);
     this.offers.delete(offer.offerId);
-    const stats = await fsp.stat(offer.sourcePath).catch(() => null);
+    const source = await this.openOffered(offer);
     if (!this.deps.isPaired(deviceId)) {
+      await source?.close();
       this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
       throw notPaired();
     }
-    if (!stats || stats.size !== offer.size || stats.mtimeMs !== offer.mtimeMs) {
+    if (!source) {
       this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'changed' });
       throw new AgentError('not_found', 'The file changed or moved on the computer since it was offered.', 'Send it again from the computer.');
     }
@@ -426,10 +492,22 @@ export class FileTransfers implements FileLinkHandler {
       activeAt: now,
       sourcePath: offer.sourcePath,
       sourceMtimeMs: offer.mtimeMs,
+      sourceIdentity: offer.sourceIdentity,
     };
+    this.routes.adoptFile(record.id, source);
     await this.transfers.add(record);
     this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'accepted', transferId: record.id });
     return { ...this.ticket(record), name: record.name, size: record.size, chunkSize };
+  }
+
+  /** The offered file opened for the transfer, or null when it changed or moved since the offer. */
+  private async openOffered(offer: Offer): Promise<fsp.FileHandle | null> {
+    try {
+      return await openSource({ sourcePath: offer.sourcePath, sourceIdentity: offer.sourceIdentity, size: offer.size, sourceMtimeMs: offer.mtimeMs });
+    } catch (err) {
+      if (err instanceof SourceChangedError) return null;
+      throw err;
+    }
   }
 
   private newToken(deviceId: string, params: Params): FileTicket {
@@ -455,11 +533,11 @@ export class FileTransfers implements FileLinkHandler {
     return this.endpoint;
   }
 
-  private async createPart(partFile: string, size: number): Promise<OpenPart> {
+  private async createPart(partFile: string, size: number, id: string): Promise<OpenPart> {
     try {
       return await preallocatePart(partFile, size);
     } catch (err) {
-      if (!(err instanceof UnsafePartialDirError)) throw err;
+      if (!(err instanceof UnsafePartialDirError)) throw this.fileSystemFailure('file.offer', id, err);
       this.log(`File transfer: refused an upload: ${err.message}`);
       throw new AgentError('failed', 'The computer could not use its folder for unfinished files.', err.message);
     }
@@ -488,13 +566,18 @@ export class FileTransfers implements FileLinkHandler {
     return limiter;
   }
 
-  /** Ends a transfer that did not finish: its tokens, its `.part` and its record. */
-  private async endTransfer(record: TransferRecord, outcome: 'cancelled' | 'expired'): Promise<void> {
+  /** Ends a transfer that did not finish, after any finish of it already running. */
+  private endTransfer(record: TransferRecord, outcome: 'cancelled' | 'expired'): Promise<void> {
+    return this.routes.exclusive(record.id, () => this.endTransferNow(record, outcome));
+  }
+
+  /** Ends a transfer that did not finish: its tokens, its open file, its `.part` and its record. */
+  private async endTransferNow(record: TransferRecord, outcome: 'cancelled' | 'expired'): Promise<void> {
     if (this.transfers.get(record.id) !== record) return;
     this.tokens.revokeTransfer(record.id);
     await this.transfers.remove(record.id);
+    await this.routes.closeFile(record.id);
     if (record.direction === 'upload') {
-      await this.routes.closePart(record.id);
       await fsp.rm(record.partFile, { force: true }).catch((err: unknown) => {
         this.log(`File transfer: could not delete an unfinished file yet (${errorCode(err)}); clean-up retries it.`);
       });

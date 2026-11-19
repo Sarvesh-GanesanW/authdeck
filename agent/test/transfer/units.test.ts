@@ -31,8 +31,9 @@ const MIB = 1024 * 1024;
 function upload(overrides: Partial<UploadRecord> = {}): UploadRecord {
   const size = overrides.size ?? 3 * MIB;
   const chunkSize = overrides.chunkSize ?? MIB;
+  const id = overrides.id ?? crypto.randomBytes(16).toString('hex');
   return {
-    id: crypto.randomBytes(16).toString('hex'),
+    id,
     direction: 'upload',
     deviceId: 'phone',
     name: 'a.bin',
@@ -43,8 +44,9 @@ function upload(overrides: Partial<UploadRecord> = {}): UploadRecord {
     startedAt: null,
     activeAt: 1,
     receiveDir: '/recv',
-    partFile: '/recv/.authdeck-partial/x.part',
+    partFile: `/recv/.authdeck-partial/${id}.part`,
     partIdentity: { dev: '1', ino: '2' },
+    partPrivate: true,
     ...overrides,
   };
 }
@@ -300,7 +302,8 @@ describe('clean-up', () => {
     fs.mkdirSync(partial);
     const now = Date.now();
     const old = new Date(now - STALE_PART_MS - 1000);
-    const files = { stale: 'a.part', kept: 'b.part', fresh: 'c.part', other: 'notes.txt' };
+    const partName = (): string => `${crypto.randomBytes(16).toString('hex')}.part`;
+    const files = { stale: partName(), kept: partName(), fresh: partName(), other: 'notes.txt' };
     for (const name of Object.values(files)) fs.writeFileSync(path.join(partial, name), 'x');
     for (const name of [files.stale, files.kept, files.other]) fs.utimesSync(path.join(partial, name), old, old);
     const removed = await removeStaleParts(receiveDir, now, new Set([path.join(partial, files.kept)]));

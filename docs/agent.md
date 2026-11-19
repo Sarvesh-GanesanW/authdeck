@@ -235,8 +235,10 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   of it and never logs it.
 - **Refusals close the connection.** A 401 (token), 403 (`device_mismatch`: the device is no longer
   paired, or the transfer is another device's) or 503 (`too_many_connections`) ends the connection
-  after the reply.
-- **Limits.** 256 connections in all and 8 per device; connections that haven't shown a token are
+  after the reply. A 503 means "wait": the phone waits for one of its own connections to close and
+  tries again, without counting it as a failed attempt.
+- **Limits.** 256 connections in all and 16 per device (the phone runs at most 3 transfers at once,
+  uploads and downloads together, with 4 connections each: 12); connections that haven't shown a token are
   capped at 8 per address. A full port closes the oldest unproven connection of the address that
   holds the most, so a neighbour only closes its own; one with about 256 addresses can still crowd
   a phone out. The TLS handshake must finish within 10 seconds and request headers within 5. A
@@ -247,6 +249,28 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   handle opened then; size and chmod use that handle, a reopen after a restart must find the same
   file, and after the rename the placed entry must be that file, or it is unlinked and the transfer
   ends (`part_replaced`).
+- **Half-received files are re-checked where the folder can't be shown private.** On FAT and exFAT
+  (any account may write any file) and on Windows, finish reads the whole `.part` back through its
+  handle and compares every chunk with the hash taken when it arrived; changed chunks are reset and
+  the phone resends them (`chunk_mismatch`). In a folder that passed the owner and 0700 check only
+  your own account can write the `.part`, so finish skips that extra read.
+- **Finish, cancel and chunks don't overlap.** Once a finish starts, new chunks are refused
+  (`chunk_busy`) and the ones already arriving are waited for before any check. Finish and cancel
+  of one transfer run one after the other, so a placed file always gets its downloaded-file mark
+  and a cancelled one is never placed. A download's finish is refused (`chunks_missing`) until
+  every chunk was sent at least once.
+- **Downloads read the file that was offered.** The agent records the file's real path (links
+  resolved), device and inode when it is offered and opens it once when the device pulls it; every
+  chunk is read through that handle, so a file or link put at the path later is never sent. After
+  an agent restart the file is reopened without following a link and must be the same file, size
+  and modification time (`source_changed` otherwise).
+- **The agent's own folder is never sent.** A file whose real path is inside the agent home (its
+  keys, `agent.json`, transfer records) is refused as a source, from the window, the tray and
+  `authdeck send`; the desktop app refuses such paths too.
+- **Transfer records are checked when loaded.** The `.part` path is derived from the receive folder
+  and the transfer id, never read back from the record; a record whose path differs, whose receive
+  folder or source is not an absolute path, or whose download lacks the source's identity is
+  dropped.
 - **Files stay in the receive folder.** Names from a device are cleaned into one plain name (no
   paths, no Windows device names even as `CON .txt`, no control characters including C1 and line
   separators, no invisible format characters), and a file never replaces
@@ -260,14 +284,20 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   that was waiting on the disk when the unpair landed is refused afterwards and leaves nothing.
   Forgetting a computer on the phone cancels that computer's transfers there too.
 - **Log lines** about transfers go through `logSafe`, like the link server's: no control or format
-  characters from a device's name or a file name.
+  characters from a device's name or a file name. A file-system error in a `file.*` request is
+  logged by its code (`EACCES`, `ENOSPC`, …) and the first 8 characters of the transfer id, never
+  its message, which names paths.
 - **The phones** limit downloads running at once and count space promised to open downloads, so a
   hostile computer can't fill their storage; both phone engines refuse HTTP redirects and read at
-  most 64 KB of an error body; the Android share target refuses `file://` and AuthDeck's own
-  content URIs.
+  most 64 KB of an error body; the Android share target refuses `file://`, AuthDeck's own content
+  URIs, and URIs naming another user (`0@…`). A phone saves a download under the name and size the
+  computer offered and refuses a `file.pull` reply that differs, and strips format characters from
+  names. The desktop app escapes notification text on Linux.
 - **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
   is withdrawn after 10 minutes (offers live in memory only). A transfer idle for a week ends, and
-  half-received files idle for a week are deleted, at start-up and daily.
+  half-received files idle for a week are deleted, at start-up and daily. Clean-up only looks in a
+  `.authdeck-partial` that is a real folder (not a link) owned by the agent's own account, and only
+  deletes files named `<transfer id>.part`.
 
 If the port is taken, usually by a second agent, the agent keeps running without file transfer and
 logs "Port 47475 is already in use, so file transfer is off".
