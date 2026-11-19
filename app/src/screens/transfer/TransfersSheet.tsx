@@ -72,7 +72,7 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
         </Section>
       ) : null}
       {rows.length === 0 && offers.length === 0 ? (
-        <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet, or use Send to phone in AuthDeck Agent.</Text>
+        <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.</Text>
       ) : rows.length === 0 ? null : (
         <Group>
           {rows.map((row) => (
