@@ -1,11 +1,11 @@
 /**
- * The download queue (at most MAX_RUNNING_DOWNLOADS running at once, the rest wait and can be cancelled), the
+ * The transfer queue (at most MAX_RUNNING_TRANSFERS running at once, uploads and downloads together, the rest wait and can be cancelled), the
  * phone running out of room, auto-save's limits, and forgetting a computer.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_MAX_WINDOW_BYTES, MAX_RUNNING_DOWNLOADS } from '../../src/transfer/controller';
+import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_MAX_WINDOW_BYTES, MAX_RUNNING_TRANSFERS } from '../../src/transfer/controller';
 import { aRecord } from './fakeNative';
 import { rowView } from '../../src/screens/transfer/view';
 import { LinkError, MAC, PIN, harness, id, settle, token } from './harness';
@@ -13,14 +13,28 @@ import { LinkError, MAC, PIN, harness, id, settle, token } from './harness';
 const MB = 1000 * 1000;
 const OTHER = 'agent-other';
 
-function pullsAnswer(h: ReturnType<typeof harness>, size = 10 * MB) {
+/** What each offer said, so the computer's pull reply names the same file and size. */
+const offeredFiles = new WeakMap<object, Map<string, { name: string; size: number }>>();
+
+function offeredOf(h: ReturnType<typeof harness>): Map<string, { name: string; size: number }> {
+  let files = offeredFiles.get(h);
+  if (!files) offeredFiles.set(h, (files = new Map()));
+  return files;
+}
+
+function pullsAnswer(h: ReturnType<typeof harness>) {
   let n = 100;
-  h.link.on('file.pull', () => ({ transferId: id(++n), token: token(n), port: 47475, spkiSha256: PIN, name: `f${n}`, size, chunkSize: 8 * MB }));
+  h.link.on('file.pull', (p) => ({ transferId: id(++n), token: token(n), port: 47475, spkiSha256: PIN, ...offeredOf(h).get(p.offerId)!, chunkSize: 8 * MB }));
   h.link.on('file.cancel', () => ({ port: 47475, spkiSha256: PIN }));
 }
 
+async function offerOne(h: ReturnType<typeof harness>, offerId: string, name: string, size: number) {
+  offeredOf(h).set(offerId, { name, size });
+  await h.controller.offered({ offerId, name, size });
+}
+
 async function offerMany(h: ReturnType<typeof harness>, count: number, size = 10 * MB) {
-  for (let i = 1; i <= count; i++) await h.controller.offered({ offerId: id(i), name: `f${i}`, size });
+  for (let i = 1; i <= count; i++) await offerOne(h, id(i), `f${i}`, size);
 }
 
 const started = (h: ReturnType<typeof harness>) => h.native.callsOf('startDownload').map((c) => c.start.transferId);
@@ -32,7 +46,7 @@ describe('the download queue', () => {
     await h.controller.start();
     await offerMany(h, 5);
     await h.controller.saveAll();
-    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_TRANSFERS);
     assert.deepEqual(h.controller.view().queued.map((o) => o.offerId), [id(4), id(5)]);
     assert.equal(h.controller.view().incoming.length, 0);
 
@@ -150,7 +164,7 @@ describe('the download queue', () => {
     assert.equal(h.native.callsOf('resume').length, 0);
   });
 
-  it('an offline computer’s downloads, paused or not, don’t block another computer’s Save', async () => {
+  it('another computer’s paused downloads leave their slot free; its running one takes a slot', async () => {
     const owners = { [id(60)]: { agentId: OTHER }, [id(61)]: { agentId: OTHER }, [id(62)]: { agentId: OTHER } };
     const h = harness({ saved: { owners, pausedByPerson: [id(60)] } });
     pullsAnswer(h);
@@ -162,6 +176,9 @@ describe('the download queue', () => {
     await h.controller.start();
     await offerMany(h, 3);
     await h.controller.saveAll();
+    assert.equal(started(h).length, 2, 'the cap counts running transfers to every computer');
+    h.native.emit('onDone', { transferId: id(62), size: 100 });
+    await settle();
     assert.equal(started(h).length, 3);
   });
 
@@ -171,7 +188,7 @@ describe('the download queue', () => {
     await h.controller.start();
     await offerMany(h, 6);
     await Promise.all(h.controller.view().incoming.map((o) => h.controller.save(o.offerId)));
-    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_TRANSFERS);
     assert.equal(h.controller.view().queued.length, 3);
   });
 
@@ -194,7 +211,7 @@ describe('the download queue', () => {
     pullsAnswer(h);
     await h.controller.start();
     await offerMany(h, 5);
-    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_TRANSFERS);
     assert.equal(h.controller.view().queued.length, 2);
     assert.equal(h.controller.view().incoming.length, 0);
   });
@@ -222,8 +239,8 @@ describe('auto-save limits', () => {
     const h = harness({ saved: { autoSave: [MAC.agentId] } });
     pullsAnswer(h);
     await h.controller.start();
-    await h.controller.offered({ offerId: id(1), name: 'big', size: AUTO_SAVE_MAX_FILE_BYTES + 1 });
-    await h.controller.offered({ offerId: id(2), name: 'edge', size: AUTO_SAVE_MAX_FILE_BYTES });
+    await offerOne(h, id(1), 'big', AUTO_SAVE_MAX_FILE_BYTES + 1);
+    await offerOne(h, id(2), 'edge', AUTO_SAVE_MAX_FILE_BYTES);
     assert.deepEqual(h.controller.view().incoming.map((o) => o.offerId), [id(1)]);
     assert.equal(started(h).length, 1);
   });
@@ -231,7 +248,7 @@ describe('auto-save limits', () => {
   it('asks once a computer sent more than the window allows, counting only that computer', async () => {
     const size = AUTO_SAVE_MAX_WINDOW_BYTES / 4;
     const h = harness({ saved: { autoSave: [MAC.agentId] } });
-    pullsAnswer(h, size);
+    pullsAnswer(h);
     await h.controller.start();
     await offerMany(h, 5, size);
     assert.deepEqual(h.controller.view().incoming.map((o) => o.offerId), [id(5)]);
@@ -241,7 +258,7 @@ describe('auto-save limits', () => {
 describe('the phone runs out of room', () => {
   it('a download that fails for room says plainly how much it needs', async () => {
     const h = harness();
-    pullsAnswer(h, 900 * MB);
+    pullsAnswer(h);
     await h.controller.start();
     await offerMany(h, 2, 900 * MB);
     await h.controller.saveAll();
@@ -260,7 +277,7 @@ describe('the phone runs out of room', () => {
 
   it('a download native refuses at start for room is told the same way, and the computer drops it', async () => {
     const h = harness();
-    pullsAnswer(h, 2_000 * MB);
+    pullsAnswer(h);
     h.native.startDownload = async () => {
       throw Object.assign(new Error('no room'), { code: 'insufficient_space' });
     };
@@ -303,7 +320,7 @@ describe('forgetting a computer', () => {
     await h.controller.start();
     h.setComputer(MAC);
     await offerMany(h, 5); // auto-saved: one starts (two open downloads hold slots), four queue
-    await h.controller.offered({ offerId: id(20), name: 'big', size: AUTO_SAVE_MAX_FILE_BYTES + 1 });
+    await offerOne(h, id(20), 'big', AUTO_SAVE_MAX_FILE_BYTES + 1);
     assert.ok(h.controller.view().queued.length > 0);
     assert.equal(h.controller.view().incoming.length, 1);
     const sentBefore = h.link.sent.length;
@@ -354,5 +371,144 @@ describe('forgetting a computer', () => {
     assert.deepEqual(h.controller.view().rows.map((r) => r.transferId).sort(), [id(1), id(5)]);
     assert.ok(h.saved().owners[id(1)]);
     assert.match(h.notices.at(-1)!.title, /Couldn't stop a transfer/);
+  });
+});
+
+describe('uploads share the cap', () => {
+  const MAX = MAX_RUNNING_TRANSFERS;
+
+  function offersAccepted(h: ReturnType<typeof harness>) {
+    let n = 500;
+    h.link.on('file.offer', (p) => ({ transferId: id(++n), token: token(n), port: 47475, spkiSha256: PIN, name: p.name, size: p.size, chunkSize: 8 * MB }));
+  }
+
+  const uploads = (h: ReturnType<typeof harness>) => h.native.callsOf('startUpload').map((c) => c.start.transferId);
+  const files = (count: number) => Array.from({ length: count }, (_, i) => ({ uri: `content://${i + 1}`, name: `u${i + 1}`, size: MB }));
+
+  it('a send of many files starts three and shows the rest waiting, offering them only when they start', async () => {
+    const h = harness();
+    offersAccepted(h);
+    await h.controller.start();
+    await h.controller.send(files(5));
+    assert.equal(uploads(h).length, MAX);
+    assert.equal(h.link.sentOf('file.offer').length, MAX, 'a waiting file is not offered yet (an unstarted upload ends after 10 minutes)');
+    assert.deepEqual(h.controller.view().queuedSends.map((q) => q.file.name), ['u4', 'u5']);
+
+    h.native.emit('onDone', { transferId: uploads(h)[0], size: MB });
+    await settle();
+    assert.equal(uploads(h).length, 4);
+    assert.deepEqual(h.controller.view().queuedSends.map((q) => q.file.name), ['u5']);
+  });
+
+  it('uploads wait behind running downloads, and downloads behind running uploads, oldest first', async () => {
+    const h = harness();
+    pullsAnswer(h);
+    offersAccepted(h);
+    await h.controller.start();
+    await offerMany(h, 2);
+    await h.controller.saveAll();
+    await h.controller.send(files(2));
+    assert.equal(started(h).length, 2);
+    assert.equal(uploads(h).length, 1);
+    assert.equal(h.controller.view().queuedSends.length, 1);
+
+    await offerOne(h, id(3), 'f3', 10 * MB);
+    await h.controller.save(id(3));
+    assert.equal(h.controller.view().queued.length, 1, 'a saved offer waits behind the running transfers');
+    h.native.emit('onDone', { transferId: started(h)[0], size: 10 * MB });
+    await settle();
+    assert.equal(uploads(h).length, 2, 'the send queued first starts first');
+    assert.equal(h.controller.view().queued.length, 1);
+  });
+
+  it('counts running uploads to another computer too', async () => {
+    const owners = { [id(70)]: { agentId: OTHER, sourceUri: 'content://70' }, [id(71)]: { agentId: OTHER, sourceUri: 'content://71' } };
+    const h = harness({ saved: { owners } });
+    offersAccepted(h);
+    h.native.records = [aRecord({ transferId: id(70), direction: 'upload', state: 'running' }), aRecord({ transferId: id(71), direction: 'upload', state: 'running' })];
+    await h.controller.start();
+    await h.controller.send(files(2));
+    assert.equal(uploads(h).length, 1);
+  });
+
+  it('Cancel on a waiting send drops it without telling the computer', async () => {
+    const h = harness();
+    offersAccepted(h);
+    await h.controller.start();
+    await h.controller.send(files(4));
+    const waiting = h.controller.view().queuedSends[0]!;
+    h.controller.cancelQueuedSend(waiting.sendId);
+    assert.deepEqual(h.controller.view().queuedSends, []);
+    h.native.emit('onDone', { transferId: uploads(h)[0], size: MB });
+    await settle();
+    assert.equal(uploads(h).length, MAX, 'the cancelled one never starts');
+    assert.equal(h.link.sentOf('file.offer').length, MAX);
+  });
+
+  it('an upload’s Try again queues behind running transfers too, shown as waiting', async () => {
+    const h = harness();
+    offersAccepted(h);
+    h.link.on('file.token', (p) => ({ transferId: p.transferId, token: token(90), port: 47475, spkiSha256: PIN }));
+    await h.controller.start();
+    await h.controller.send(files(4));
+    const [first] = uploads(h);
+    h.native.emit('onFailed', { transferId: first, code: 'unreachable', message: 'x' });
+    await settle();
+    assert.equal(uploads(h).length, 4, 'the waiting send took the failed one’s slot');
+    await h.controller.retry(first!);
+    const row = () => h.controller.view().rows.find((r) => r.transferId === first)!;
+    assert.equal(row().queued, true);
+    assert.equal(rowView(row(), 'MacBook').status, 'Waiting to start');
+    assert.deepEqual(rowView(row(), 'MacBook').actions, ['cancel']);
+    h.native.emit('onDone', { transferId: uploads(h)[1], size: MB });
+    await settle();
+    await settle();
+    assert.deepEqual(h.native.callsOf('resume').map((c) => c.transferId), [first]);
+  });
+
+  it('a queued Try again on an upload the computer forgot sends it afresh', async () => {
+    const h = harness();
+    offersAccepted(h);
+    h.link.on('file.token', () => {
+      throw new LinkError('not_found', 'gone');
+    });
+    await h.controller.start();
+    await h.controller.send(files(4));
+    const [first] = uploads(h);
+    h.native.emit('onFailed', { transferId: first, code: 'unreachable', message: 'x' });
+    await settle();
+    await h.controller.retry(first!);
+    h.native.emit('onDone', { transferId: uploads(h)[1], size: MB });
+    await settle();
+    await settle();
+    assert.equal(h.controller.view().rows.some((r) => r.transferId === first), false);
+    assert.deepEqual(h.link.sentOf('file.offer').at(-1), { name: 'u1', size: MB });
+  });
+
+  it('refusals for room among queued files are told in one notice once the last was offered', async () => {
+    const h = harness();
+    let n = 600;
+    h.link.on('file.offer', (p) =>
+      p.size > MB
+        ? { port: 47475, spkiSha256: PIN, refused: 'insufficient_space', needed: p.size + 256, free: 5 }
+        : { transferId: id(++n), token: token(n), port: 47475, spkiSha256: PIN, name: p.name, size: p.size, chunkSize: MB },
+    );
+    await h.controller.start();
+    await h.controller.send([...files(3), { uri: 'big1', name: 'big1', size: 2 * MB }, { uri: 'big2', name: 'big2', size: 3 * MB }]);
+    assert.equal(h.notices.length, 0, 'two files still wait');
+    for (const transferId of uploads(h)) h.native.emit('onDone', { transferId, size: MB });
+    await settle();
+    await settle();
+    assert.equal(h.notices.length, 1);
+    assert.match(h.notices[0]!.title, /room for 2 of the files/);
+  });
+
+  it('forgetting the computer drops its waiting sends', async () => {
+    const h = harness();
+    offersAccepted(h);
+    await h.controller.start();
+    await h.controller.send(files(5));
+    await h.controller.forgetComputer(MAC.agentId);
+    assert.deepEqual(h.controller.view().queuedSends, []);
   });
 });

@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { haptics } from '../../lib/haptics';
 import { useStore } from '../../state/store';
 import { transfers, useTransfers } from '../../transfer/app';
-import { type IncomingOffer, isFinished, MAX_RUNNING_DOWNLOADS, type TransferRow } from '../../transfer/controller';
+import { isFinished, MAX_RUNNING_TRANSFERS, type TransferRow } from '../../transfer/controller';
 import { openReceivedFile } from '../../transfer/open';
 import { useLive } from '../../state/live';
 import { GhostButton } from '../../ui/controls';
@@ -51,6 +51,8 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
   const rows = useTransfers((view) => view.rows);
   const offers = useTransfers((view) => view.incoming);
   const queued = useTransfers((view) => view.queued);
+  const queuedSends = useTransfers((view) => view.queuedSends);
+  const waiting = queued.length + queuedSends.length;
   const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
   const anyFinished = rows.some(isFinished);
   return (
@@ -72,16 +74,19 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
           </Group>
         </Section>
       ) : null}
-      {queued.length > 0 ? (
-        <Section title="Waiting to start" footer={`${MAX_RUNNING_DOWNLOADS} files come in at a time; these start as others finish.`}>
+      {waiting > 0 ? (
+        <Section title="Waiting to start" footer={`${MAX_RUNNING_TRANSFERS} files move at a time; these start as others finish.`}>
           <Group>
             {queued.map((offer) => (
-              <QueuedRow key={offer.offerId} offer={offer} />
+              <QueuedRow key={offer.offerId} name={offer.name} size={offer.size} onCancel={async () => transfers?.decline(offer.offerId)} />
+            ))}
+            {queuedSends.map((queuedSend) => (
+              <QueuedRow key={queuedSend.sendId} name={queuedSend.file.name} size={queuedSend.file.size} onCancel={async () => transfers?.cancelQueuedSend(queuedSend.sendId)} />
             ))}
           </Group>
         </Section>
       ) : null}
-      {rows.length === 0 && offers.length === 0 && queued.length === 0 ? (
+      {rows.length === 0 && offers.length === 0 && waiting === 0 ? (
         <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.</Text>
       ) : rows.length === 0 ? null : (
         <Group>
@@ -94,14 +99,15 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
   );
 }
 
-function QueuedRow({ offer }: { offer: IncomingOffer }) {
+/** A saved offer or a send waiting for a free slot, with Cancel. */
+function QueuedRow({ name, size, onCancel }: { name: string; size: number; onCancel: () => Promise<void> }) {
   const cancel = () => {
     haptics.tick();
-    transfers?.decline(offer.offerId).catch(report(`Couldn't cancel ${offer.name}`));
+    onCancel().catch(report(`Couldn't cancel ${name}`));
   };
   return (
     <View style={{ gap: 10, paddingHorizontal: 18, paddingVertical: 12 }}>
-      <FileLine name={offer.name} size={offer.size} />
+      <FileLine name={name} size={size} />
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
         <GhostButton small icon={ACTION_ICONS.cancel} label={ACTION_LABELS.cancel} onPress={cancel} />
       </View>

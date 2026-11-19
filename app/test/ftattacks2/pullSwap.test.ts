@@ -29,10 +29,16 @@ describe('a file.pull reply that differs from the offer', () => {
     await h.controller.offered({ offerId: id(1), name: 'holiday.jpg', size: 12_000 });
     const shown = h.controller.view().incoming[0]!;
     await h.controller.save(shown.offerId);
-    const started = h.native.callsOf('startDownload')[0]!.start;
-    console.log(`the person approved "${shown.name}" (${shown.size} bytes); native was told to save "${started.name}" (${started.size} bytes)`);
-    assert.equal(started.name, shown.name, 'the saved name is not the one the person approved');
-    assert.equal(started.size, shown.size, 'the saved size is not the one the person approved');
+    const started = h.native.callsOf('startDownload').map((call) => call.start);
+    console.log(`the person approved "${shown.name}" (${shown.size} bytes); native was told to save ${JSON.stringify(started.map(({ name, size }) => ({ name, size })))}`);
+    // Assertion changed from the first version, which read startDownload[0]: the fix refuses the
+    // swapped reply, so nothing may start at all; whatever starts must be what the person approved.
+    for (const start of started) {
+      assert.equal(start.name, shown.name, 'the saved name is not the one the person approved');
+      assert.equal(start.size, shown.size, 'the saved size is not the one the person approved');
+    }
+    assert.deepEqual(h.link.sentOf('file.cancel'), [{ transferId: id(900) }], 'the computer is told to drop the transfer it opened');
+    assert.match(h.notices.at(-1)!.detail!, /sent something different from what it offered/);
   });
 
   it('auto-save stays within its window budget (fails while it counts offered sizes)', async () => {

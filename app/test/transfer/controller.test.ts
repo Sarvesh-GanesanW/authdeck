@@ -127,10 +127,13 @@ describe('computer to phone', () => {
   it('stacks several offers and saves them all', async () => {
     const h = harness();
     let n = 20;
-    h.link.on('file.pull', (p) => ({ ...pullReply, transferId: id(++n), name: `f${p.offerId.slice(-1)}` }));
+    const offers = [{ offerId: id(1), name: 'a', size: 1 }, { offerId: id(2), name: 'b', size: 2 }];
+    h.link.on('file.pull', (p) => {
+      const { name, size } = offers.find((o) => o.offerId === p.offerId)!;
+      return { ...pullReply, transferId: id(++n), name, size };
+    });
     await h.controller.start();
-    await h.controller.offered({ offerId: id(1), name: 'a', size: 1 });
-    await h.controller.offered({ offerId: id(2), name: 'b', size: 2 });
+    for (const offer of offers) await h.controller.offered(offer);
     assert.equal(h.controller.view().incoming.length, 2);
     await h.controller.saveAll();
     assert.equal(h.native.callsOf('startDownload').length, 2);

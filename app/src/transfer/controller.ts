@@ -22,7 +22,7 @@ import type {
   TransferState,
 } from '../../modules/authdeck-transfer';
 import type { FileMethod, FileMethods, FileTicket } from '../protocol';
-import { type FailureWords, failureWords, goneWords, noRoomForSeveral, noRoomOnComputer, noRoomOnPhone } from './words';
+import { cleanFileName, type FailureWords, failureWords, goneWords, noRoomForSeveral, noRoomOnComputer, noRoomOnPhone, swappedPullWords } from './words';
 
 /** Parallel connections per transfer: the spike's choice for Wi-Fi (docs/file-transfer.md, decision 5). */
 export const TRANSFER_CONNECTIONS = 4;
@@ -30,11 +30,13 @@ export const TRANSFER_CONNECTIONS = 4;
 const GIB = 1024 ** 3;
 
 /**
- * Downloads running at once. Saved offers, and stopped downloads being resumed or tried again, wait
- * in the queue past this. Only concurrency: storage is guarded by native's space check, which
- * counts what every open download (running, paused or waiting) still owes.
+ * Transfers running at once, uploads and downloads together, to every computer. Each takes
+ * TRANSFER_CONNECTIONS connections, and 3 x 4 stays within the 16 a computer allows one device.
+ * Sends, saved offers, and stopped transfers being resumed or tried again wait in the queue past
+ * this. Only concurrency: storage is guarded by native's space check, which counts what every open
+ * download (running, paused or waiting) still owes.
  */
-export const MAX_RUNNING_DOWNLOADS = 3;
+export const MAX_RUNNING_TRANSFERS = 3;
 /** With auto-save on, a file bigger than this is asked about (the Incoming sheet), not saved silently. */
 export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
@@ -114,7 +116,7 @@ export interface TransferRow {
   failure?: FailureWords;
   savedUri?: string;
   savedName?: string;
-  /** Resume or Try again is waiting for a free download slot. */
+  /** Resume or Try again is waiting for a free transfer slot. */
   queued?: boolean;
 }
 
@@ -134,19 +136,29 @@ export interface OutgoingFile {
   size: number;
 }
 
+/** A file the person sent that waits for a free slot; it is offered to its computer then. */
+export interface QueuedSend {
+  sendId: string;
+  agentId: string;
+  computerName: string;
+  file: OutgoingFile;
+}
+
 export interface TransferView {
   /** Newest first. */
   rows: TransferRow[];
   incoming: IncomingOffer[];
-  /** Offers the person saved (or auto-save took) that wait for a free download slot, oldest first. */
+  /** Offers the person saved (or auto-save took) that wait for a free slot, oldest first. */
   queued: IncomingOffer[];
+  /** Files the person sent that wait for a free slot, oldest first. */
+  queuedSends: QueuedSend[];
   /** Files another app shared to AuthDeck, waiting for Send or Cancel. */
   shared: SharedItem[];
   /** Computers whose files are saved without asking. */
   autoSave: string[];
 }
 
-export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], shared: [], autoSave: [] };
+export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], queuedSends: [], shared: [], autoSave: [] };
 
 const FINISHED: ReadonlySet<TransferState> = new Set(['done', 'failed', 'cancelled']);
 
@@ -173,6 +185,34 @@ const isNoRoomHere = (code: TransferErrorCode, row: TransferRow): boolean => row
 /** `provide` for a transfer native runs and waits on for a token, `resume` for a stopped one. */
 type ResumeHow = 'provide' | 'resume';
 
+/** A stopped transfer waiting for a slot; `retry` when Try again queued it. */
+interface QueuedResume {
+  transferId: string;
+  how: ResumeHow;
+  retry: boolean;
+}
+
+/** The next new transfer to open: a saved offer to pull or a send to offer. */
+type QueuedStart = { kind: 'pull'; offer: IncomingOffer } | { kind: 'send'; send: QueuedSend };
+
+interface NoRoom {
+  name: string;
+  needed: number;
+  free: number;
+}
+
+/** One Send's files: their refusals are told in one notice once the last of them was offered. */
+interface SendBatch {
+  computer: TransferComputer;
+  sendIds: Set<string>;
+  noRoom: NoRoom[];
+}
+
+/** The pull reply names the file and size the offer did (its name cleaned as the offer's was). */
+function pullMatchesOffer(ticket: FileMethods['file.pull']['result'], offer: IncomingOffer): boolean {
+  return cleanFileName(ticket.name) === offer.name && ticket.size === offer.size;
+}
+
 function isRefusal(reply: FileMethods['file.offer']['result']): reply is Extract<FileMethods['file.offer']['result'], { refused: string }> {
   return 'refused' in reply;
 }
@@ -185,10 +225,15 @@ export class TransferController {
   private readonly offers = new Set<string>();
   private unsubscribers: (() => void)[] = [];
   private starting: Promise<void> | null = null;
-  /** `file.pull`s asked and not yet handed to native: they hold a download slot. */
-  private pulling = 0;
-  /** Stopped downloads waiting for a slot to resume, oldest first; their rows show `queued`. */
-  private resumeQueue: { transferId: string; how: ResumeHow }[] = [];
+  /** `file.pull`s and `file.offer`s asked and not yet handed to native: each holds a slot. */
+  private opening = 0;
+  /** Stopped transfers waiting for a slot to resume, oldest first; their rows show `queued`. */
+  private resumeQueue: QueuedResume[] = [];
+  /** When each queued offer or send joined the queue, so they start oldest first. */
+  private readonly queuedAt = new Map<string, number>();
+  private queueCount = 0;
+  private sendCount = 0;
+  private readonly sendBatches: SendBatch[] = [];
   /** What auto-save took from each computer lately, for AUTO_SAVE_MAX_WINDOW_BYTES. */
   private autoSaved: { agentId: string; at: number; size: number }[] = [];
   /** Bumped each time a computer is forgotten, so a pull or offer under way for it stops. */
@@ -235,45 +280,81 @@ export class TransferController {
 
   // ---- phone to computer -------------------------------------------------------------------
 
-  /** Offers each file to the active computer and starts the uploads it accepts. */
+  /** Queues each file for the active computer; each is offered and uploaded once a slot is free. */
   async send(files: readonly OutgoingFile[]): Promise<void> {
     if (files.length === 0) return;
     const computer = this.requireComputer();
     if (!computer) return;
     await this.deps.beforeTransfer();
-    const forgetsBefore = this.forgetsOf(computer.agentId);
-    const noRoom: { name: string; needed: number; free: number }[] = [];
-    for (const file of files) {
-      try {
-        const reply = await this.deps.link.request('file.offer', { name: file.name, size: file.size });
-        if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
-        if (isRefusal(reply)) {
-          noRoom.push({ name: file.name, needed: reply.needed, free: reply.free });
-          continue;
-        }
-        await this.deps.native.startUpload({
-          host: computer.host,
-          port: reply.port,
-          spkiSha256: reply.spkiSha256,
-          transferId: reply.transferId,
-          token: reply.token,
-          chunkSize: reply.chunkSize,
-          connections: TRANSFER_CONNECTIONS,
-          sourceUri: file.uri,
-          name: reply.name,
-          size: reply.size,
-        });
-        if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId)) return;
-        this.own(reply.transferId, { agentId: computer.agentId, sourceUri: file.uri });
-        this.putRow({ transferId: reply.transferId, agentId: computer.agentId, direction: 'upload', name: reply.name, size: reply.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
-      } catch (err) {
-        this.deps.say({ tone: 'fail', title: `Couldn't send ${file.name}`, detail: errorText(err) });
-      }
-    }
-    this.sayNoRoom(computer, noRoom);
+    const sends = files.map((file): QueuedSend => ({
+      sendId: `send-${++this.sendCount}`,
+      agentId: computer.agentId,
+      computerName: computer.name,
+      file: { ...file, name: cleanFileName(file.name) },
+    }));
+    this.sendBatches.push({ computer, sendIds: new Set(sends.map((queued) => queued.sendId)), noRoom: [] });
+    sends.forEach((queued) => this.markQueued(queued.sendId));
+    this.update({ queuedSends: [...this.view().queuedSends, ...sends] });
+    await this.startQueued();
   }
 
-  private sayNoRoom(computer: TransferComputer, noRoom: { name: string; needed: number; free: number }[]): void {
+  /** Cancel on a send waiting in the queue: it leaves without the computer hearing of it. */
+  cancelQueuedSend(sendId: string): void {
+    if (!this.view().queuedSends.some((queued) => queued.sendId === sendId)) return;
+    this.update({ queuedSends: this.view().queuedSends.filter((queued) => queued.sendId !== sendId) });
+    this.sendSettled(sendId);
+  }
+
+  /** Offers one queued file and starts the upload the computer accepts. */
+  private async offerUpload(queued: QueuedSend, computer: TransferComputer): Promise<void> {
+    const { file } = queued;
+    const forgetsBefore = this.forgetsOf(computer.agentId);
+    try {
+      const reply = await this.deps.link.request('file.offer', { name: file.name, size: file.size });
+      if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+      if (isRefusal(reply)) {
+        this.batchOf(queued.sendId)?.noRoom.push({ name: file.name, needed: reply.needed, free: reply.free });
+        return;
+      }
+      const name = cleanFileName(reply.name);
+      await this.deps.native.startUpload({
+        host: computer.host,
+        port: reply.port,
+        spkiSha256: reply.spkiSha256,
+        transferId: reply.transferId,
+        token: reply.token,
+        chunkSize: reply.chunkSize,
+        connections: TRANSFER_CONNECTIONS,
+        sourceUri: file.uri,
+        name,
+        size: reply.size,
+      });
+      if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId)) return;
+      this.own(reply.transferId, { agentId: computer.agentId, sourceUri: file.uri });
+      this.putRow({ transferId: reply.transferId, agentId: computer.agentId, direction: 'upload', name, size: reply.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+    } catch (err) {
+      this.deps.say({ tone: 'fail', title: `Couldn't send ${file.name}`, detail: errorText(err) });
+    } finally {
+      this.sendSettled(queued.sendId);
+    }
+  }
+
+  private batchOf(sendId: string): SendBatch | undefined {
+    return this.sendBatches.find((batch) => batch.sendIds.has(sendId));
+  }
+
+  /** A send was offered or cancelled; after its batch's last one, say which found no room. */
+  private sendSettled(sendId: string): void {
+    this.queuedAt.delete(sendId);
+    const batch = this.batchOf(sendId);
+    if (!batch) return;
+    batch.sendIds.delete(sendId);
+    if (batch.sendIds.size > 0) return;
+    this.sendBatches.splice(this.sendBatches.indexOf(batch), 1);
+    this.sayNoRoom(batch.computer, batch.noRoom);
+  }
+
+  private sayNoRoom(computer: TransferComputer, noRoom: NoRoom[]): void {
     if (noRoom.length === 0) return;
     const first = noRoom[0]!;
     if (noRoom.length === 1) {
@@ -306,7 +387,8 @@ export class TransferController {
 
   private addShared(items: SharedItem[]): void {
     const known = new Set(this.view().shared.map((item) => item.uri));
-    this.update({ shared: [...this.view().shared, ...items.filter((item) => !known.has(item.uri))] });
+    const added = items.filter((item) => !known.has(item.uri)).map((item) => ({ ...item, name: cleanFileName(item.name) }));
+    this.update({ shared: [...this.view().shared, ...added] });
   }
 
   // ---- computer to phone ---------------------------------------------------------------------
@@ -319,12 +401,13 @@ export class TransferController {
     const computer = this.deps.computer();
     if (!computer || this.offers.has(offer.offerId)) return;
     this.offers.add(offer.offerId);
-    const incoming: IncomingOffer = { ...offer, agentId: computer.agentId, computerName: computer.name };
+    const incoming: IncomingOffer = { offerId: offer.offerId, name: cleanFileName(offer.name), size: offer.size, agentId: computer.agentId, computerName: computer.name };
     if (!this.autoSaveTakes(incoming)) {
       this.update({ incoming: [...this.view().incoming, incoming] });
       return;
     }
     this.autoSaved.push({ agentId: incoming.agentId, at: this.now(), size: incoming.size });
+    this.markQueued(incoming.offerId);
     this.update({ queued: [...this.view().queued, incoming] });
     await this.startQueued();
   }
@@ -343,6 +426,7 @@ export class TransferController {
     const offer = this.view().incoming.find((o) => o.offerId === offerId);
     if (!offer) return;
     if (!this.requireComputer(offer.agentId)) return;
+    this.markQueued(offerId);
     this.update({ incoming: this.view().incoming.filter((o) => o.offerId !== offerId), queued: [...this.view().queued, offer] });
     await this.startQueued();
   }
@@ -352,33 +436,59 @@ export class TransferController {
   }
 
   /**
-   * Starts queued work of the connected computer while fewer than MAX_RUNNING_DOWNLOADS run:
-   * stopped downloads first (they are older), then saved offers. Each slot is taken before the
-   * first await, so saves and resumes that run together never pass the cap.
+   * Starts queued work of the connected computer while fewer than MAX_RUNNING_TRANSFERS run:
+   * stopped transfers first (they are older), then saved offers and sends, oldest first. Each slot
+   * is taken before the first await, so starts that run together never pass the cap.
    */
   private async startQueued(): Promise<void> {
-    while (this.runningDownloads() < MAX_RUNNING_DOWNLOADS) {
+    while (this.runningTransfers() < MAX_RUNNING_TRANSFERS) {
       const computer = this.deps.computer();
       if (!computer) return;
       const resume = this.takeQueuedResume(computer);
       if (resume) {
-        await this.refreshAndResume(resume.transferId, resume.how);
+        await this.resumeQueued(resume);
         continue;
       }
-      const next = this.view().queued.find((o) => o.agentId === computer.agentId);
+      const next = this.takeQueuedStart(computer);
       if (!next) return;
-      this.update({ queued: this.view().queued.filter((o) => o.offerId !== next.offerId) });
-      this.pulling++;
+      this.opening++;
       try {
-        await this.pull(next, computer);
+        if (next.kind === 'pull') await this.pull(next.offer, computer);
+        else await this.offerUpload(next.send, computer);
       } finally {
-        this.pulling--;
+        this.opening--;
       }
     }
   }
 
+  private markQueued(key: string): void {
+    this.queuedAt.set(key, ++this.queueCount);
+  }
+
+  /** Takes the connected computer's oldest saved offer or send off its queue. */
+  private takeQueuedStart(computer: TransferComputer): QueuedStart | undefined {
+    const offer = this.view().queued.find((o) => o.agentId === computer.agentId);
+    const send = this.view().queuedSends.find((queued) => queued.agentId === computer.agentId);
+    const order = (key: string) => this.queuedAt.get(key) ?? 0;
+    if (offer && (!send || order(offer.offerId) <= order(send.sendId))) {
+      this.queuedAt.delete(offer.offerId);
+      this.update({ queued: this.view().queued.filter((o) => o.offerId !== offer.offerId) });
+      return { kind: 'pull', offer };
+    }
+    if (!send) return undefined;
+    this.update({ queuedSends: this.view().queuedSends.filter((queued) => queued.sendId !== send.sendId) });
+    return { kind: 'send', send };
+  }
+
+  /** A queued resume got its slot; a queued Try again on an upload the computer forgot sends it afresh. */
+  private async resumeQueued(resume: QueuedResume): Promise<void> {
+    const resumed = await this.refreshAndResume(resume.transferId, resume.how);
+    const row = this.row(resume.transferId);
+    if (resumed === 'gone' && resume.retry && row) await this.retryGone(row);
+  }
+
   /** The oldest queued resume of the connected computer whose row still waits; drops stale ones. */
-  private takeQueuedResume(computer: TransferComputer): { transferId: string; how: ResumeHow } | undefined {
+  private takeQueuedResume(computer: TransferComputer): QueuedResume | undefined {
     const next = this.resumeQueue.find(({ transferId }) => this.row(transferId)?.agentId === computer.agentId);
     if (!next) return undefined;
     this.unqueueResume(next.transferId);
@@ -392,29 +502,25 @@ export class TransferController {
   }
 
   /**
-   * Downloads moving now: the connected computer's running ones, ones being resumed, and pulls
-   * under way. Paused, waiting and offline computers' downloads leave their slot free.
+   * Transfers moving now, either way and to any computer: running ones, ones being resumed, and
+   * pulls and offers under way. Paused, waiting and failed transfers leave their slot free.
    */
-  private runningDownloads(): number {
-    const connected = this.deps.computer()?.agentId;
-    const moving = this.view().rows.filter((row) => row.direction === 'download' && ((row.state === 'running' && row.agentId === connected) || this.resuming.has(row.transferId)));
-    return this.pulling + moving.length;
+  private runningTransfers(): number {
+    const moving = this.view().rows.filter((row) => row.state === 'running' || this.resuming.has(row.transferId));
+    return this.opening + moving.length;
   }
 
-  /**
-   * Resumes a stopped transfer; a download waits in the queue (its row shows `queued`) while
-   * MAX_RUNNING_DOWNLOADS run. Uploads are not capped.
-   */
-  private async resumeWithinCap(row: TransferRow, how: ResumeHow): Promise<'ok' | 'gone' | 'later' | 'queued'> {
-    if (row.direction === 'download' && this.runningDownloads() >= MAX_RUNNING_DOWNLOADS) {
-      if (!this.resumeQueue.some((entry) => entry.transferId === row.transferId)) this.resumeQueue.push({ transferId: row.transferId, how });
+  /** Resumes a stopped transfer, or queues it (its row shows `queued`) while MAX_RUNNING_TRANSFERS run. */
+  private async resumeWithinCap(row: TransferRow, how: ResumeHow, retry = false): Promise<'ok' | 'gone' | 'later' | 'queued'> {
+    if (this.runningTransfers() >= MAX_RUNNING_TRANSFERS) {
+      if (!this.resumeQueue.some((entry) => entry.transferId === row.transferId)) this.resumeQueue.push({ transferId: row.transferId, how, retry });
       this.patchRow(row.transferId, { queued: true });
       return 'queued';
     }
     return this.refreshAndResume(row.transferId, how);
   }
 
-  /** Starts the next queued download after a slot freed; failures there are told to the person. */
+  /** Starts the next queued transfer after a slot freed; failures there are told to the person. */
   private startNextQueued(): void {
     this.startQueued().catch((err: unknown) => this.deps.say({ tone: 'fail', title: "Couldn't start the next file", detail: errorText(err) }));
   }
@@ -430,6 +536,10 @@ export class TransferController {
       return;
     }
     if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+    if (!pullMatchesOffer(ticket, offer)) {
+      await this.refuseSwappedPull(offer, ticket);
+      return;
+    }
     try {
       await this.deps.native.startDownload({
         host: computer.host,
@@ -439,8 +549,8 @@ export class TransferController {
         token: ticket.token,
         chunkSize: ticket.chunkSize,
         connections: TRANSFER_CONNECTIONS,
-        name: ticket.name,
-        size: ticket.size,
+        name: offer.name,
+        size: offer.size,
       });
     } catch (err) {
       await this.downloadDidNotStart(offer, ticket, err);
@@ -448,15 +558,29 @@ export class TransferController {
     }
     if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, ticket.transferId)) return;
     this.own(ticket.transferId, { agentId: computer.agentId });
-    this.putRow({ transferId: ticket.transferId, agentId: computer.agentId, direction: 'download', name: ticket.name, size: ticket.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+    this.putRow({ transferId: ticket.transferId, agentId: computer.agentId, direction: 'download', name: offer.name, size: offer.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+  }
+
+  /**
+   * The computer's `file.pull` named another file or size than the offer the person (or auto-save)
+   * approved: nothing is saved, and the computer drops the transfer it opened.
+   */
+  private async refuseSwappedPull(offer: IncomingOffer, ticket: FileMethods['file.pull']['result']): Promise<void> {
+    this.deps.say({ tone: 'fail', ...swappedPullWords(offer.computerName, offer.name) });
+    await this.cancelOpened(ticket.transferId);
+  }
+
+  /** Tells the computer to drop a transfer the phone won't run; it times out there otherwise. */
+  private async cancelOpened(transferId: string): Promise<void> {
+    await this.deps.link.request('file.cancel', { transferId }).catch(() => undefined);
   }
 
   /** Native refused the download: say why, and let the computer drop the transfer it opened. */
   private async downloadDidNotStart(offer: IncomingOffer, ticket: FileMethods['file.pull']['result'], err: unknown): Promise<void> {
     const words =
-      nativeCode(err) === 'insufficient_space' ? noRoomOnPhone(ticket.name, ticket.size + this.owedByOpenDownloads()) : { title: `Couldn't save ${offer.name}`, detail: errorText(err) };
+      nativeCode(err) === 'insufficient_space' ? noRoomOnPhone(offer.name, offer.size + this.owedByOpenDownloads()) : { title: `Couldn't save ${offer.name}`, detail: errorText(err) };
     this.deps.say({ tone: 'fail', ...words });
-    await this.deps.link.request('file.cancel', { transferId: ticket.transferId }).catch(() => undefined); // it times out there otherwise
+    await this.cancelOpened(ticket.transferId);
   }
 
   private owedByOpenDownloads(exceptId?: string): number {
@@ -470,6 +594,7 @@ export class TransferController {
     const { incoming, queued } = this.view();
     const offer = incoming.find((o) => o.offerId === offerId) ?? queued.find((o) => o.offerId === offerId);
     if (!offer) return;
+    this.queuedAt.delete(offerId);
     this.update({ incoming: incoming.filter((o) => o.offerId !== offerId), queued: queued.filter((o) => o.offerId !== offerId) });
     try {
       await this.deps.link.request('file.cancel', { offerId });
@@ -521,15 +646,19 @@ export class TransferController {
   async retry(transferId: string): Promise<void> {
     const row = this.row(transferId);
     if (!row?.agentId || !this.requireComputer(row.agentId)) return;
-    const resumed = await this.resumeWithinCap(row, 'resume');
+    const resumed = await this.resumeWithinCap(row, 'resume', true);
     if (resumed === 'later') this.deps.say({ tone: 'fail', title: `Couldn't reach ${this.nameFor(row)}`, detail: 'Try again in a moment.' });
-    if (resumed !== 'gone') return;
-    const source = this.saved.owners[transferId]?.sourceUri;
-    if (row.direction !== 'upload' || !source) {
-      this.patchRow(transferId, { state: 'failed', failure: goneWords(row.direction, this.deps.computerName(row.agentId)) });
+    if (resumed === 'gone') await this.retryGone(row);
+  }
+
+  /** Try again found the transfer gone on the computer: an upload is sent afresh, a download can't be. */
+  private async retryGone(row: TransferRow): Promise<void> {
+    const source = this.saved.owners[row.transferId]?.sourceUri;
+    if (row.direction !== 'upload' || !source || !row.agentId) {
+      this.patchRow(row.transferId, { state: 'failed', failure: goneWords(row.direction, this.nameFor(row)) });
       return;
     }
-    await this.remove(transferId);
+    await this.remove(row.transferId);
     await this.send([{ uri: source, name: row.name, size: row.size }]);
   }
 
@@ -582,11 +711,15 @@ export class TransferController {
     });
     this.autoSaved = this.autoSaved.filter((taken) => taken.agentId !== agentId);
     this.resumeQueue = this.resumeQueue.filter((entry) => !dropped.has(entry.transferId));
-    const { rows, incoming, queued } = this.view();
+    const { rows, incoming, queued, queuedSends } = this.view();
+    for (const batch of this.sendBatches.filter((b) => b.computer.agentId === agentId)) this.sendBatches.splice(this.sendBatches.indexOf(batch), 1);
+    [...queued, ...incoming].filter((o) => o.agentId === agentId).forEach((o) => this.queuedAt.delete(o.offerId));
+    queuedSends.filter((q) => q.agentId === agentId).forEach((q) => this.queuedAt.delete(q.sendId));
     this.update({
       rows: rows.filter((row) => !dropped.has(row.transferId)),
       incoming: incoming.filter((o) => o.agentId !== agentId),
       queued: queued.filter((o) => o.agentId !== agentId),
+      queuedSends: queuedSends.filter((queued) => queued.agentId !== agentId),
       autoSave: this.saved.autoSave,
     });
   }
@@ -722,7 +855,7 @@ export class TransferController {
       transferId: record.transferId,
       agentId,
       direction: record.direction,
-      name: record.name,
+      name: cleanFileName(record.name),
       size: record.size,
       bytesDone: record.bytesDone,
       bytesPerSecond: 0,
