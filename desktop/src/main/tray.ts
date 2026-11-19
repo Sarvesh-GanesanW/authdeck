@@ -6,6 +6,8 @@ import type { ViewState } from '../shared/state';
 
 export interface TrayActions {
   open: () => void;
+  /** Shows the computer deck (and makes it, the first time). */
+  openDeck: () => void;
   pair: () => void;
   setStartAtSignIn: (enabled: boolean) => void;
   /** Ends every open env grant, as End all in the window does. */
@@ -15,8 +17,8 @@ export interface TrayActions {
 
 /** macOS menus use title case; Windows and Linux menus use sentence case. */
 const LABELS = {
-  macos: { pair: 'Pair a Device…', startAtSignIn: 'Start When I Sign In', endGrant: 'End Grant Now', endGrants: 'End All Grants' },
-  other: { pair: 'Pair a device…', startAtSignIn: 'Start when I sign in', endGrant: 'End grant now', endGrants: 'End all grants' },
+  macos: { openDeck: 'Open Deck', pair: 'Pair a Device…', startAtSignIn: 'Start When I Sign In', endGrant: 'End Grant Now', endGrants: 'End All Grants' },
+  other: { openDeck: 'Open deck', pair: 'Pair a device…', startAtSignIn: 'Start when I sign in', endGrant: 'End grant now', endGrants: 'End all grants' },
 };
 
 function agentLine(state: ViewState): string {
@@ -76,6 +78,7 @@ export class AgentTray {
       ...endGrants,
       { type: 'separator' },
       { label: 'Open AuthDeck Agent', click: this.actions.open },
+      { label: labels.openDeck, click: this.actions.openDeck },
       { label: labels.pair, click: this.actions.pair },
       { type: 'separator' },
       { label: labels.startAtSignIn, type: 'checkbox', checked: state.startAtSignIn, click: (item) => this.actions.setStartAtSignIn(item.checked) },

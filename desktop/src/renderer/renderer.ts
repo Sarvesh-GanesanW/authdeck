@@ -1,5 +1,5 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
-import { showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ViewState } from '../shared/state';
+import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ViewState } from '../shared/state';
 import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, statusOf, timeLeft, type OutcomeView } from './format';
 import { ICONS, type IconName } from './icons';
 
@@ -132,6 +132,7 @@ function pairView(state: ViewState): Child[] {
       raised(copy),
       raised(button([icon('refresh'), pairing ? 'New PIN' : 'Open pairing'], { focusKey: 'new-pin', onClick: () => api.openPairing() })),
     ]),
+    ...(state.devices.some(isComputerDeck) ? [] : [h('div', { class: 'address-row' }, [h('p', {}, ['No phone or tablet?']), deckButton(state)])]),
   ]);
   const qr = pairing?.qr ?? { size: 29, path: '' };
   return [h('div', { class: 'pair well c2' }, [qrCode(state.computerName, qr.size, qr.path), text])];
@@ -142,6 +143,17 @@ function repairNote(state: ViewState): Child[] {
   const waiting = state.devices.filter((device) => device.needsRepair).map((device) => device.deviceName);
   if (waiting.length === 0) return [];
   return [h('p', { class: 'repair-note' }, [`AuthDeck now encrypts the connection, so ${waiting.join(', ')} must pair once more. Keys and pages stay on the device.`])];
+}
+
+/** "Use this computer as a deck" until the deck is paired, then "Open deck". */
+function deckButton(state: ViewState): HTMLElement {
+  const label = state.devices.some(isComputerDeck) ? 'Open deck' : 'Use this computer as a deck';
+  return raised(button([icon('computer'), label], { focusKey: 'open-deck', onClick: () => api.openDeck() }), 'add');
+}
+
+function deviceIcon(device: DeviceView): IconName {
+  if (isComputerDeck(device)) return 'computer';
+  return device.form === 'phone' ? 'phone' : 'tablet';
 }
 
 function deviceState(device: DeviceView): HTMLElement {
@@ -158,7 +170,7 @@ function deviceCard(device: DeviceView): HTMLElement {
   const state = deviceState(device);
   return raised(
     h('div', { class: 'device c1' }, [
-      h('span', { class: 'tile c1', attrs: { 'aria-hidden': 'true' } }, [icon(device.form === 'phone' ? 'phone' : 'tablet')]),
+      h('span', { class: 'tile c1', attrs: { 'aria-hidden': 'true' } }, [icon(deviceIcon(device))]),
       h('div', { class: 'device-text' }, [
         h('span', { class: 'device-name', attrs: { title: device.deviceName } }, [device.deviceName]),
         state,
@@ -273,6 +285,7 @@ function pairedView(state: ViewState): Child[] {
     h('h2', { class: 'panel-title', attrs: { id: 'devices-title' } }, ['Devices']),
     h('div', { class: 'device-list' }, state.devices.map(deviceCard)),
     raised(button([icon('plus'), 'Pair another device'], { focusKey: 'pair-another', onClick: () => api.setPairingRequested(true) }), 'add'),
+    deckButton(state),
   ]);
   const list =
     state.activity.length > 0

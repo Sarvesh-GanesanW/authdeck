@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
@@ -8,6 +8,8 @@ import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
 import { applyCommandRunner, commandRunner } from './commandRunner';
+import { ComputerDeck } from './deck/computerDeck';
+import { DECK_SCHEME_PRIVILEGES } from './deck/scheme';
 import { PairingSync, type PairingControl } from './pairingSync';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden } from './startAtSignIn';
@@ -28,9 +30,24 @@ let cliPath: CliPathState | null = null;
 const cli = cliLayout(platform);
 const pairingSync = new PairingSync((message) => console.error(message));
 
-const host = new AgentHost(authdeckHome(), app.getName(), (event) => {
+const home = authdeckHome();
+const host = new AgentHost(home, app.getName(), (event) => {
   if (event?.type === 'device.paired') pairingRequested = false;
   publishState();
+});
+
+// Before the app is ready, as Electron requires: the deck's page gets a real, secure origin.
+protocol.registerSchemesAsPrivileged([DECK_SCHEME_PRIVILEGES]);
+const deck = new ComputerDeck({
+  home,
+  platform,
+  outDir: __dirname,
+  icon: isMac ? undefined : path.join(resources, 'icon.png'),
+  agentHost: host,
+  agentWindowServesPairing: () => windowOnScreen() && showsPairing(viewState()),
+  isQuitting: () => quitting,
+  onShownOrHidden: () => syncDock(),
+  backgroundColor: () => windowBackground(),
 });
 
 function viewState(): ViewState {
@@ -124,7 +141,7 @@ function createWindow(): BrowserWindow {
     if (quitting) return;
     event.preventDefault();
     created.hide();
-    if (isMac) app.dock?.hide();
+    syncDock();
   });
   created.on('closed', () => {
     if (window === created) window = null;
@@ -142,6 +159,30 @@ function showWindow(): void {
   if (shown.webContents.isLoading()) shown.once('ready-to-show', () => shown.show());
   else shown.show();
   shown.focus();
+}
+
+/** macOS: the Dock icon shows while the agent window or the deck is on screen. */
+function syncDock(): void {
+  if (!isMac) return;
+  if (windowOnScreen() || deck.window.isVisible()) void app.dock?.show();
+  else app.dock?.hide();
+}
+
+/**
+ * Opens the deck. A deck that isn't paired yet takes over from the agent window's pairing view,
+ * which would otherwise keep pairing open for a phone and refuse the deck its ticket.
+ */
+function showDeck(): void {
+  if (quitting) return;
+  if (!deck.isPaired() && windowOnScreen() && showsPairing(viewState())) window?.hide();
+  if (isMac) void app.dock?.show();
+  deck.window.show();
+}
+
+/** Starts the agent; a deck paired before starts too, hidden, so it answers env requests at once. */
+async function startAgent(): Promise<void> {
+  await host.start();
+  if (host.running && deck.isPaired()) deck.window.ensure();
 }
 
 function showPairing(): void {
@@ -279,7 +320,8 @@ function registerIpc(): void {
   ipcMain.on(IPC.setStartAtSignIn, (_event, enabled: boolean) => changeStartAtSignIn(enabled));
   ipcMain.on(IPC.chooseCommandRunner, (_event, anchor: AnchorRect) => chooseCommandRunner(anchor));
   ipcMain.on(IPC.openAccessibilitySettings, () => void shell.openExternal(ACCESSIBILITY_SETTINGS_URL));
-  ipcMain.on(IPC.retryStart, () => void host.start());
+  ipcMain.on(IPC.retryStart, () => void startAgent());
+  ipcMain.on(IPC.openDeck, () => showDeck());
   ipcMain.on(IPC.endGrant, (_event, grantId: string) => host.endGrant(grantId));
   ipcMain.on(IPC.endAllGrants, () => host.endAllGrants('ended-on-computer'));
   ipcMain.on(IPC.chooseCliPath, (_event, anchor: AnchorRect) => chooseCliPath(anchor));
@@ -314,15 +356,20 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     setApplicationMenu();
     registerIpc();
+    deck.registerIpc(ipcMain);
     checkAccessibility();
     tray = new AgentTray(resources, platform, {
       open: showWindow,
+      openDeck: showDeck,
       pair: showPairing,
       setStartAtSignIn: changeStartAtSignIn,
       endGrants: () => host.endAllGrants('ended-on-computer'),
       quit,
     });
     endGrantsOnLockAndSleep(powerMonitor, (reason) => host.endAllGrants(reason));
+    // The same events that end grants end the deck's unlock.
+    powerMonitor.on('lock-screen', () => deck.relockFromSystem());
+    powerMonitor.on('suspend', () => deck.relockFromSystem());
     if (startedHidden(platform)) {
       // Loaded but not shown, so opening it from the tray is instant.
       window = createWindow();
@@ -330,7 +377,7 @@ if (!app.requestSingleInstanceLock()) {
     } else {
       showWindow();
     }
-    void host.start();
+    void startAgent();
     if (cli) {
       void refreshCli(cli, cliSystem)
         .catch((err: unknown) => console.error(`Could not update the authdeck command on the PATH: ${(err as Error).message}`))

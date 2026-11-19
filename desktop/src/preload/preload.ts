@@ -17,6 +17,7 @@ const api: DesktopApi = {
   endGrant: (grantId) => ipcRenderer.send(IPC.endGrant, grantId),
   endAllGrants: () => ipcRenderer.send(IPC.endAllGrants),
   chooseCliPath: (anchor) => ipcRenderer.send(IPC.chooseCliPath, anchor),
+  openDeck: () => ipcRenderer.send(IPC.openDeck),
 };
 
 contextBridge.exposeInMainWorld('authdeck', api);

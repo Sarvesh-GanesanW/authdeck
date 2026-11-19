@@ -1,0 +1,183 @@
+import { Notification, safeStorage, systemPreferences, type IpcMain } from 'electron';
+import path from 'node:path';
+import type { RunningAgent } from '../../../../agent/src/agent.ts';
+import { pairUrl } from '../../../../agent/src/banner.ts';
+import { loadLinkKey, type AgentConfig } from '../../../../agent/src/config.ts';
+import type { DeckAgentAddress, DeckPlatform, DeckSecretProtection } from '../../shared/deckBridge.ts';
+import { DECK_IPC } from '../../shared/deckIpc.ts';
+import { isComputerDeck } from '../../shared/state.ts';
+import { registerDeckIpc } from './deckIpcHandlers.ts';
+import { DeckLock, emptyLockRecord, parseLockRecord, type TouchId } from './deckLock.ts';
+import { DeckWindow } from './deckWindow.ts';
+import { DeckError } from './errors.ts';
+import { SCRYPT_COST } from './passcode.ts';
+import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
+import { DeckPrivateFiles } from './privateFiles.ts';
+import { secretProtection } from './protection.ts';
+import { SealedJsonFile, type Sealer } from './sealedFile.ts';
+import { DeckSecretStore, emptySecrets, parseSecrets } from './secretStore.ts';
+
+/** The deck's folder in AUTHDECK_HOME: secrets.bin and lock.bin (sealed) and files/ (private). */
+export const DECK_DIR_NAME = 'deck';
+
+/** The running agent and its config, as AgentHost keeps them. */
+export interface DeckAgentSource {
+  readonly running: RunningAgent | null;
+  config(): AgentConfig;
+}
+
+/** The system services the deck uses; tests and the hidden check pass stand-ins. */
+export interface DeckSystem {
+  sealer: Sealer;
+  protection: () => Promise<DeckSecretProtection>;
+  touchId: TouchId;
+  notify: (title: string, body: string, onClick: () => void) => void;
+}
+
+export interface ComputerDeckOptions {
+  home: string;
+  platform: DeckPlatform;
+  /** The folder of main.cjs: the preload and the web export (deck/) sit beside it. */
+  outDir: string;
+  icon?: string;
+  agentHost: DeckAgentSource;
+  /** True while the agent window shows its pairing view (another device may be pairing). */
+  agentWindowServesPairing: () => boolean;
+  isQuitting: () => boolean;
+  onShownOrHidden: () => void;
+  backgroundColor: () => string;
+  system?: DeckSystem;
+}
+
+/** Electron safeStorage. The async calls, since the sync ones are deprecated in Electron 45. */
+export const safeStorageSealer: Sealer = {
+  async seal(text) {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('the computer\'s key store is not available');
+    return safeStorage.encryptStringAsync(text);
+  },
+  async open(sealed) {
+    return (await safeStorage.decryptStringAsync(Buffer.from(sealed))).result;
+  },
+};
+
+function electronSystem(platform: DeckPlatform): DeckSystem {
+  let protection: Promise<DeckSecretProtection> | null = null;
+  // Kept until clicked or closed, so a notification isn't collected while it is on screen.
+  const live = new Set<Notification>();
+  return {
+    sealer: safeStorageSealer,
+    protection: () => {
+      protection ??= safeStorage.isAsyncEncryptionAvailable().then((available) =>
+        secretProtection({ platform, available, linuxBackend: platform === 'linux' ? safeStorage.getSelectedStorageBackend() : '' }),
+      );
+      return protection;
+    },
+    touchId: {
+      canPrompt: () => platform === 'macos' && systemPreferences.canPromptTouchID(),
+      prompt: (reason) => systemPreferences.promptTouchID(reason),
+    },
+    notify: (title, body, onClick) => {
+      if (!Notification.isSupported()) return;
+      const notification = new Notification({ title, body });
+      live.add(notification);
+      notification.on('click', () => {
+        live.delete(notification);
+        onClick();
+      });
+      notification.on('close', () => live.delete(notification));
+      notification.show();
+    },
+  };
+}
+
+/**
+ * The computer deck in the main process: its window, and everything its bridge may ask for
+ * (secrets, files, app lock, the pairing ticket, attention). Made once at start-up; the window
+ * itself appears only when opened, or hidden when the deck is already paired.
+ */
+export class ComputerDeck {
+  readonly window: DeckWindow;
+  private readonly secrets: DeckSecretStore;
+  private readonly files: DeckPrivateFiles;
+  private readonly lock: DeckLock;
+  private readonly tickets: DeckPairingTickets;
+
+  private readonly options: ComputerDeckOptions;
+
+  constructor(options: ComputerDeckOptions) {
+    this.options = options;
+    const system = options.system ?? electronSystem(options.platform);
+    const dir = path.join(options.home, DECK_DIR_NAME);
+    this.lock = new DeckLock({ file: new SealedJsonFile(path.join(dir, 'lock.bin'), system.sealer, emptyLockRecord, parseLockRecord), touchId: system.touchId, cost: SCRYPT_COST });
+    this.secrets = new DeckSecretStore({
+      file: new SealedJsonFile(path.join(dir, 'secrets.bin'), system.sealer, emptySecrets, parseSecrets),
+      protection: system.protection,
+      isLocked: () => this.lock.isLocked(),
+    });
+    this.files = new DeckPrivateFiles(path.join(dir, 'files'));
+    this.tickets = new DeckPairingTickets({
+      agent: () => options.agentHost.running,
+      pairLink: (pairSecret, port) =>
+        pairUrl({ name: options.agentHost.config().name, port, hosts: [DECK_AGENT_HOST], linkKey: loadLinkKey(options.home).public, pairSecret }),
+      agentWindowServesPairing: options.agentWindowServesPairing,
+    });
+    this.window = new DeckWindow({
+      platform: options.platform,
+      preload: path.join(options.outDir, 'deckPreload.cjs'),
+      exportRoot: path.join(options.outDir, 'deck'),
+      agentPort: () => this.agentPort(),
+      computerName: () => options.agentHost.config().name,
+      backgroundColor: options.backgroundColor,
+      icon: options.icon,
+      isQuitting: options.isQuitting,
+      onShownOrHidden: options.onShownOrHidden,
+      notify: system.notify,
+    });
+  }
+
+  /** The deck paired with this agent before. */
+  isPaired(): boolean {
+    return this.options.agentHost.config().devices.some(isComputerDeck);
+  }
+
+  registerIpc(ipcMain: Pick<IpcMain, 'handle'>): void {
+    registerDeckIpc(ipcMain, {
+      isFromDeck: (event) => this.window.isFromDeck(event),
+      agent: {
+        address: () => this.address(),
+        pairingTicket: () => this.tickets.ticket(),
+        pairingDone: () => this.tickets.done(),
+      },
+      secrets: this.secrets,
+      files: this.files,
+      lock: {
+        state: () => this.lock.state(),
+        confirm: (input) => this.lock.confirm(input),
+        setPasscode: (input) => this.lock.setPasscode(input),
+        setEnabled: (enabled) => this.lock.setEnabled(enabled),
+        relock: () => this.lock.relock(),
+      },
+      window: {
+        requestAttention: (attention) => this.window.requestAttention(attention),
+        protectContent: (on) => this.window.protectContent(on),
+        isVisible: () => this.window.isVisible(),
+      },
+    });
+  }
+
+  /** The computer locked or went to sleep: the unlock ends, and the deck hears of it to lock its own screens. */
+  relockFromSystem(): void {
+    this.lock.relockFromSystem();
+    this.window.send(DECK_IPC.lockRelocked);
+  }
+
+  private agentPort(): number {
+    return this.options.agentHost.running?.port ?? this.options.agentHost.config().port;
+  }
+
+  private address(): DeckAgentAddress {
+    const agent = this.options.agentHost.running;
+    if (!agent) throw new DeckError('agent-not-running', 'AuthDeck Agent is still starting, or could not start. Open the agent window to see why.');
+    return { host: DECK_AGENT_HOST, port: agent.port };
+  }
+}

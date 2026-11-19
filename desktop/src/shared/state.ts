@@ -129,6 +129,8 @@ export interface DesktopApi {
   endAllGrants(): void;
   /** Opens the menu that puts the `authdeck` command on the PATH or removes it. */
   chooseCliPath(anchor: AnchorRect): void;
+  /** Opens the computer deck window (pairing it first if it isn't paired yet). */
+  openDeck(): void;
 }
 
 export const IPC = {
@@ -145,4 +147,10 @@ export const IPC = {
   endGrant: 'authdeck:end-grant',
   endAllGrants: 'authdeck:end-all-grants',
   chooseCliPath: 'authdeck:choose-cli-path',
+  openDeck: 'authdeck:open-deck',
 } as const;
+
+/** The computer deck pairs as form 'computer', and nothing else does. */
+export function isComputerDeck(device: { form?: DeviceForm }): boolean {
+  return device.form === 'computer';
+}
