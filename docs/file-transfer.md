@@ -1,90 +1,200 @@
 # File transfer between phone and computer
 
-Status: **spike done, not product code yet.** The spike lives in `spikes/file-transfer/` on the
-`file-transfer` branch. It has a Node TLS server, a Kotlin/OkHttp client and a Swift/URLSession
-client, and it measured and fault-tested the design below on loopback. This page records the
-design as the spike proved it, the wire protocol, the numbers, the background-transfer rules per OS,
-the threat model, and the build plan.
+Send files from your phone or tablet to your computer, and from your computer to your phone, over
+your own network. Files go straight between the two devices. They never pass through a server, and
+AuthDeck never sees them.
 
-## The design, as proven
+Status: **built on the `file-transfer` branch, not released yet.** That covers the agent's transfer
+port, the Android and iOS native modules, the phone screens, the AuthDeck Agent window and tray, and
+`authdeck send`. The design was proven first in a spike (`spikes/file-transfer/`); its measurements
+and fault tests are kept below.
+
+## Using it
+
+Both devices need to be paired and on the same network, with AuthDeck open on the phone so it is
+connected to the computer.
+
+### From the phone to the computer
+
+- **Send files.** In AuthDeck, open your computer's sheet. Under "Send files to <computer>", tap
+  **Photos and videos** or **Files**, and pick one or more. **Transfers** lists what is moving and
+  what has arrived.
+- **Share, on Android.** In any app, tap Share and pick **AuthDeck**, then choose the computer.
+  Sharing starts nothing until you choose.
+- On iPhone and iPad there is no AuthDeck entry in the share sheet yet; use Send files.
+
+### From the computer to the phone
+
+- **Drop files** on the AuthDeck Agent window. With more than one phone or tablet connected, it asks
+  which one.
+- **Send files…** in the agent window opens a file picker.
+- **The tray** (the menu bar on macOS) has "Send Files to <device>…" for each phone or tablet that
+  can receive.
+- **The terminal:** `authdeck send photo.jpg notes.pdf`, or `authdeck send <file>... --device
+  <name>` to pick the device. It shows progress until each file has arrived, and exits 0 when all
+  did, 77 when the phone declined one, and 75 when one wasn't taken or was cancelled.
+
+The phone asks before it saves a file: **Save** or **Decline**. To skip the question for one
+computer, turn on "Save files from <computer> without asking" in its sheet. A file the phone
+doesn't take within 10 minutes is withdrawn.
+
+### Where files land
+
+- **On the computer:** `~/Downloads/AuthDeck` (`Downloads\AuthDeck` in your user folder on
+  Windows). Change it with "Save received files to" in the agent window, or `receiveDir` in
+  `agent.json`.
+- **On Android:** Downloads/AuthDeck, where the Files app and other apps see it. On Android 9 and
+  older, the app's own folder (Android/data/dev.authdeck.app/files/Download/AuthDeck).
+- **On iPhone and iPad:** the Files app, under On My iPhone (or On My iPad) → AuthDeck.
+
+A file never replaces another one with the same name: the new one is saved as "name (1).ext",
+then "name (2).ext", and so on.
+
+On the computer, received files are marked as downloaded from the internet (macOS quarantine, or
+Windows' Mark of the Web), the way a browser marks a download. So the system checks an app or
+script from your phone before it runs, as it would one from a website.
+
+### When the phone or the Wi-Fi goes away
+
+Every file moves in 16 MiB pieces, and both sides remember which pieces are done, so nothing
+starts over.
+
+- **Wi-Fi drops, or you walk out of range.** The transfer pauses and carries on from the last
+  finished piece when the phone is back on the network. On Android it does this by itself, in the
+  background. On iPhone it resumes when the network returns while AuthDeck runs.
+- **You switch away from AuthDeck.** On Android, the transfer keeps running with a notification
+  that shows progress and has Pause and Stop. On iPhone with iOS 26 or later it keeps going for as
+  long as iOS allows, with its progress in a Live Activity. On older iOS it gets a short time to
+  finish, then pauses. Either way it carries on when you open AuthDeck again.
+- **The phone restarts, or the app is closed.** The transfer waits on the phone, and carries on
+  once AuthDeck is open and connected to the computer. On iPhone, a file you picked in the Files
+  app stays readable after a restart.
+- **The computer restarts, or the agent is restarted.** The agent keeps its half-received files
+  and their progress. The phone asks it for a fresh permission and carries on.
+- **Something never comes back.** A transfer nobody touches for a week is ended on the computer,
+  and its half-received file is deleted. A file sent from the computer to a phone that is off is
+  offered to it when it reconnects, for 10 minutes, and only while the agent keeps running.
+
+### Windows firewall
+
+Files use a second port on the computer, TCP **47475** (keys use 47474). When Windows Defender
+Firewall asks about AuthDeck Agent (or Node.js, for the command-line agent), allow it on
+**private networks**: that covers both ports. If keys work but files don't, your network may be
+set as Public, or the earlier prompt was dismissed. Open Windows Security → Firewall & network
+protection → Allow an app through firewall, and tick Private for AuthDeck Agent. If you changed
+`transferPort` in `agent.json`, that port is the one to allow.
+
+## Coming next
+
+Planned, not built. The aim is the fastest and most reliable way to move a file, and the local
+network is only the first path. These come after it, and AuthDeck will pick among them by itself,
+fastest first, falling back to the next when one isn't available:
+
+- **Direct USB:** Android over USB accessory mode, and iPhone over Apple's USB channel to the Mac.
+- **USB tethering:** the phone's USB network, which the current transfer could use as is.
+- **Direct Wi-Fi, with no router:** Wi-Fi Direct on Android; an Android hotspot that the Mac joins;
+  and iPhone to Mac peer-to-peer Wi-Fi.
+- **Bluetooth:** slow, but there when nothing else is.
+
+## How it works
 
 **Transport.** Files go straight over the local network to the agent: there is no cloud and no
-relay. The agent opens a second port, **47475**, just for file bytes. The Noise link on 47474 carries
-only small control messages: offers, tokens and the pin.
+relay. The agent opens a second port, **47475** by default (`transferPort` in `agent.json`), just
+for file bytes. The encrypted Noise link on 47474 carries only small control messages: offers,
+tokens and the pin.
 
 **TLS.**
 
-- 47475 serves HTTPS with **TLS 1.3 only**. Its certificate is a self-signed ECDSA P-256
-  certificate, made once and kept in the agent home as `transfer-tls-key.pem` and
-  `transfer-tls-cert.pem`, both mode 0600. The agent refuses to start the port if the key is
-  readable by others.
-- Node can make the key and the signature, but it **cannot build an X.509 certificate**: there is
-  no API for it, and `X509Certificate` only parses. The spike does not shell out to openssl and
-  adds no library. `server/der.ts` is about 70 lines of DER encoders for one fixed certificate
-  shape (v3, `CN=AuthDeck Agent file transfer`, `basicConstraints CA:FALSE`, `extKeyUsage
-  serverAuth`, valid until 9999-12-31). The certificate is signed with `crypto.sign`, and Node's
-  own `X509Certificate.verify` and `checkPrivateKey` check it at every load. openssl, the JDK and
-  Apple's Security framework all accepted it.
-  The fallback, if we would rather not own the encoder, is `@peculiar/x509` (MIT; pure TS on
-  WebCrypto). It is not small, though: it brings `tsyringe`, `reflect-metadata` and four
-  `@peculiar/asn1-*` packages.
-- The certificate expires in 9999 on purpose: devices trust the **pin**, not a CA or a date.
-  The pin is `base64(SHA-256(SubjectPublicKeyInfo DER))` of the agent's key. It reaches a paired
-  device inside the encrypted Noise link with every offer, so it is never trust-on-first-use.
-  A new certificate for the same key keeps the pin.
-- Every transfer is authorised by a **one-time token** issued over the Noise link. The token is
-  bound to one device and one transfer. It dies after 2 minutes without use, after 1 hour in all,
-  and as soon as the transfer finishes.
+- The transfer port serves HTTPS with **TLS 1.3 only**. Its certificate is a self-signed ECDSA
+  P-256 certificate, made once and kept in the agent home as `transfer-tls-key.pem` and
+  `transfer-tls-cert.pem`, both mode 0600. The agent refuses both files if their mode is anything
+  else, and refuses a certificate that doesn't match the key; file transfer is then off.
+- Node can make the key and the signature, but it can't build an X.509 certificate.
+  `agent/src/transfer/der.ts` is about 70 lines of DER encoders for one fixed certificate shape
+  (v3, `CN=AuthDeck Agent file transfer`, `basicConstraints CA:FALSE`, `extKeyUsage serverAuth`,
+  valid until 9999-12-31). The certificate is signed with `crypto.sign`, and Node's own
+  `X509Certificate.verify` and `checkPrivateKey` check it at every load.
+- The certificate expires in 9999 on purpose: devices trust the **pin**, not a CA or a date. The
+  pin is the **lowercase hex** SHA-256 of the key's SubjectPublicKeyInfo (DER). It reaches a paired
+  device inside the encrypted Noise link with every reply, so it is never trust-on-first-use. A new
+  certificate for the same key keeps the pin.
+- Every transfer is authorised by a **token** issued over the Noise link, bound to one device and
+  one transfer. It ends after **15 minutes** without use, after **24 hours** in all, when the
+  transfer finishes or is cancelled, and when the device is unpaired.
 
 **Speed.**
 
 - On the phone, bytes move only in native code: Kotlin OkHttp on Android, Swift URLSession on iOS.
   They go from file to socket and from socket to file, never across the JS bridge. JS sees only
   progress and the result.
-- A file is cut into **16 MiB chunks**, sent over up to **4 connections** in parallel. On
-  loopback, more connections barely helped, so the right number has to come from Wi-Fi. There is
-  no compression.
-- The agent writes each chunk at its offset into a preallocated `.part` file. Preallocation is
-  `ftruncate`, which makes a sparse file on APFS, ext4 and NTFS, so it reserves no space. The
-  free-space check up front is what protects the disk.
+- A file is cut into **16 MiB chunks** (a device may ask for 1–64 MiB), sent over **4
+  connections** in parallel. There is no compression.
+- The agent writes each chunk at its offset into a preallocated
+  `<receive folder>/.authdeck-partial/<id>.part`. Preallocation is `ftruncate`, which makes a
+  sparse file, so it reserves no space; the free-space check is what protects the disk.
 
 **Reliability.**
 
-- **Per-chunk SHA-256.** The sender hashes each chunk as it reads it, and the receiver hashes it
-  as it writes it: one pass each, no second read. For an upload, the agent returns its hash in the
-  PUT reply and the phone compares it at once. Finish then carries the phone's full manifest, which
-  is the final gate. For a download, the agent hashes each chunk as it reads it for sending and
-  serves the hashes in the status reply; the phone compares them with its own before finishing.
+- **Per-chunk SHA-256.** The sender hashes each chunk as it reads it, and the receiver hashes it as
+  it writes it: one pass each, no second read. For an upload, the agent returns its hash in the
+  PUT reply and the phone compares it at once; finish then carries the phone's full manifest, the
+  final gate. For a download, the agent hashes each chunk as it reads it for sending and serves
+  the hashes in the status reply; the phone compares them with its own before finishing.
 - **Resume.** The receiver persists which chunks are done. On an upload that is the agent, in
   `<agent home>/transfers/<id>.json`, written after each chunk's `fdatasync`. On a download it is
-  the phone, in `<file>.part.json`. The sender asks for status and sends only what is missing. A
-  restarted agent keeps its transfers but not its tokens: the phone gets a 401 and asks for a new
-  token over the link.
-- **Finish.** Before the final rename, the agent calls `fsync` and checks the size. It never
-  overwrites a file: placing the file uses `link()`, which fails with `EEXIST` instead of
-  replacing, so the new file becomes "name (1).ext", "name (2).ext" and so on. The same holds for
-  a file another program creates in the meantime.
-- **Free space** is checked when the offer arrives (file size plus a 256 MiB reserve), before any
-  byte is written. `ENOSPC` during a write still maps to 507 `disk_full`.
+  the phone's transfer record. The sender asks for status and sends only what is missing. Tokens
+  live in memory only, on both sides: after a restart the phone gets a 401, or finds its transfer
+  waiting, and asks for a new token over the link.
+- **The source file.** An upload's record keeps where its file is. On Android, a file picked with
+  the system picker keeps a lasting read grant (`takePersistableUriPermission`) while its transfer
+  may still read it; it is released when the transfer is done, cancelled or forgotten. On iOS, the
+  record keeps a security-scoped bookmark made when the file was picked, and each resume reopens
+  the file through it. Files shared into AuthDeck on iOS are AuthDeck's own copies and are deleted
+  when their upload ends. A file that changed since it was offered (size or modification time) is
+  refused, on both sides.
+- **Finish.** Before placing an upload, the agent calls `fsync` and checks the size. It never
+  overwrites a file: it claims the final name with an exclusive create (`open(…, 'wx')`, which fails
+  if the name exists and never follows a planted link), then renames the `.part` over that
+  placeholder. A taken name becomes "name (1).ext" and so on, up to 9999. This works on FAT, exFAT
+  and Windows, where hard links don't. The placed file gets mode 0644 and the downloaded-file mark.
+- **Free space** is checked when the offer arrives, before any byte is written: free space, less
+  the bytes every open upload has still to write, must hold the file plus a 256 MiB reserve.
+  Otherwise the offer is refused (`insufficient_space`, below). `ENOSPC` during a write still maps
+  to 507 `disk_full`. The phone checks its own room before a download (256 MiB reserve on Android,
+  64 MiB on iOS).
 
 ## Protocol
 
+The types are in `agent/src/protocol.ts` (`FileMethods`, `FileEvents`, `FileEndpoint`,
+`FileTicket`), and the phone's native contract in `app/modules/authdeck-transfer/index.ts`.
+
 ### On the Noise link (port 47474)
 
-These are new encrypted link requests, next to `apps.list`, `fs.list` and the rest in
-`agent/src/server.ts`. The spike stands them in with a plain-HTTP control port on 127.0.0.1
-(`server/control.ts`). Product names:
+File transfer is an extension of protocol 2, like env sets. An agent that serves it lists
+`FILE_TRANSFER_FEATURE` (`'file-transfer'`) in `AgentInfo.features`, and its messages stay out of
+`Methods` and `Events`: they are `FileMethods` and `FileEvents`. An agent without the feature
+answers `file.*` as an unknown method.
 
-| Request | From | Body | Reply |
+| Request | From | Params | Reply |
 |---|---|---|---|
-| `file.offer` | phone | `{ name, size, chunkSize }` | `{ transferId, token, port, spkiSha256, name }`, where `name` is the sanitized name; or `insufficient_space` with `{ needed, free }` |
-| `file.pull` | phone (after the computer offered a file, below) | `{ offerId, chunkSize }` | `{ transferId, token, port, spkiSha256, name, size }` |
-| `file.token` | phone | `{ transferId }` | `{ transferId, token, port, spkiSha256 }`; refused if the transfer belongs to another device |
-| `file.cancel` | phone | `{ transferId }` | `{}`: ends the tokens, deletes the `.part` and the record |
-| event `file.offered` | agent | `{ offerId, name, size }` | the desktop or CLI "send to phone" put a file up for this device |
+| `file.offer` | phone | `{ name, size, chunkSize? }` | `{ transferId, token, port, spkiSha256, name, size, chunkSize }`, where `name` is the sanitized name. Or, when the computer has no room, `{ refused: 'insufficient_space', needed, free, port, spkiSha256 }`: a result, not an error, and nothing was created |
+| `file.pull` | phone, after `file.offered` | `{ offerId, chunkSize? }` | `{ transferId, token, port, spkiSha256, name, size, chunkSize }`. `not_found` when the offer is gone, or the file changed or moved on the computer |
+| `file.token` | phone | `{ transferId }` | `{ transferId, token, port, spkiSha256 }`. Another device's transfer is answered as `not_found`, like none at all |
+| `file.cancel` | phone | `{ transferId }` or `{ offerId }` | `{ port, spkiSha256 }`. Ends a transfer (its tokens, `.part` and record) or declines an offer. Idempotent: an unknown id, or another device's, is left alone and answered the same way |
+| event `file.offered` | agent | `{ offerId, name, size }` | the computer put a file up for this device |
 
-`port` and `spkiSha256` come with every reply, so the phone always has the current values. It
-dials the same address it uses for the Noise link.
+- `chunkSize` is optional everywhere; the default is 16 MiB (`DEFAULT_TRANSFER_CHUNK_SIZE`), and a
+  device may ask for 1–64 MiB. A file may be up to 1 TiB.
+- `port` and `spkiSha256` come with every reply, so the phone always has the current values. It
+  dials the same address it uses for the Noise link.
+- An offer to a phone that is offline is held for **10 minutes, in memory only**: it is sent when
+  the phone is connected, and again each time it signs in, until it is pulled, declined, or the
+  10 minutes pass. An agent restart drops it.
+- An upload that `file.offer` created but no request on the transfer port ever started ends after
+  10 minutes.
+- **Limits per device:** at most **16 open transfers** (more `file.offer` or `file.pull` calls get
+  `rate_limited`, "finish or cancel some first"), at most **64 offers** waiting from the computer,
+  and `file.*` requests at a burst of 64, then one per 250 ms (`rate_limited`).
 
 ### On the transfer port (47475, HTTPS)
 
@@ -96,43 +206,78 @@ characters.
 | `GET /ft/v1/transfers/:id` | status, the chunk manifest | — | `200 { id, direction, name, size, chunkSize, chunkCount, chunks: [{ index, sha256 }] }`. For an upload: the chunks written. For a download: the chunks the agent has read for sending, with its hash of each |
 | `PUT /ft/v1/transfers/:id/chunks/:index` | upload one chunk | body = the chunk; `Content-Length` must be exactly `min(chunkSize, size − index·chunkSize)`. The offset is `index·chunkSize` | `200 { index, sha256 }`, the agent's hash of what it wrote, after `fdatasync` |
 | `GET /ft/v1/transfers/:id/data` | download one chunk | `Range: bytes=<start>-<end>`, exactly one chunk | `206` with `Content-Range` and `X-Chunk-Index` |
-| `POST /ft/v1/transfers/:id/finish` | upload: check and place the file. Download: close the transfer | upload: `{ sha256: [hex per chunk] }`; download: `{}` | upload: `200 { savedAs, size }`; download: `200 { size }`. Either way the transfer's tokens die |
+| `POST /ft/v1/transfers/:id/finish` | upload: check and place the file. Download: close the transfer | upload: `{ sha256: [hex per chunk] }`; download: `{}` | upload: `200 { savedAs, size }`; download: `200 { size }`. Either way the transfer's tokens end |
 
 **Token format.** `ft1_` + base64url of 32 random bytes. The agent keeps only SHA-256(token) →
 `{ transferId, deviceId, idle deadline, hard deadline, revoked }`. Lookup is by hash, so no
 comparison leaks timing about the token.
 
-**Errors.** Every error is JSON, `{ error, message, ...details }`:
+**Connections.** The port allows **32 connections** in all and **8 per device**. A connection
+belongs to a device once a request on it shows that device's valid token; one over the device's
+limit gets `503 too_many_connections`. Connections that haven't shown a token are capped at 8 per
+address, and the oldest of them makes room for a newcomer, so a stranger holding sockets open
+can't keep a paired phone out. The TLS handshake must finish within 10 seconds and request
+headers arrive within 5; a connection that moves no bytes for 60 seconds is closed.
+
+**Errors.** Every error is JSON, `{ error, message, ...details }`. A **401, 403 or 503 reply
+closes the connection** (`Connection: close`; the rest of the request body is thrown away unread),
+so a refused peer can't keep using it.
 
 | Status | `error` | Meaning; what the client does |
 |---|---|---|
 | 400 | `wrong_length`, `chunk_out_of_range`, `chunk_too_long`, `bad_manifest`, `bad_json` | client bug; stop |
 | 401 | `token_missing`, `token_unknown`, `token_expired`, `token_used`, `token_wrong_transfer` | ask for `file.token` once, then retry |
-| 403 | `device_mismatch` | stop |
-| 404 | `transfer_unknown` | the transfer is gone (cancelled, or finished elsewhere); start again |
+| 403 | `device_mismatch` | the device is no longer paired, or the transfer belongs to another device; stop |
+| 404 | `transfer_unknown` | the transfer is gone (cancelled, expired, or finished); start again |
+| 404 | `not_found` | no such route; client bug |
 | 405 | `wrong_direction`, `method_not_allowed` | client bug; stop |
-| 409 | `chunk_busy` | the same chunk is already arriving on another connection; back off and retry |
+| 409 | `chunk_busy` | the same chunk is already arriving on another connection, or finish came while one was; back off and retry |
 | 409 | `chunks_missing` `{ chunks }` | finish came too early; send those chunks |
 | 409 | `chunk_mismatch` `{ chunks }` | the manifest disagrees with the agent; those chunks are reset, so resend them |
 | 409 | `source_changed` | the computer's file changed or moved during a download; start again |
 | 411 | `length_required` | send `Content-Length` |
+| 413 | `body_too_large` | a JSON body over 1 MB; client bug |
 | 416 | `range_required`, `range_not_chunk` | ask for exactly one chunk |
-| 507 | `insufficient_space` (offer), `disk_full` (write) | tell the user how much room is needed |
+| 500 | `size_mismatch`, `internal` | the agent's fault; its log has the error code |
+| 503 | `too_many_connections` | the device holds 8 connections already; use fewer |
+| 507 | `disk_full` | the disk filled during a write; tell the user how much room is needed |
 | 5xx, network error | — | retry with backoff, 250 ms doubling to 4 s, 10 attempts |
+
+Not enough room for an upload is not an HTTP error any more: `file.offer` answers
+`insufficient_space` before a transfer exists.
 
 **Resume, step by step.**
 
-1. The phone keeps `{ transferId }` for an upload, and the `.part` plus `.part.json` for a
-   download.
-2. When it comes back, it calls `file.token { transferId }`, then `GET` status.
-3. It sends or fetches only the chunks status doesn't list as done (upload), or that its own state
+1. The phone keeps a record per transfer, with the chunks it knows are done and their hashes. It
+   never stores the token.
+2. When it comes back (or the app restarts), the transfer waits for a token; the app calls
+   `file.token { transferId }`, then the native side calls `GET` status.
+3. It sends or fetches only the chunks status doesn't list as done (upload), or that its own record
    doesn't (download).
 4. Upload: for done chunks this run never saw, it hashes them locally to build the finish manifest.
    That is the only re-read, and it happens only on resume.
 5. Download: before finish, it compares every chunk's hash with the status reply and fetches again
    any that differ.
 
-## Measured (loopback, MacBook, 2 GiB random file)
+### The agent without the transfer port
+
+If the transfer port can't be opened, the agent keeps running without file transfer: it doesn't
+list `FILE_TRANSFER_FEATURE`, the phone doesn't offer it, and the log says why. A busy port (often a
+second agent) logs "Port 47475 is already in use, so file transfer is off. Another AuthDeck agent
+may be running; stop it, or set "transferPort" in agent.json." A TLS key or certificate with the
+wrong mode, or that don't match, turns it off the same way.
+
+### Names
+
+A name from a device is data. `sanitizeName` (`agent/src/transfer/names.ts`) turns it into one plain
+file name: it is NFC-normalised; control characters, path separators and the characters Windows
+forbids become `_`; **Unicode format characters** (bidi overrides, zero-width joiners, which can make
+"exe.txt" read as "txt.exe") become `_` too; leading dots and spaces, and trailing dots and spaces,
+are dropped; Windows device names like `CON` get a `_` prefix; and it is cut to 240 bytes. A name
+with nothing left is refused. The agent sanitizes the names it offers to a phone the same way, and
+the phones also refuse any name that isn't one plain name (no `/`).
+
+## Measured in the spike (loopback, MacBook, 2 GiB random file)
 
 Setup: Apple M5 Pro (15 cores), macOS 27.2, Node 22.23, OpenJDK 21.0.13 with OkHttp 4.12, and
 Swift 6.4 with URLSession in an ephemeral session. Everything runs over 127.0.0.1. The file is 2 GiB
@@ -182,8 +327,9 @@ on the user's phone.
 
 ## Reliability tests
 
-`scripts/reliability.mjs` ran each check against both clients on a 512 MiB file, in 16 MiB chunks
-over 4 connections. All 24 passed.
+The spike's `scripts/reliability.mjs` ran each check against both of its clients on a 512 MiB
+file, in 16 MiB chunks over 4 connections. All 24 passed. The same checks now run against the
+real agent in `agent/test/transfer/reliability.test.ts`, with unpairing mid-upload added.
 
 | Check | How it is caused | Result, both clients, both directions |
 |---|---|---|
@@ -195,12 +341,11 @@ over 4 connections. All 24 passed.
 | Expired token | Idle timeout 500 ms, wait 700 ms | `401 token_expired` |
 | Reused token, or another transfer's token | Finish, then PUT again; PUT with transfer B's token to transfer A | `401 token_used`; `401 token_wrong_transfer` |
 | Name collision | The same file uploaded twice | `source.bin`, then `source (1).bin`; the first file is untouched |
-| Not enough space | Offer 1 TiB with about 570 GiB free | `507 insufficient_space` with `needed` and `free`; no `.part` is created |
+| Not enough space | Offer 1 TiB with about 570 GiB free | Refused with `needed` and `free`, and no `.part` is created. The spike answered 507; the agent answers `file.offer` with `refused: 'insufficient_space'` |
 | Bad chunk | A short body; an index past the end | `400 wrong_length`; `400 chunk_out_of_range` |
 
-`server/test/` adds unit tests for names (path traversal, device names, length, collisions),
-tokens (scope, idle and hard expiry, revocation) and the certificate (self-signed, P-256, mode
-0600, refuses a readable key, the pin is stable across loads).
+The phone modules run the same kinds of checks against a copy of the spike server on the host:
+see [Tests](#tests).
 
 ## Running in the background
 
@@ -277,7 +422,10 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
   - Write chunks straight into the pending item: open it in `"rw"` mode, then use `FileChannel`
     positional writes. Clear `IS_PENDING` when the file is finished.
   - A pending item expires after about 7 days, so a resume after that starts over. Positional
-    writes through a MediaStore descriptor still need a device test.
+    writes through a MediaStore descriptor pass the instrumented tests on an Android 16 emulator;
+    a real device is still to be checked.
+  - Android 9 and older would need a storage permission the app blocks, so there files go to the
+    app's own `Android/data/…/files/Download/AuthDeck`.
 - **iOS:** save into the app's `Documents` folder. Set `UIFileSharingEnabled` and
   `LSSupportsOpeningDocumentsInPlace` to YES, so the folder shows under On My iPhone → AuthDeck in
   Files. Apple's key pages describe each key, but not that exact result: confirm it on a device.
@@ -289,10 +437,16 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
   - Read-URI grants last only as long as that activity. Pass the URIs to the UIDT job with
     `setClipData(clip, FLAG_GRANT_READ_URI_PERMISSION)` so the job holds the grant. This works
     only on non-persisted jobs, which is fine: resume restarts from a new tap or app launch.
+  - A file picked with the system picker can keep a lasting grant instead
+    (`takePersistableUriPermission`), which survives a restart. The module takes it when the
+    provider offers one and releases it when the transfer ends (`SourceGrants.kt`).
 - **iOS:** a Share Extension. The `expo-sharing` plugin the app already uses can now *receive*
   shares, but that is marked experimental, and its extension opens the main app, which Apple
   does not officially support. A large file goes from the extension to the app through an App
   Group; it is never sent from the extension.
+  - **As built:** the app's side is ready (`SharedInbox.swift` takes finished batches from the App
+    Group, moves them into `AuthDeckShared/`, and deletes each file once its upload is done,
+    cancelled or forgotten). The extension itself is not built yet.
 
 ### Can Expo config plugins do all this?
 
@@ -339,15 +493,17 @@ require a LAN-only network; and how much memory a share extension may use.
 
 ## Threat model
 
-| Threat | What they can do | What stops it | Left for the build |
+| Threat | What they can do | What stops it | Left open |
 |---|---|---|---|
-| **LAN attacker** (sees and changes traffic, can connect to 47475) | Read or change file bytes in flight; impersonate the agent; use a transfer | TLS 1.3, and the phone checks the agent's key against the pin it got over Noise, not a CA. The spike shows a wrong pin is refused before any request is sent. Every request needs a token that only a paired device can get, over Noise. A changed chunk would fail TLS first, and the hash check second. | They can see that 47475 is open and read the certificate. That shows only what `GET /authdeck/hello` already shows: an AuthDeck agent is here. They can flood the port: copy 47474's per-address connection limits and header timeouts to 47475, and close the connection on any 401 instead of reading the body. |
-| **Stolen token** (a bug that leaks it, or someone with access to the phone's memory) | Act on **one** transfer, until it finishes, 2 idle minutes pass, or an hour is up. Upload: write chunks into that `.part`. Download: read that one file. | A token covers one transfer and one device; it is stored only as a hash; it is never logged; it travels only inside Noise and inside TLS to the pinned key; it dies at finish (the spike tests reuse and cross-transfer use). An upload is checked against the *phone's* manifest at finish, so a chunk the thief changed shows up as `chunk_mismatch` and is resent. | Binding the token to the TLS session (RFC 9266 exporter) would make a stolen token useless, but URLSession has no way to read the exporter. Not planned. |
-| **Malicious paired device** | It can already run commands as you, so file transfer gives it nothing new in power. In bytes: send files into the receive folder; download files the computer offered. | Names are sanitized, files land only in the receive folder and never overwrite, and downloads need an `offerId` the *computer* created: there is no way to ask for an arbitrary path. Unpairing ends its transfers, because tokens are checked against the device on every request. | Unpairing must also cancel the device's open transfers and delete their `.part` files. Show incoming files in the agent window. |
-| **Path traversal in names** | `../../.ssh/authorized_keys`, `C:\Windows\…`, `CON`, control characters, a 4 KB name | `sanitizeName` keeps one plain name: separators and Windows-forbidden characters become `_`; leading dots and trailing dots or spaces are dropped; device names like `CON` get a `_` prefix; the name is NFC-normalised and cut to 240 bytes. `.part` files are named by a random id. `link()` does not follow a symlink at the target, so a planted link name collides instead of redirecting. | Tested in `server/test/names.test.ts`. Keep the same tests in the agent. |
-| **Disk filling** | Offer a huge file, or many at once | The offer is refused (507) unless free space ≥ size + 256 MiB, before any write (tested with a 1 TiB offer). `ENOSPC` maps to 507. | The spike checks each offer against free space alone. The `.part` is sparse, so two big offers can both pass. The agent must subtract the bytes still to come for every open upload. Limit open uploads per device (say 4). Delete stale `.part` files after 7 days. |
+| **LAN attacker** (sees and changes traffic, can connect to 47475) | Read or change file bytes in flight; impersonate the agent; use a transfer | TLS 1.3, and the phone checks the agent's key against the pin it got over Noise, not a CA. A wrong pin is refused before any request is sent. Every request needs a token that only a paired device can get, over Noise. A changed chunk would fail TLS first, and the hash check second. Connection limits (32 in all, 8 per device, 8 unproven per address with the oldest evicted), a 10-second handshake and 5-second header deadline, and a closed connection after every 401, 403 or 503 | They can see that 47475 is open and read the certificate, which shows only what `GET /authdeck/hello` already shows: an AuthDeck agent is here. A flood of handshakes still costs the agent CPU. |
+| **Stolen token** (a bug that leaks it, or someone with access to the phone's memory) | Act on **one** transfer, until it finishes, 15 idle minutes pass, or 24 hours are up. Upload: write chunks into that `.part`. Download: read that one file. | A token covers one transfer and one device; the agent stores only its hash; it is never logged or written to disk on either side; it travels only inside Noise and inside TLS to the pinned key; it ends at finish, cancel and unpair. An upload is checked against the *phone's* manifest at finish, so a chunk the thief changed shows up as `chunk_mismatch` and is resent. | Binding the token to the TLS session (RFC 9266 exporter) would make a stolen token useless, but URLSession has no way to read the exporter. Not planned. |
+| **Malicious paired device** | It can already run commands as you, so file transfer gives it nothing new in power. In bytes: send files into the receive folder; download files the computer offered. | Names are sanitized, files land only in the receive folder and never overwrite, and downloads need an `offerId` the *computer* created: there is no way to ask for an arbitrary path. At most 16 open transfers per device, and offers must fit in free space less what open uploads still owe. Unpairing revokes its tokens, closes its transfer connections, cancels its transfers and deletes their `.part` files. Received files carry the downloaded-file mark. | It can fill the disk up to the 256 MiB reserve, one transfer after another. The agent's log names every file it saves and the device it came from. |
+| **Path traversal in names** | `../../.ssh/authorized_keys`, `C:\Windows\…`, `CON`, control characters, bidi tricks, a 4 KB name | `sanitizeName` keeps one plain name (see [Names](#names)). `.part` files are named by a random id. The final name is claimed with an exclusive create, which never follows a planted link. | Tested in `agent/test/transfer/`. |
+| **Disk filling** | Offer a huge file, or many at once | The offer is refused unless free space, less what every open upload still owes, holds the file plus 256 MiB (tested with a 1 TiB offer). Offers are checked one at a time, so two can't pass on the same bytes. `ENOSPC` maps to 507. Uploads never started end after 10 minutes, transfers idle for a week end, and `.part` files idle for a week are deleted at start-up and daily. | — |
 
-## Decisions the spike changes
+## Decisions the spike made
+
+All are in the build except the second half of 5: the phone uses 4 connections, a fixed number, until it is tuned on real Wi-Fi.
 
 1. **iOS does not use a background URLSession.** It runs in the app's own URLSession, inside
    `BGContinuedProcessingTask` on iOS 26. Before 26 it pauses in the background and resumes when
@@ -374,43 +530,57 @@ require a LAN-only network; and how much memory a share extension may use.
 7. **On Android, extend `X509ExtendedTrustManager`,** not plain `X509TrustManager`. Otherwise
    Conscrypt wraps the manager and adds its own hostname check, which an IP address fails.
 
-## Build plan
+## Where the code is
 
-Each slice owns its own files, so the slices can be built in parallel. The protocol tables above
-are the contract between them.
-
-| # | Slice | Owns | Contents | Done when |
-|---|---|---|---|---|
-| 1 | **Agent server** | `agent/src/transfer/*`, its tests, the `file.*` cases in `agent/src/server.ts`, the `receiveDir` setting in `agent/src/config.ts` | Port 47475: the certificate (`der.ts`, `cert.ts`), tokens, records, the routes, and the placeholder placement. The `file.offer` / `pull` / `token` / `cancel` link requests and the `file.offered` event. Free space counting open transfers. Connection limits on 47475, and closing on 401. Unpair cancels the device's transfers. `.part` clean-up. A `transfer.progress` event for the desktop. | Unit tests, plus the spike's reliability script ported to node:test against the real agent on a temp home |
-| 2 | **Android module** | `app/modules/authdeck-transfer/android/**` | OkHttp client with an `X509ExtendedTrustManager` pin. UIDT `JobService` with its notification and Pause/Stop. Chunk state saved to disk. Writes into a MediaStore pending item. The share activity (intent filters in the module manifest). Expo module API: `startUpload`, `startDownload`, `pause`, `cancel`, `listPending`, and the events `progress`, `done`, `failed`. | Instrumented test on an emulator against a spike server on the host |
-| 3 | **iOS module** | `app/modules/authdeck-transfer/ios/**`, the `ios.infoPlist` keys in `app/app.json` | URLSession pinning; the chunk streams (`ChunkPump`, `RangeSink`, both from the spike); `BGContinuedProcessingTask` on 26+, `beginBackgroundTask` before; saving to Documents; the same JS API as Android | XCTest against a spike server, on the simulator, run headless |
-| 4 | **Phone UI** | `app/src/**` transfer screens, `app/modules/authdeck-transfer/index.ts` | "Send file" on a computer's page, the incoming-file sheet, the transfers list, the share-target flow, link calls through the existing link client | Jest, and a browser render of the screens |
-| 5 | **Desktop UI and CLI** | `desktop/src/**` transfer parts, `agent/src/envcli/commands/send*` | "Send to phone…" for each device, the transfers panel, the "Save received files to" setting, Show in Finder or Explorer, and `authdeck send <path> [--device <name>]` | Desktop tests, and a hidden Electron render |
-| 6 | **Docs** | `docs/file-transfer.md` (a user section), `docs/agent.md` (port 47475 and security), `README.md` | How to send and receive, where files land, the firewall note for 47475 on Windows | Review |
-
-Slices 2 and 3 share only the JS API (`index.ts` types), which slice 4 owns. Agree on it first.
+| Part | Files | Tests |
+|---|---|---|
+| Agent: link methods, offers, limits, timers | `agent/src/transfer/service.ts`, the `file.*` dispatch in `agent/src/server.ts`, `startFileTransfers` in `agent/src/agent.ts` | `agent/test/transfer/agent.test.ts` |
+| Agent: transfer port | `transfer/httpsServer.ts`, `routes.ts`, `connections.ts`, `tokens.ts`, `cert.ts`, `der.ts` | `agent/test/transfer/reliability.test.ts` (real agent, both spike clients) |
+| Agent: files on disk | `transfer/records.ts`, `names.ts`, `space.ts`, `cleanup.ts`, `quarantine.ts`; `receiveDir` and `transferPort` in `config.ts` | the same |
+| Phone: native contract | `app/modules/authdeck-transfer/index.ts` | — |
+| Android module | `app/modules/authdeck-transfer/android/` | JVM unit tests; `src/androidTest/host/run-instrumented.sh` on an emulator |
+| iOS module | `app/modules/authdeck-transfer/ios/` (`Engine/` is plain Swift, also built by `Package.swift`) | `ios/Tests/run-tests.sh` on a simulator |
+| Phone screens | `app/src/transfer/`, `app/src/screens/transfer/` | `app/test/transfer/` |
+| Desktop and CLI | `desktop/src/main/fileSending.ts`, `transferIpc.ts`, `trayTransfers.ts`; `agent/src/envcli/commands/send.ts`, `agent/src/transfer/sendCommand.ts` | desktop and agent tests |
 
 ## Wiring
 
-Every entry point below is planned for the build. The routes and handlers named for the agent
-already exist in the spike as `routes.ts` and `control.ts`.
-
 | UI entry | Bridge or route | Handler |
 |---|---|---|
-| Phone: computer page → **Send file** (file picker) | JS `AuthdeckTransfer.startUpload` ← link `file.offer` | agent `transfer/link.ts` `offerUpload` (spike: `control.ts` `offerUpload`), then native upload → `PUT /ft/v1/transfers/:id/chunks/:i` → `routes.ts` `putChunk` → `POST …/finish` → `finishUpload` |
-| Phone: Android share sheet → **AuthDeck** | `ShareReceiverActivity` → JS chooses the computer → same as above | same as above; the URIs go to the UIDT job with `setClipData` |
-| Phone: iOS share sheet → **AuthDeck** | Share extension → App Group → app opens on the send sheet | same as above |
-| Phone: incoming-file sheet → **Save** | link event `file.offered` → JS → link `file.pull` → `AuthdeckTransfer.startDownload` | agent `pullDownload` (spike: `offerDownload`), then `GET /ft/v1/transfers/:id/data` (Range) → `getChunk` → `GET …/:id` → status → `POST …/finish` → `finishDownload` |
-| Phone: transfers list, progress | native event `progress` → JS store | the native module's chunk loop |
-| Phone: transfers list → **Pause** / **Cancel** | `AuthdeckTransfer.pause` / `cancel`, and link `file.cancel` | native job stop; agent `cancelTransfer` revokes the tokens and deletes the `.part` |
-| Phone: app launch with unfinished transfers | `AuthdeckTransfer.listPending` → link `file.token` → native resume | agent `newToken` (spike: `control.ts` `newToken`), then `GET …/:id` status |
-| Desktop: device row → **Send to phone…** | renderer → preload → IPC `transfer:offer` → `agentHost` | agent `offerToDevice(deviceId, path)` → link event `file.offered` |
-| Desktop: transfers panel | agent event `transfer.progress` → IPC → renderer | the agent's routes, which report each chunk |
-| Desktop: setting **Save received files to** | IPC `settings:set` → `agent.json` `receiveDir` | `config.ts`, read on each offer |
-| Desktop: finished row → **Show in Finder** | IPC → `shell.showItemInFolder` | Electron |
-| CLI: `authdeck send <path> [--device <name>]` | envcli → the local socket (`envSocketContract.ts`) | agent `offerToDevice` |
+| Phone: computer sheet → **Photos and videos** / **Files** | JS link `file.offer` → `AuthdeckTransfer.startUpload` | agent `FileTransfers.offerUpload`, then native upload → `PUT /ft/v1/transfers/:id/chunks/:i` → `TransferRoutes.putChunk` → `POST …/finish` → `finishUpload` |
+| Phone: Android share sheet → **AuthDeck** | `ShareReceiverActivity` → `onShared` / `takeSharedItems` → JS chooses the computer → same as above | same as above; the URIs go to the job with `setClipData` |
+| Phone: incoming file → **Save** (or saved without asking) | link event `file.offered` → JS → link `file.pull` → `AuthdeckTransfer.startDownload` | agent `FileTransfers.pull`, then `GET /ft/v1/transfers/:id/data` (Range) → `getChunk` → `GET …/:id` status → `POST …/finish` → `finishDownload` |
+| Phone: incoming file → **Decline** | link `file.cancel { offerId }` | agent `FileTransfers.cancel` → `endOffer('declined')` |
+| Phone: transfers list, progress | native `onProgress`, `onDone`, `onFailed`, `onPaused`, `onCancelled` → JS | the native chunk loop |
+| Phone: **Pause** / **Cancel** (list, or the Android notification) | `AuthdeckTransfer.pause` / `cancel`, and link `file.cancel { transferId }` | native job stop; agent revokes the tokens and deletes the `.part` |
+| Phone: app start with unfinished transfers | `listTransfers` → `onNeedsToken` → link `file.token` → `provideToken` | agent `FileTransfers.newToken`, then `GET …/:id` status |
+| Computer: drop, **Send files…**, tray "Send Files to <device>…" | desktop main → `RunningAgent.offerToDevice` | agent `FileTransfers.offerToDevice` → link event `file.offered` |
+| Computer: `authdeck send <file>... [--device <name>]` | envcli → the local socket (`envSocketContract.ts`, `send`) | `transfer/sendCommand.ts` → `offerToDevice`, progress from `FileTransfers.subscribe` |
+| Computer: progress and results | agent events `transfer.progress`, `transfer.ended` | `ProgressReporter`, `TransferRoutes` |
+| Computer: **Save received files to** | desktop → `agent.json` `receiveDir` | `receiveDirFor` in `config.ts`, read on each offer |
 
-## Running the spike
+## Tests
+
+- **Agent:** `cd agent && npm test`. The reliability suite moves 512 MiB files, so it runs only
+  with `AUTHDECK_FT_RELIABILITY=1`, and needs the spike's Kotlin and Swift clients built (see
+  below).
+- **Android module:** after `npx expo prebuild -p android` in `app/`,
+  `cd app/android && ./gradlew :authdeck-transfer:testDebugUnitTest` runs the JVM tests. For the
+  instrumented tests, build `:authdeck-transfer:assembleDebugAndroidTest`, start an emulator
+  headless (`-no-window -no-audio`), and run
+  `app/modules/authdeck-transfer/android/src/androidTest/host/run-instrumented.sh <emulator-serial> <scratch dir>`.
+  It refuses a serial that isn't an emulator. They cover 300 MiB each way, a name collision, a
+  wrong pin, pause and resume, the share target, a file with no lasting read grant, and a process
+  killed mid-upload and resumed. `HARNESS_PORT` and `HARNESS_CONTROL_PORT` move the host harness
+  off 47700/47701.
+- **iOS module:** `app/modules/authdeck-transfer/ios/Tests/run-tests.sh` creates its own simulator,
+  boots it headless, runs the unit tests and then the integration tests against the spike server
+  (300 MiB both ways, a wrong pin, a refused token, pause, background time running out, a shared
+  file deleted after its upload, and an app killed mid-transfer and resumed in both directions,
+  with the upload's file moved in between so the bookmark has to find it), and deletes the
+  simulator. `FT_PORT` and `FT_CONTROL_PORT` move the server off 47710/47711.
+
+### Running the spike
 
 ```
 cd agent && npm install            # only for the TypeScript checker

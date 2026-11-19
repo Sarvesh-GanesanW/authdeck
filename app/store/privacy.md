@@ -4,7 +4,7 @@ Effective TBD (the 0.5 release date). Applies to the AuthDeck app for iPhone, iP
 
 ## The short version
 
-AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
+AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
 
 ## What stays on your phone or tablet
 
@@ -28,6 +28,7 @@ AuthDeck Agent keeps on your computer:
 - the icons of your installed apps, saved so it doesn't have to draw them again
 - your 2FA vault folder
 - the env set files in your projects (`.authdeck/<set>.env`), which it writes when your phone or tablet makes a change, and the list of project folders it has seen them in
+- files your devices send it, in the folder you chose for them, and while a transfer runs, its record and the half-received file
 
 While it runs, the agent window lists the recent actions your devices sent, without 2FA codes or other secrets. The list is kept in memory only and is gone when the agent quits.
 
@@ -54,6 +55,19 @@ AuthDeck never commits, pushes or uploads these files, and never contacts a git 
 
 When a computer asks for a set's values and you allow it, your phone sends them to that computer only, encrypted for the one command you allowed (or, with "Allow for 15 minutes", for AuthDeck Agent's memory, where they stay until the 15 minutes end, the set file changes, the computer locks or sleeps, or the agent stops). The computer then has them in plain text, in that command, or in a `.env` file if you asked for one. When you send changes from your computer, the new values travel to your phone over the encrypted connection, and the phone encrypts and signs them.
 
+## Files you send
+
+You can send files from your phone or tablet to your computer, and from your computer to your phone or tablet. Files go directly between your phone and your computer over your local network and never through any server; AuthDeck doesn't see them, and nobody else gets a copy. The connection is encrypted, and your phone checks that it reaches the computer it paired with before any file moves. Only the device you paired can send to or fetch from your computer, and it can fetch only the files you chose to send it.
+
+- **On the phone or tablet,** AuthDeck reads only the photos, videos and files you pick, or share to it from another app, and only to send them. Received files are saved in Downloads/AuthDeck on Android, and on iPhone and iPad in the AuthDeck folder of the Files app (On My iPhone or On My iPad → AuthDeck), where you can open, move or delete them. While a transfer runs, AuthDeck keeps a small record of it (the file's name, size, which parts are done, and which computer it's for), deleted when you clear the transfer. On iPhone and iPad, a file shared into AuthDeck is copied into the app until its transfer ends, then deleted.
+- **On the computer,** received files are saved in `Downloads/AuthDeck` in your home folder, or the folder you choose. They are marked as downloaded from the internet (macOS quarantine, or Windows' Mark of the Web), so your system checks apps and scripts from your phone before they run, as it would a download from a website. While a transfer runs, AuthDeck Agent keeps a record of it and the half-received file; an unfinished transfer is deleted after a week. The agent's log names each file received and the device it came from.
+- **Android permissions for transfers:**
+  - Notifications (Android 13 and later asks): to show a transfer's progress, with Pause and Stop, while it runs. If you say no, transfers still run.
+  - Running user-initiated jobs (`RUN_USER_INITIATED_JOBS`, granted at install): so a transfer you started can keep going when you switch apps or turn off the screen. On Android 13 and older, a foreground service and a wake lock do the same job.
+
+  Saving into Downloads/AuthDeck goes through Android's own file store, which needs no storage permission.
+- **Photos on iPhone and iPad:** if iOS asks whether AuthDeck may access your photos, AuthDeck uses that only to read the photos and videos you pick to send.
+
 ## What travels over your network
 
 When you press a key, the app sends the action to your paired computer, for example "open this app", "run this command" or "type this code". The computer carries it out and sends back the result. So that you can put apps on keys, the agent sends the app the list of apps installed on your computer, with their icons.
@@ -63,6 +77,8 @@ Every connection between the app and your computer is encrypted, and both ends p
 When another of your devices joins an env set, the two devices' names and the set's name pass through your computer in plain text, so both screens can show them.
 
 When a 2FA key is tapped, only the code's digits are sent, to be typed on your computer. The agent never logs, shows or keeps them.
+
+When you send a file, its name, size and contents go to the other device, over a second encrypted connection to your computer (described under "Files you send").
 
 To find your computer, the app looks for the agent on your local network.
 

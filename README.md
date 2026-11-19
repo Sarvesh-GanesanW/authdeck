@@ -39,6 +39,16 @@ Coming in 0.5. The computer deck is a window inside AuthDeck Agent with the same
 
 A phone is safer. On the computer, your 2FA keys and env set keys are protected by the computer's own key store (Keychain, Windows' data protection or your Linux keyring), so anyone who can sign in as you can get at them, and on Windows and Linux so can any program running as you. Linux without a keyring can't hold 2FA codes or env sets. On Linux the deck can't block screenshots, and a copied 2FA code can land in clipboard history or sync tools that AuthDeck's 30-second clear doesn't reach. Windows and Linux haven't been tested yet, and Windows Hello isn't offered. [docs/computer-deck.md](docs/computer-deck.md) has the details and the full threat model.
 
+## Send files between your phone and computer
+
+Coming in the next release. Move photos, videos and any other file between your phone or tablet and your computer, either way, straight over your own network, with no cloud and no account.
+
+- **From the phone:** open your computer's sheet in AuthDeck and tap Photos and videos or Files. On Android you can also tap Share in any app and pick AuthDeck.
+- **From the computer:** drop files on the AuthDeck Agent window, use Send files… there or in the tray, or run `authdeck send photo.jpg`. The phone asks before it saves, unless you've told it to save that computer's files without asking.
+- **Where they land:** `~/Downloads/AuthDeck` on the computer (you can pick another folder), Downloads/AuthDeck on Android, and Files → On My iPhone → AuthDeck on iPhone and iPad.
+
+Files move in pieces that are each checked, so a dropped Wi-Fi or a restart picks up where it stopped instead of starting over, and nothing is ever overwritten. Only your paired devices can send or fetch files, over an encrypted connection to the computer's own pinned key. Received files are marked as downloaded, so your computer checks apps and scripts from your phone before they run. On Windows, allow AuthDeck Agent through the firewall on private networks. [docs/file-transfer.md](docs/file-transfer.md) has how it works, what happens when a device drops off, and what's coming next (USB, direct Wi-Fi and Bluetooth).
+
 ## Env sets
 
 Since 0.4. An env set keeps a project's `.env` secrets in the project's own git repo, in one file, `.authdeck/<set>.env`. Names are in clear, values are encrypted so that only member phones and tablets (or a computer deck) can open them, and every line is signed by the device that wrote it.
@@ -154,14 +164,14 @@ The app and the agent share one message format. `agent/src/protocol.ts` and `app
 app/       the Expo app for Android, iOS and the browser
 agent/     the agent: pairing, the WebSocket server and every action for macOS, Windows and Linux
 desktop/   AuthDeck Agent, the Electron app that wraps the agent with a window and a tray icon
-docs/      the agent, authenticator, env set and computer deck guides, and the screenshots
+docs/      the agent, authenticator, env set, computer deck and file transfer guides, and the screenshots
 site/      the website, its build and how it's published (site/README.md)
 scripts/   repo checks
 ```
 
 ## Security
 
-The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits). For the computer deck, see [its threat model](docs/computer-deck.md#threat-model).
+The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits). For the computer deck, see [its threat model](docs/computer-deck.md#threat-model). For file transfer, see [its threat model](docs/file-transfer.md#threat-model).
 
 ## Credits
 

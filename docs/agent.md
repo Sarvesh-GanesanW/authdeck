@@ -102,6 +102,10 @@ on Windows. The desktop app and the command-line agent share this file. In it yo
 `"terminal": "iTerm"` on macOS, or `"shell": "powershell"` or `"pwsh"` on Windows; the desktop app
 changes the same values from its window. Set `AUTHDECK_HOME` to keep everything in another folder.
 
+Two settings are for [file transfer](file-transfer.md): `"transferPort"` (47475 unless set) is
+the port file bytes use, and `"receiveDir"` is where files from your devices are saved,
+`~/Downloads/AuthDeck` unless set. The desktop app's "Save received files to" changes `receiveDir`.
+
 AuthDeck used to be called DevDeck and kept its settings in `~/.devdeck`. If `~/.authdeck` doesn't
 exist yet but `~/.devdeck` does, the agent copies it over the first time it starts, so your paired
 devices stay paired. It leaves `~/.devdeck` alone; delete it yourself once you've removed the old
@@ -126,7 +130,10 @@ iTerm. If you said no, turn it back on under Privacy & Security → Automation f
 ### Windows
 
 The first start may bring up a Windows Defender Firewall prompt, for AuthDeck Agent or for Node.js.
-Allow it on private networks, or the tablet won't be able to connect. If SmartScreen or your
+Allow it on private networks, or the tablet won't be able to connect. That also covers the file
+transfer port, 47475. If keys work but sending files doesn't, the network may be set as Public:
+under Windows Security → Firewall & network protection → Allow an app through firewall, tick
+Private for AuthDeck Agent (or Node.js). If SmartScreen or your
 antivirus asks about the app, `node.exe` or the autostart script, allow it.
 
 Windows only lets a program send keys to apps running at the same or a lower privilege level. So
@@ -209,6 +216,45 @@ the computer's name or key or start pairing.
 A paired device can run commands as you. Only pair devices you own, and unpair one if you lose it.
 
 The log has one line per action. It never contains keys, PINs, QR codes or the text a key types.
+
+### File transfer
+
+Files between your devices and the computer use a second port, **47475** by default (`transferPort`
+in `agent.json`), with its own rules. The protocol and the full threat model are in
+[file-transfer.md](file-transfer.md).
+
+- **TLS 1.3 only, pinned.** The port serves HTTPS with a self-signed ECDSA P-256 certificate, made
+  once and kept next to `agent.json` as `transfer-tls-key.pem` and `transfer-tls-cert.pem`. Both
+  must be mode 0600 and match each other; otherwise the agent runs without file transfer and logs
+  why. Devices don't trust the certificate by name, date or CA: they pin the SHA-256 of its public
+  key (lowercase hex), which they get inside the encrypted pairing link with every reply. A wrong
+  key is refused during the handshake, before any request.
+- **One token per transfer.** Every request needs a token the agent issued over the encrypted
+  link, for one device and one transfer. It ends after 15 minutes unused, 24 hours in all, when the
+  transfer finishes or is cancelled, and when the device is unpaired. The agent keeps only a hash
+  of it and never logs it.
+- **Refusals close the connection.** A 401 (token), 403 (`device_mismatch`: the device is no longer
+  paired, or the transfer is another device's) or 503 (`too_many_connections`) ends the connection
+  after the reply.
+- **Limits.** 32 connections in all and 8 per device; connections that haven't shown a token are
+  capped at 8 per address, oldest out first. The TLS handshake must finish within 10 seconds and
+  request headers within 5. A device may have 16 transfers open, and 64 files offered to it and
+  waiting.
+- **Files stay in the receive folder.** Names from a device are cleaned into one plain name (no
+  paths, no Windows device names, no invisible format characters), and a file never replaces
+  another: the new one becomes "name (1).ext". A device can download only a file the computer
+  offered it. An offer must fit in free space, less what open uploads still owe, plus 256 MiB.
+- **Received files are marked as downloaded:** `com.apple.quarantine` on macOS, a `Zone.Identifier`
+  stream (Mark of the Web) on Windows, so the system checks apps and scripts before they run. Linux
+  has no such mark.
+- **Unpairing** a device revokes its tokens, closes its transfer connections, withdraws files
+  offered to it, and cancels its transfers, deleting their half-received files.
+- **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
+  is withdrawn after 10 minutes (offers live in memory only). A transfer idle for a week ends, and
+  half-received files idle for a week are deleted, at start-up and daily.
+
+If the port is taken, usually by a second agent, the agent keeps running without file transfer and
+logs "Port 47475 is already in use, so file transfer is off".
 
 ## The computer deck
 
