@@ -1,9 +1,11 @@
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
-import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
+import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type ReceiverView, type ViewState } from '../shared/state';
+import type { TransferNotice } from '../shared/transfers';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
@@ -12,8 +14,12 @@ import { ComputerDeck } from './deck/computerDeck';
 import { DECK_SCHEME_PRIVILEGES } from './deck/scheme';
 import { DeckRouting } from './deckRouting';
 import { PairingSync, type PairingControl } from './pairingSync';
+import { settingsMenuItems } from './settingsMenu';
+import { FileSending, type SendingUi } from './fileSending';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden } from './startAtSignIn';
+import { Throttle } from './throttle';
+import { registerTransferIpc } from './transferIpc';
 import { AgentTray } from './tray';
 
 const platform = currentPlatform();
@@ -21,6 +27,10 @@ const isMac = platform === 'macos';
 const resources = path.join(__dirname, 'resources');
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 const WINDOW_BACKGROUND = { dark: '#22262E', light: '#D9D3C5' };
+/** Transfer progress redraws the window and tray at most this often. */
+const PROGRESS_PUBLISH_MS = 250;
+/** A device menu item clicked as the menu closes still counts if it arrives within this. */
+const MENU_CLICK_GRACE_MS = 250;
 
 let window: BrowserWindow | null = null;
 let tray: AgentTray | null = null;
@@ -32,11 +42,18 @@ const cli = cliLayout(platform);
 const pairingSync = new PairingSync((message) => console.error(message));
 
 const home = authdeckHome();
-const host = new AgentHost(home, app.getName(), (event) => {
-  if (event?.type === 'device.paired') pairingRequested = false;
-  deckRouting.agentChanged(event);
-  publishState();
-});
+const host = new AgentHost(
+  home,
+  app.getName(),
+  (event) => {
+    if (event?.type === 'device.paired') pairingRequested = false;
+    deckRouting.agentChanged(event);
+    if (event?.type === 'transfer.progress') progressPublish.request();
+    else publishState();
+  },
+  (notice) => showTransferNotice(notice),
+);
+const progressPublish = new Throttle(() => publishState(), PROGRESS_PUBLISH_MS);
 
 // Before the app is ready, as Electron requires: the deck's page gets a real, secure origin.
 protocol.registerSchemesAsPrivileged([DECK_SCHEME_PRIVILEGES]);
@@ -95,10 +112,14 @@ function viewState(): ViewState {
     commandRunner: commandRunner(platform, config),
     needsAccessibility,
     pairingRequested,
+    transfers: host.transferRows(),
+    receivers: host.receivers(),
+    receiveDir: host.receiveDirView(),
   };
 }
 
 function publishState(): void {
+  progressPublish.ranAnyway();
   const state = viewState();
   if (pairingRequested && state.devices.length === 0) pairingRequested = false;
   if (syncPairingWindow(state)) return;
@@ -335,6 +356,13 @@ function cliPathMenu(state: CliPathState): MenuItemConstructorOptions[] {
   }
 }
 
+function openSettings(anchor: AnchorRect): void {
+  const receiveDir = host.receiveDirView();
+  if (!window || !receiveDir) return;
+  const items = settingsMenuItems(receiveDir, isMac, { chooseReceiveDir: () => void sending.chooseReceiveDir() });
+  Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
+}
+
 function chooseCliPath(anchor: AnchorRect): void {
   if (!window || !cliPath) return;
   Menu.buildFromTemplate(cliPathMenu(cliPath)).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
@@ -361,6 +389,76 @@ function registerIpc(): void {
   ipcMain.on(IPC.endGrant, (_event, grantId: string) => host.endGrant(grantId));
   ipcMain.on(IPC.endAllGrants, () => host.endAllGrants('ended-on-computer'));
   ipcMain.on(IPC.chooseCliPath, (_event, anchor: AnchorRect) => chooseCliPath(anchor));
+  ipcMain.on(IPC.openSettings, (_event, anchor: AnchorRect) => openSettings(anchor));
+  registerTransferIpc(ipcMain, {
+    sending,
+    isFromAgentWindow: (event) => !!window && !window.isDestroyed() && event.sender === window.webContents,
+    isAbsolute: (file) => path.isAbsolute(file),
+    log: (line) => console.error(line),
+  });
+}
+
+/** Electron's side of sending files: dialogs, the device menu and the shell. */
+const sendingUi: SendingUi = {
+  async pickFiles() {
+    const options = { title: isMac ? 'Send Files' : 'Send files', buttonLabel: 'Send', properties: ['openFile' as const, 'multiSelections' as const] };
+    const { canceled, filePaths } = windowOnScreen() && window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return canceled ? [] : filePaths;
+  },
+  async pickFolder(current) {
+    const options = { title: isMac ? 'Save Received Files To' : 'Save received files to', defaultPath: current, buttonLabel: 'Choose', properties: ['openDirectory' as const, 'createDirectory' as const] };
+    const { canceled, filePaths } = windowOnScreen() && window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return canceled ? null : (filePaths[0] ?? null);
+  },
+  chooseReceiver: (receivers, fileCount) => chooseReceiverFromMenu(receivers, fileCount),
+  showError,
+  showItemInFolder: (file) => shell.showItemInFolder(file),
+};
+
+const sending = new FileSending({
+  agent: () => host.running,
+  receivers: () => host.receivers(),
+  receiveDir: () => host.receiveDir(),
+  cancelId: (rowId) => host.transferCancelId(rowId),
+  saved: (rowId) => host.savedFile(rowId),
+  ui: sendingUi,
+  files: {
+    realpath: (file) => fs.promises.realpath(file),
+    isWritableFolder: async (folder) => {
+      const stats = await fs.promises.stat(folder).catch(() => null);
+      if (!stats?.isDirectory()) return false;
+      return fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false);
+    },
+  },
+  changed: () => publishState(),
+});
+
+/** The small menu a drop or Send files… opens when several devices can receive. */
+function chooseReceiverFromMenu(receivers: ReceiverView[], fileCount: number): Promise<ReceiverView | null> {
+  return new Promise((resolve) => {
+    const files = fileCount === 1 ? (isMac ? '1 File' : '1 file') : `${fileCount} ${isMac ? 'Files' : 'files'}`;
+    const items: MenuItemConstructorOptions[] = [
+      { label: `Send ${files} to`, enabled: false },
+      { type: 'separator' },
+      ...receivers.map((receiver): MenuItemConstructorOptions => ({
+        label: receiver.connected ? receiver.deviceName : `${receiver.deviceName} (${isMac ? 'Offline' : 'offline'})`,
+        click: () => resolve(receiver),
+      })),
+    ];
+    const menu = Menu.buildFromTemplate(items);
+    const closed = () => setTimeout(() => resolve(null), MENU_CLICK_GRACE_MS);
+    if (window && windowOnScreen()) menu.popup({ window, callback: closed });
+    else menu.popup({ callback: closed });
+  });
+}
+
+/** A finished transfer's notification; a received file's opens its folder when clicked. */
+function showTransferNotice(notice: TransferNotice): void {
+  if (!Notification.isSupported()) return;
+  const shown = new Notification({ title: notice.title, body: notice.body });
+  const rowId = notice.showRowId;
+  if (rowId) shown.on('click', () => void sending.showReceived(rowId));
+  shown.show();
 }
 
 function setApplicationMenu(): void {
@@ -399,6 +497,7 @@ if (!app.requestSingleInstanceLock()) {
       pair: showPairing,
       setStartAtSignIn: changeStartAtSignIn,
       endGrants: () => host.endAllGrants('ended-on-computer'),
+      sendFiles: (deviceId) => void sending.pickAndSend(deviceId),
       quit,
     });
     endGrantsOnLockAndSleep(powerMonitor, (reason) => host.endAllGrants(reason));

@@ -473,4 +473,35 @@ describe('offers from the computer', () => {
     const chunk = await call(h, 'GET', `/ft/v1/transfers/${pull.transferId}/data`, pull.token, undefined, { headers: { range: `bytes=0-${MIB - 1}` } });
     assert.deepEqual([chunk.status, chunk.json.error], [409, 'source_changed']);
   });
+
+  it('tells the host how each offer ends, and the computer can cancel an offer or a running download', async () => {
+    const h = await start();
+    const phone = await h.pair('phone');
+    const source = path.join(tempDir(), 'a.txt');
+    fs.writeFileSync(source, 'hello');
+    const endings = () => h.events.filter((e) => e.type === 'transfer.offerEnded').map((e) => (e.type === 'transfer.offerEnded' ? `${e.outcome}${e.transferId ? ':transfer' : ''}` : ''));
+
+    const declined = await h.files.offerToDevice('phone', source);
+    assert.deepEqual(h.events.find((e) => e.type === 'transfer.offered'), { type: 'transfer.offered', offerId: declined.offerId, deviceId: 'phone', name: 'a.txt', size: 5 });
+    await phone.request('file.cancel', { offerId: declined.offerId });
+    const expired = await h.files.offerToDevice('phone', source);
+    h.advance(UNSTARTED_TTL_MS);
+    h.files.sweep();
+    const withdrawn = await h.files.offerToDevice('phone', source);
+    assert.equal(await h.files.cancelOnComputer(withdrawn.offerId), true);
+    assert.equal((await phone.request('file.pull', { offerId: withdrawn.offerId })).error?.code, 'not_found');
+    const taken = await h.files.offerToDevice('phone', source);
+    const pull = (await phone.request('file.pull', { offerId: taken.offerId })).result;
+    assert.equal(await h.files.cancelOnComputer(pull.transferId), true);
+    assert.equal(await h.files.cancelOnComputer(pull.transferId), false, 'already over');
+    assert.equal((await call(h, 'GET', `/ft/v1/transfers/${pull.transferId}`, pull.token)).status, 401, 'its token died with it');
+    const changed = await h.files.offerToDevice('phone', source);
+    fs.writeFileSync(source, 'changed!');
+    await phone.request('file.pull', { offerId: changed.offerId });
+    const pending = await h.files.offerToDevice('phone', source);
+    h.unpair('phone');
+    assert.deepEqual(endings(), ['declined', 'expired', 'cancelled', 'accepted:transfer', 'changed', 'cancelled']);
+    assert.ok(h.events.some((e) => e.type === 'transfer.ended' && e.transferId === pull.transferId && e.outcome === 'cancelled'));
+    assert.ok([expired, pending].every((offer) => h.events.some((e) => e.type === 'transfer.offerEnded' && e.offerId === offer.offerId)));
+  });
 });

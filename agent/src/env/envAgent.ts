@@ -17,7 +17,7 @@ import { EnvJoins } from './joins';
 import { sendToWatching, type EnvLinkPort, type EnvPeer } from './peers';
 import { ProjectRegistry } from './registry';
 import { EnvRelay } from './relay';
-import { EnvSocketServer } from './socketServer';
+import { EnvCommandFailure, EnvSocketServer, type SocketHandler, type SocketRequest } from './socketServer';
 import type { EnvState } from './state';
 import { readSetFile, setFileLocation, WorkTreeError } from './workTree';
 
@@ -48,6 +48,8 @@ export interface EnvAgentDeps {
   requestTtlMs?: number;
   /** Defaults to GRANT_CHECK_MS; 0 turns the timer off (tests call checkGrants). */
   grantCheckMs?: number;
+  /** `authdeck send` on the same socket: file transfer answers it (transfer/sendCommand.ts). */
+  handleSend?: SocketHandler;
 }
 
 const systemClock: GrantClock = { now: Date.now, monotonic: () => performance.now() };
@@ -88,7 +90,13 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
     };
     this.commands = new EnvCommands(this.state);
     this.methods = new EnvDeviceMethods(this.state);
-    this.socket = new EnvSocketServer({ socketPath: deps.socketPath, platform: deps.platform, agentVersion: deps.agentVersion, handle: this.commands.handle, log: this.state.log });
+    this.socket = new EnvSocketServer({ socketPath: deps.socketPath, platform: deps.platform, agentVersion: deps.agentVersion, handle: (request) => this.handleSocket(request), log: this.state.log });
+  }
+
+  private async handleSocket(request: SocketRequest): ReturnType<SocketHandler> {
+    if (request.method !== 'send') return this.commands.handle(request);
+    if (!this.deps.handleSend) throw new EnvCommandFailure({ code: 'transfer-off' });
+    return this.deps.handleSend(request);
   }
 
   /** Starts the socket and the grant checks. */

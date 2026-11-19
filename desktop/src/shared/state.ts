@@ -1,5 +1,6 @@
 import type { ActionFailure } from '../../../agent/src/events';
 import type { DeviceForm, EnvGrant, Platform } from '../../../agent/src/protocol';
+import type { TransferRowView } from './transfers';
 
 export type { EnvGrant, Platform };
 
@@ -95,6 +96,24 @@ export interface ViewState {
   needsAccessibility: boolean;
   /** The person asked to pair another device while some are already paired. */
   pairingRequested: boolean;
+  /** File transfers, newest first; the Activity panel shows them among its rows. */
+  transfers: TransferRowView[];
+  /** Phones and tablets files can be sent to now (canReceiveFiles), connected ones first. */
+  receivers: ReceiverView[];
+  /** Where received files are saved; null while file transfer is off. */
+  receiveDir: ReceiveDirView | null;
+}
+
+export interface ReceiverView {
+  deviceId: string;
+  deviceName: string;
+  connected: boolean;
+}
+
+export interface ReceiveDirView {
+  /** "~/Downloads/AuthDeck". */
+  short: string;
+  full: string;
 }
 
 /** Devices that can connect: those paired before the link was encrypted must pair again. */
@@ -133,6 +152,16 @@ export interface DesktopApi {
   openDeck(): void;
   /** Reset deck: asks, then forgets the computer deck's storage and unpairs it. */
   resetDeck(): void;
+  /** Files dropped on the window: sent to the only device that can receive, or the one picked from a menu. */
+  sendDroppedFiles(files: File[]): void;
+  /** Send files…: an open dialog, then the same as a drop. */
+  pickFilesToSend(): void;
+  /** Cancel on a waiting or moving transfer row. */
+  cancelTransfer(rowId: string): void;
+  /** Show in Finder (Explorer, Files) on a received file's row. */
+  showReceivedFile(rowId: string): void;
+  /** The settings menu by the status: Save received files to (a folder picker for agent.json's receiveDir). */
+  openSettings(anchor: AnchorRect): void;
 }
 
 export const IPC = {
@@ -151,6 +180,11 @@ export const IPC = {
   chooseCliPath: 'authdeck:choose-cli-path',
   openDeck: 'authdeck:open-deck',
   resetDeck: 'authdeck:reset-deck',
+  sendFiles: 'authdeck:send-files',
+  pickFilesToSend: 'authdeck:pick-files-to-send',
+  cancelTransfer: 'authdeck:cancel-transfer',
+  showReceivedFile: 'authdeck:show-received-file',
+  openSettings: 'authdeck:open-settings',
 } as const;
 
 /** The computer deck pairs as form 'computer', and nothing else does. */

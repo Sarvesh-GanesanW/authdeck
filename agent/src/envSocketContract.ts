@@ -13,6 +13,7 @@
  *   device (env.request.closed, reason 'cancelled').
  * - Every request names the set file the command read and checked, which is how the agent learns
  *   working trees (env.sets.list).
+ * - `send` (authdeck send) shares the socket: file transfer answers it, not env sets.
  */
 import path from 'node:path';
 
@@ -165,12 +166,49 @@ export interface EnvListResult {
   joinRequests: { setName: string; label: string }[];
 }
 
+/**
+ * `authdeck send <path>... [--device <name>]`: files offered to a phone or tablet through the agent
+ * (docs/file-transfer.md). The agent answers once every file has arrived, or was declined, expired
+ * or cancelled; closing the connection cancels the ones still open.
+ */
+/** Files one `send` may offer: the agent keeps at most 64 offers waiting per device. */
+export const SEND_MAX_FILES = 64;
+
+export interface SendParams {
+  /** Absolute paths the command found to be files. */
+  paths: string[];
+  /** --device as typed (a device name, any case); null lets the agent take the only device that can receive. */
+  device: string | null;
+}
+
+/** waiting: offered, not taken yet (the device may be offline). sending: the device is downloading it. */
+export type SendFileState = 'waiting' | 'sending' | 'done' | 'declined' | 'expired' | 'cancelled' | 'changed';
+
+export interface SendFileProgress {
+  /** The file's place in SendParams.paths. */
+  index: number;
+  /** The name the device sees (sanitized). */
+  name: string;
+  size: number;
+  state: SendFileState;
+  bytesDone: number;
+  bytesPerSecond: number;
+}
+
+export interface SendResult {
+  /** The device's name. */
+  device: string;
+  /** Every file, in the order given, in its final state. */
+  files: SendFileProgress[];
+}
+
 export interface EnvSocketMethods {
   release: { params: EnvReleaseParams; result: EnvReleaseResult };
   push: { params: EnvPushParams; result: EnvPushResult };
   create: { params: EnvCreateParams; result: EnvCreateResult };
   join: { params: EnvJoinParams; result: EnvJoinResult };
   ls: { params: EnvListParams; result: EnvListResult };
+  send: { params: SendParams; result: SendResult };
 }
 
 export type EnvSocketMethod = keyof EnvSocketMethods;
@@ -187,11 +225,21 @@ export interface EnvSocketRequest<M extends EnvSocketMethod = EnvSocketMethod> {
  * While a request waits on devices. Sent again whenever the list changes (a member device
  * connects). `devices` empty: none is connected yet; the agent keeps waiting until expiresAt.
  */
-export interface EnvSocketProgress {
+export interface EnvAskingProgress {
   stage: 'asking';
   devices: string[];
   expiresAt: number;
 }
+
+/** While `send` runs: one file changed state or moved on. `connected`: whether the device is online. */
+export interface SendProgress {
+  stage: 'sending';
+  device: string;
+  connected: boolean;
+  file: SendFileProgress;
+}
+
+export type EnvSocketProgress = EnvAskingProgress | SendProgress;
 
 /** The agent's lines: progress, then one reply. */
 export type EnvSocketMessage<M extends EnvSocketMethod = EnvSocketMethod> =
@@ -252,7 +300,18 @@ export type EnvCommandError =
   /** Too many requests from this computer in a short time; try again after `retryAfterSec`. */
   | { code: 'rate-limited'; retryAfterSec: number }
   | { code: 'agent-version'; agentVersion: string; socketVersion: number }
-  | { code: 'usage'; detail: string }
+  /** `help`: the command whose --help to point to; env when absent. */
+  | { code: 'usage'; detail: string; help?: 'send' }
+  /** send: a path that is missing, a folder, or not readable. */
+  | { code: 'not-a-file'; path: string; reason: 'missing' | 'folder' | 'unreadable' }
+  /** send: no paired phone or tablet is connected or was seen lately. */
+  | { code: 'no-receiver' }
+  /** send without --device while several devices can receive: their names. */
+  | { code: 'several-receivers'; devices: string[] }
+  /** send --device <name> that matches no paired phone or tablet; `devices` are those that can receive. */
+  | { code: 'unknown-receiver'; device: string; devices: string[] }
+  /** File transfer couldn't start in the agent (its log says why). */
+  | { code: 'transfer-off' }
   | { code: 'failed'; detail: string };
 
 export type EnvCommandErrorCode = EnvCommandError['code'];
@@ -275,6 +334,11 @@ export const ENV_EXIT_FOR: Record<EnvCommandErrorCode, EnvExitCode> = {
   'rate-limited': ENV_EXIT.noAnswer,
   'agent-version': ENV_EXIT.unavailable,
   usage: ENV_EXIT.usage,
+  'not-a-file': ENV_EXIT.noInput,
+  'no-receiver': ENV_EXIT.unavailable,
+  'several-receivers': ENV_EXIT.usage,
+  'unknown-receiver': ENV_EXIT.usage,
+  'transfer-off': ENV_EXIT.unavailable,
   failed: ENV_EXIT.internal,
 };
 
@@ -344,10 +408,39 @@ export function envCommandErrorWords(error: EnvCommandError): { message: string;
         hint: 'Update AuthDeck Agent; the authdeck command comes with it.',
       };
     case 'usage':
-      return { message: error.detail, hint: 'Run authdeck env --help.' };
+      return { message: error.detail, hint: `Run authdeck ${error.help ?? 'env'} --help.` };
+    case 'not-a-file':
+      return { message: notAFile(error), hint: 'Name files to send; to send a folder, zip it first.' };
+    case 'no-receiver':
+      return { message: 'No phone or tablet can receive files from this computer.', hint: 'Pair one in AuthDeck Agent, or open AuthDeck on it so it connects, then try again.' };
+    case 'several-receivers':
+      return { message: `${error.devices.length} devices can receive files: ${error.devices.join(', ')}.`, hint: `Name one with --device, for example --device ${quoteForShell(error.devices[0] ?? 'name')}.` };
+    case 'unknown-receiver':
+      return {
+        message: `No paired phone or tablet is named ${error.device}.`,
+        hint: error.devices.length > 0 ? `Devices that can receive files: ${error.devices.join(', ')}.` : 'Pair one in AuthDeck Agent first.',
+      };
+    case 'transfer-off':
+      return { message: 'File transfer is off in AuthDeck Agent on this computer.', hint: "The agent's log says why. Restart AuthDeck Agent, then try again." };
     case 'failed':
       return { message: error.detail, hint: 'Try again. If it keeps failing, restart AuthDeck Agent.' };
   }
+}
+
+function notAFile(error: Extract<EnvCommandError, { code: 'not-a-file' }>): string {
+  switch (error.reason) {
+    case 'missing':
+      return `${error.path} doesn't exist.`;
+    case 'folder':
+      return `${error.path} is a folder, not a file.`;
+    case 'unreadable':
+      return `${error.path} can't be read: check its permissions.`;
+  }
+}
+
+/** A device name as --device takes it in a POSIX shell: "Pixel 8" needs quotes. */
+function quoteForShell(name: string): string {
+  return /^[A-Za-z0-9_.-]+$/.test(name) ? name : `"${name.replace(/(["\\$`])/g, '\\$1')}"`;
 }
 
 function tooLargeInput(error: Extract<EnvCommandError, { code: 'too-large' }>): string {

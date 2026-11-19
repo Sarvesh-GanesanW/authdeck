@@ -21,7 +21,7 @@ import {
 export const MAX_SOCKET_CONNECTIONS = 32;
 /** A command writes its one line at once; a connection that sends nothing is closed after this. */
 const FIRST_LINE_TIMEOUT_MS = 10_000;
-const SOCKET_METHODS: readonly EnvSocketMethod[] = ['release', 'push', 'create', 'join', 'ls'];
+const SOCKET_METHODS: readonly EnvSocketMethod[] = ['release', 'push', 'create', 'join', 'ls', 'send'];
 /** Request ids name the request on every device: short, URL-safe, made by the command. */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 

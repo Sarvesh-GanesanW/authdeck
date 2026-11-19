@@ -1,6 +1,8 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
-import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ViewState } from '../shared/state';
-import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, statusOf, timeLeft, type OutcomeView } from './format';
+import { formatBytes, formatRate, percentDone, timeLeftWords } from '../../../agent/src/transfer/progressWords.ts';
+import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ReceiveDirView, type ViewState } from '../shared/state';
+import type { TransferRowView } from '../shared/transfers';
+import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, timeLeft, type OutcomeView, type Tone } from './format';
 import { ICONS, type IconName } from './icons';
 
 declare global {
@@ -67,6 +69,17 @@ function renderHeader(state: ViewState): void {
   document.getElementById('status-lamp')!.className = `lamp ${status.tone}`;
   document.getElementById('status-text')!.textContent = status.text;
   document.getElementById('back-slot')!.hidden = !(showsPairing(state) && usableDevices(state) > 0);
+  renderSettings(state.receiveDir);
+}
+
+/** The settings button by the status: its tooltip says where received files go, in full. */
+function renderSettings(receiveDir: ReceiveDirView | null): void {
+  document.getElementById('settings-slot')!.hidden = receiveDir === null;
+  if (!receiveDir) return;
+  const settings = document.getElementById('settings')!;
+  const words = `Settings. Received files are saved to ${receiveDir.full}`;
+  settings.title = words;
+  settings.setAttribute('aria-label', words);
 }
 
 function pinCaps(pin: string | null): HTMLDivElement {
@@ -227,6 +240,69 @@ function activityRow(item: ActivityItem): HTMLLIElement {
   ]);
 }
 
+/** The result column of a transfer row: what can be done with it now, or how it ended. */
+function transferResult(row: TransferRowView, state: ViewState): HTMLElement {
+  if (row.state === 'waiting' || row.state === 'moving') {
+    return raised(button(['Cancel'], { class: 'compact', focusKey: `cancel-${row.rowId}`, attrs: { 'aria-label': `Cancel ${row.name}` }, onClick: () => api.cancelTransfer(row.rowId) }), 'row-action');
+  }
+  if (row.canShow) {
+    const label = showInFolderLabel(state.platform);
+    return raised(button([label], { class: 'compact', focusKey: `show-${row.rowId}`, attrs: { 'aria-label': `${label}: ${row.name}` }, onClick: () => api.showReceivedFile(row.rowId) }), 'row-action');
+  }
+  const sending = row.direction === 'send';
+  const ending: Record<'done' | 'failed' | 'cancelled', { tone: Tone; text: string }> = {
+    done: { tone: 'ok', text: sending ? 'Sent' : 'Received' },
+    failed: { tone: 'bad', text: sending ? 'Not sent' : 'Not received' },
+    cancelled: { tone: 'idle', text: 'Cancelled' },
+  };
+  const { tone, text } = ending[row.state];
+  return h('span', { class: `result ${tone === 'bad' ? 'bad' : ''}`.trim(), attrs: { title: row.reason ?? text } }, [h('span', { class: `lamp ${tone}` }), h('span', {}, [text])]);
+}
+
+/** The line under a transfer's name: progress, what it waits for, or how it ended. */
+function transferDetail(row: TransferRowView): { text: string; title: string } {
+  const sizes = `${formatBytes(row.bytesDone)} of ${formatBytes(row.size)}`;
+  switch (row.state) {
+    case 'waiting':
+      return {
+        text: `Waiting for ${row.deviceName}`,
+        title: row.deviceConnected ? `${row.deviceName} has been asked to take it.` : `${row.deviceName} is offline. It gets the file when it connects, within 10 minutes.`,
+      };
+    case 'moving': {
+      const parts = [`${percentDone(row.bytesDone, row.size)}%`];
+      if (row.bytesPerSecond > 0) parts.push(formatRate(row.bytesPerSecond));
+      const left = timeLeftWords(row.size - row.bytesDone, row.bytesPerSecond);
+      if (left) parts.push(left);
+      return { text: parts.join(' · '), title: `${sizes}, ${row.direction === 'send' ? 'to' : 'from'} ${row.deviceName}` };
+    }
+    case 'done': {
+      const text = `${row.direction === 'send' ? 'To' : 'From'} ${row.deviceName} · ${formatBytes(row.size)}`;
+      return { text, title: text };
+    }
+    case 'failed':
+    case 'cancelled':
+      return { text: row.reason ?? 'Stopped', title: row.reason ?? 'Stopped' };
+  }
+}
+
+function progressBar(row: TransferRowView): HTMLElement {
+  const percent = percentDone(row.bytesDone, row.size);
+  const fill = h('span', { class: 'bar-fill' });
+  fill.style.width = `${percent}%`;
+  return h('span', { class: 'bar', attrs: { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(percent), 'aria-label': `${row.name}: ${percent}%` } }, [fill]);
+}
+
+/** A file sent or received: its name, a progress bar while it moves, and Cancel or Show in Finder. */
+function transferRow(row: TransferRowView, state: ViewState): HTMLLIElement {
+  const detail = transferDetail(row);
+  const what: Child[] = [
+    h('span', { class: 'what-title transfer', attrs: { title: row.name } }, [icon(row.direction === 'send' ? 'upload' : 'download', 16), h('span', {}, [row.name])]),
+    ...(row.state === 'moving' ? [progressBar(row)] : []),
+    h('span', { class: 'what-detail', attrs: { title: detail.title } }, [detail.text]),
+  ];
+  return h('li', { class: 'row' }, [h('span', { class: 'time' }, [clockTime(row.at)]), h('span', { class: 'what' }, what), transferResult(row, state)]);
+}
+
 /** "9:12 left", kept current by the countdown tick without redrawing the view. */
 function grantClock(endsAt: number): HTMLSpanElement {
   const clock = h('span', { class: 'grant-left', attrs: { role: 'timer', 'aria-live': 'off' } }, [grantLeft(endsAt)]);
@@ -300,17 +376,28 @@ function accessibilityBanner(): HTMLElement {
   ]);
 }
 
+/** Send files…: an open dialog; with no device able to receive it stays, greyed, and says why. */
+function sendFilesButton(state: ViewState): HTMLElement {
+  const none = state.receiveDir === null ? 'File transfer is off. The agent\'s log says why.' : state.receivers.length === 0 ? 'No phone or tablet can receive files yet. Open AuthDeck on one so it connects.' : null;
+  const send = button([icon('upload'), 'Send files…'], { focusKey: 'send-files', attrs: { title: none ?? 'Send files to your phone or tablet. You can also drop them on this window.' }, onClick: () => api.pickFilesToSend() });
+  send.disabled = none !== null;
+  return raised(send, 'add');
+}
+
 function pairedView(state: ViewState): Child[] {
   const devices = h('section', { class: 'devices well c2', attrs: { 'aria-labelledby': 'devices-title' } }, [
     h('h2', { class: 'panel-title', attrs: { id: 'devices-title' } }, ['Devices']),
     h('div', { class: 'device-list' }, state.devices.map(deviceCard)),
+    sendFilesButton(state),
     raised(button([icon('plus'), 'Pair another device'], { focusKey: 'pair-another', onClick: () => api.setPairingRequested(true) }), 'add'),
     deckButton(state),
   ]);
-  const list =
-    state.activity.length > 0
-      ? h('ol', {}, state.activity.map(activityRow))
-      : h('p', { class: 'empty' }, ['Nothing yet. Press a key on your device and it shows up here.']);
+  const rows = [
+    ...state.activity.map((item) => ({ at: item.at, row: activityRow(item) })),
+    ...state.transfers.map((transfer) => ({ at: transfer.at, row: transferRow(transfer, state) })),
+  ].sort((a, b) => b.at - a.at);
+  const emptyText = state.receivers.length > 0 ? 'Nothing yet. Press a key on your device, or drop files here to send them to it.' : 'Nothing yet. Press a key on your device and it shows up here.';
+  const list = rows.length > 0 ? h('ol', {}, rows.map(({ row }) => row)) : h('p', { class: 'empty' }, [emptyText]);
   const activity = h('section', { class: 'activity well c2', attrs: { 'aria-labelledby': 'activity-title' } }, [
     h('div', { class: 'activity-head' }, [h('h2', { class: 'panel-title', attrs: { id: 'activity-title' } }, ['Activity']), h('span', {}, ['What your devices ran, newest first'])]),
     list,
@@ -395,6 +482,52 @@ function cliPathControl(cliPath: CliPathState): HTMLElement {
   return raised(control);
 }
 
+/** Dragging files over the window shows where they will go; dropping sends them. */
+function dropHint(state: ViewState | null): string {
+  if (!state || state.receiveDir === null) return 'File transfer is off';
+  if (state.receivers.length === 0) return 'No phone or tablet can receive files yet';
+  if (state.receivers.length === 1) return `Drop to send to ${state.receivers[0]!.deviceName}`;
+  return 'Drop to send to a phone or tablet';
+}
+
+function carriesFiles(event: DragEvent): boolean {
+  return event.dataTransfer?.types.includes('Files') ?? false;
+}
+
+function watchDrops(): void {
+  const overlay = document.getElementById('drop')!;
+  const text = document.getElementById('drop-text')!;
+  // dragenter and dragleave fire for every child crossed; the count says when the drag left the window.
+  let depth = 0;
+  const hide = () => {
+    depth = 0;
+    overlay.hidden = true;
+  };
+  document.addEventListener('dragenter', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    depth++;
+    text.textContent = dropHint(latest);
+    overlay.hidden = false;
+  });
+  document.addEventListener('dragover', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = latest?.receivers.length ? 'copy' : 'none';
+  });
+  document.addEventListener('dragleave', (event) => {
+    if (!carriesFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) overlay.hidden = true;
+  });
+  document.addEventListener('drop', (event) => {
+    event.preventDefault();
+    hide();
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length > 0 && latest?.agent.state === 'running') api.sendDroppedFiles(files);
+  });
+}
+
 function render(): void {
   if (!latest) return;
   const focused = (document.activeElement as HTMLElement | null)?.dataset.focusKey;
@@ -406,6 +539,12 @@ function render(): void {
 }
 
 document.getElementById('back')!.addEventListener('click', () => api.setPairingRequested(false));
+document.getElementById('settings')!.append(icon('settings', 20));
+document.getElementById('settings')!.addEventListener('click', (event) => {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  api.openSettings({ left: rect.left, bottom: rect.bottom + 4 });
+});
+watchDrops();
 setInterval(() => {
   const clock = document.getElementById('pairing-clock');
   if (clock && latest?.agent.state === 'running') clock.textContent = pairingClock(latest.agent.pairing?.closesAt ?? null);

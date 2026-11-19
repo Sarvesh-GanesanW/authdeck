@@ -3,6 +3,7 @@ import path from 'node:path';
 import { grantTrayLines, liveGrants } from '../shared/envView';
 import { clockTime } from '../renderer/format';
 import type { ViewState } from '../shared/state';
+import { sendFilesTrayItems } from './trayTransfers';
 
 export interface TrayActions {
   open: () => void;
@@ -12,6 +13,8 @@ export interface TrayActions {
   setStartAtSignIn: (enabled: boolean) => void;
   /** Ends every open env grant, as End all in the window does. */
   endGrants: () => void;
+  /** Send Files to <device>…: the open dialog, then the files go to that device. */
+  sendFiles: (deviceId: string) => void;
   quit: () => void;
 }
 
@@ -80,6 +83,7 @@ export class AgentTray {
       { label: 'Open AuthDeck Agent', click: this.actions.open },
       { label: labels.openDeck, click: this.actions.openDeck },
       { label: labels.pair, click: this.actions.pair },
+      ...sendFilesTrayItems(state.receivers, this.isMac, this.actions.sendFiles),
       { type: 'separator' },
       { label: labels.startAtSignIn, type: 'checkbox', checked: state.startAtSignIn, click: (item) => this.actions.setStartAtSignIn(item.checked) },
       { type: 'separator' },

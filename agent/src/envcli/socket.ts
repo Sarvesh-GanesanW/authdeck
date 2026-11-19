@@ -12,6 +12,8 @@ import {
   type EnvSocketMethods,
   type EnvSocketProgress,
   type EnvSocketRequest,
+  type SendFileProgress,
+  type SendFileState,
 } from '../envSocketContract';
 import { EnvCliCancelled, EnvCliFailure } from './failure';
 
@@ -94,9 +96,22 @@ function parseMessage(line: string, id: string): ParsedMessage | null {
   if (isObject(value.progress) && Array.isArray(value.progress.devices) && typeof value.progress.expiresAt === 'number') {
     return { progress: { stage: 'asking', devices: value.progress.devices.map(String), expiresAt: value.progress.expiresAt } };
   }
+  if (isObject(value.progress) && value.progress.stage === 'sending') {
+    const file = sendFileProgress(value.progress.file);
+    if (file && typeof value.progress.device === 'string') return { progress: { stage: 'sending', device: value.progress.device, connected: value.progress.connected === true, file } };
+  }
   if (value.ok === true && isObject(value.result)) return { ok: true, result: value.result };
   if (value.ok === false && isObject(value.error) && typeof value.error.code === 'string' && Object.hasOwn(ENV_EXIT_FOR, value.error.code)) return { ok: false, error: value.error as EnvCliFailure['error'] };
   return null;
+}
+
+const SEND_FILE_STATES: ReadonlySet<string> = new Set<SendFileState>(['waiting', 'sending', 'done', 'declined', 'expired', 'cancelled', 'changed']);
+
+function sendFileProgress(value: unknown): SendFileProgress | null {
+  if (!isObject(value) || typeof value.name !== 'string' || typeof value.state !== 'string' || !SEND_FILE_STATES.has(value.state)) return null;
+  const numbers = [value.index, value.size, value.bytesDone, value.bytesPerSecond];
+  if (!numbers.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return null;
+  return { index: value.index as number, name: value.name, size: value.size as number, state: value.state as SendFileState, bytesDone: value.bytesDone as number, bytesPerSecond: value.bytesPerSecond as number };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

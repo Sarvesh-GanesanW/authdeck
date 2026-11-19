@@ -11,6 +11,10 @@ export const ICONS = {
   alert: 'M4 2h16v2H4zm0 18h16v2H4zM20 4h2v16h-2zM2 4h2v16H2zm9 2h2v8h-2zm0 10h2v2h-2z',
   external: 'M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3Z M21 3h-8v2h8V3Z',
   key: 'M3 8h6v2H3zM3 14h6v2H3zM3 10h2v4H3zM9 10h2v4H9zM11 11h10v2H11zM15 13h2v3h-2zM19 13h2v4h-2z',
+  upload: 'M11 4h2v12h-2zM9 6h2v2H9zM7 8h2v2H7zm6-2h2v2h-2zm2 2h2v2h-2zM11 2h2v2h-2zM3 16h2v4H3zm16 0h2v4h-2zM3 20h18v2H3z',
+  download: 'M11 2h2v12h-2zM7 10h2v2H7zm2 2h2v2H9zm4 0h2v2h-2zm2-2h2v2h-2zm-4 4h2v2h-2zM3 16h2v4H3zm16 0h2v4h-2zM3 20h18v2H3z',
+  settings: 'M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3zm10-14h4v6h-4zM6 9h4v6H6zm8 6h4v6h-4z',
+  folder: 'M2 4h7v2H2zm7 2h2v2H9zm2 2h11v2H11zM2 6h2v14H2zm18 4h2v10h-2zM2 20h20v2H2z',
 } as const;
 
 export type IconName = keyof typeof ICONS;

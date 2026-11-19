@@ -307,6 +307,7 @@ svg { display: block; flex-shrink: 0; }
   .row { grid-template-columns: 52px minmax(0, 1fr); row-gap: 6px; }
   .row .time { align-self: start; padding-top: 1px; }
   .row .result { grid-column: 2; }
+  .row .row-action { grid-column: 2; justify-self: start; }
 }
 .activity-head { display: flex; align-items: baseline; gap: 12px; margin: 0 4px; white-space: nowrap; }
 .activity-head span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
@@ -383,3 +384,22 @@ svg { display: block; flex-shrink: 0; }
 .track[aria-checked='true'] { justify-content: flex-end; background: var(--track); box-shadow: inset 0 -4px 0 var(--track-lo), inset 0 4px 0 var(--track-hi); }
 .track:focus-visible { filter: brightness(1.15); }
 .knob { width: 24px; height: 24px; background: var(--knob); box-shadow: inset 0 -4px 0 var(--knob-lo), inset 0 4px 0 var(--knob-hi); }
+
+/* File transfers */
+.what-title.transfer { display: flex; align-items: center; gap: 8px; }
+.what-title.transfer span { overflow: hidden; text-overflow: ellipsis; }
+.what-title.transfer svg { fill: var(--btn-icon); }
+.bar { display: block; height: 8px; margin: 2px 0; background: var(--field); box-shadow: inset 0 2px 0 var(--field-shade); overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--ok); }
+.row .vbtn.compact { padding: 0 12px 4px; font-size: 12px; }
+#settings { width: 36px; padding: 0 0 4px; }
+#settings:active { padding: 4px 0 0; }
+/* Dropping files: the whole window is the target, with a dashed pixel frame. */
+.drop { position: fixed; inset: 8px; z-index: 10; display: flex; align-items: center; justify-content: center; border: 4px dashed var(--primary); background: color-mix(in srgb, var(--bg) 86%, transparent); pointer-events: none; }
+.drop[hidden] { display: none; }
+.drop-text { padding: 16px 24px 20px; background: var(--card); box-shadow: inset 0 -8px 0 var(--card-lo), inset 0 4px 0 var(--card-hi); font: 600 20px 'Pixelify Sans', sans-serif; }
+/* A short window keeps two device cards in view above the column's three buttons. */
+@media (max-height: 560px) {
+  .devices { gap: 8px; }
+  .devices .add .vbtn { height: 36px; font-size: 13px; }
+}

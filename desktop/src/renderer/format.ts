@@ -134,3 +134,11 @@ export function cliPathView(cliPath: CliPathState): CliPathView {
       return { tone: 'warn', text: 'name taken', title: `${cliPath.location} belongs to another program.` };
   }
 }
+
+/** The Activity row's button for a received file, in the words of each system's file manager. */
+export function showInFolderLabel(platform: Platform): string {
+  if (platform === 'macos') return 'Show in Finder';
+  if (platform === 'windows') return 'Show in Explorer';
+  return 'Show in Files';
+}
+

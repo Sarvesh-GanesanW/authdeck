@@ -32,6 +32,7 @@ import {
 import { describePlan } from './plan';
 import type { AgentEventListener } from './events';
 import { EnvAgent } from './env/envAgent';
+import { EnvCommandFailure, type SocketHandler } from './env/socketServer';
 import { envSocketPath, type EnvAgentControl, type EnvAgentEventListener } from './envSocketContract';
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
@@ -44,6 +45,7 @@ import { PAIRING_WINDOW_MS, Pairing, printableName, type PairingWindow } from '.
 import { WinHelper } from './platform/winHelper';
 import { runProcess } from './proc';
 import { DEFAULT_TRANSFER_PORT, ENV_FEATURE, FILE_TRANSFER_FEATURE, PROTOCOL_VERSION, type AgentInfo, type AgentFeature, type Platform } from './protocol';
+import { handleSend, type SendDeps } from './transfer/sendCommand';
 import { FileTransfers, type FileTransfersDeps } from './transfer/service';
 import type { TransferFaults } from './transfer/routes';
 import { AgentServer, type ServerDeps } from './server';
@@ -107,6 +109,10 @@ export interface RunningAgent {
    * next connects, for 10 minutes. Rejects with a message for the user when it can't.
    */
   offerToDevice: (deviceId: string, path: string) => Promise<{ offerId: string; name: string; size: number }>;
+  /** Cancel on the computer: ends an offer (offerId) or a transfer (transferId). False when neither is open. */
+  cancelTransfer: (id: string) => Promise<boolean>;
+  /** Saves where received files go (an absolute folder), used from the next offer on. */
+  setReceiveDir: (folder: string) => void;
 }
 
 /** What RunningAgent.env does when env sets couldn't start: there are never any grants. */
@@ -139,10 +145,10 @@ async function startFileTransfers(deps: FileTransfersDeps, log: (line: string) =
  * Starts env sets (the registry and the local socket). On failure the agent runs without them,
  * says why in the log, and doesn't list ENV_FEATURE.
  */
-async function startEnv(home: string, options: AgentOptions, log: (line: string) => void): Promise<EnvAgent | null> {
+async function startEnv(home: string, options: AgentOptions, log: (line: string) => void, handleSend: SocketHandler): Promise<EnvAgent | null> {
   let env: EnvAgent;
   try {
-    env = new EnvAgent({ home, socketPath: envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent });
+    env = new EnvAgent({ home, socketPath: envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent, handleSend });
     await env.start();
   } catch (err) {
     log(`Env sets are off: ${(err as Error).message}`);
@@ -243,7 +249,23 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     },
   );
 
-  const envAgent = await startEnv(home, options, log);
+  // `authdeck send` shares env's socket, which starts before file transfer does.
+  let files: FileTransfers | null = null;
+  const handleSendRequest: SocketHandler = (request) => {
+    if (!files) throw new EnvCommandFailure({ code: 'transfer-off' });
+    return handleSend(sendDeps(files), request);
+  };
+  const sendDeps = (transfers: FileTransfers): SendDeps => ({
+    devices: () => {
+      const connected = server?.connectedDeviceIds() ?? new Set<string>();
+      return cachedConfig.devices.map((d) => ({ ...d, canConnect: d.linkKey !== undefined, connected: connected.has(d.deviceId) }));
+    },
+    offerToDevice: (deviceId, file) => transfers.offerToDevice(deviceId, file),
+    cancelOnComputer: (id) => transfers.cancelOnComputer(id),
+    subscribe: (listener) => transfers.subscribe(listener),
+    now: Date.now,
+  });
+  const envAgent = await startEnv(home, options, log, async (request) => handleSendRequest(request));
   const features: AgentFeature[] = envAgent ? [ENV_FEATURE] : [];
 
   const linkKey = loadLinkKey(home);
@@ -297,7 +319,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     log,
   });
   const transferPort = options.transferPort ?? (options.port === 0 ? 0 : (config.transferPort ?? DEFAULT_TRANSFER_PORT));
-  const files = await startFileTransfers(
+  files = await startFileTransfers(
     {
       home,
       port: transferPort,
@@ -429,6 +451,10 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     offerToDevice: (deviceId, path) => {
       if (!files) return Promise.reject(new Error('File transfer is off on this computer. The agent\'s log says why.'));
       return files.offerToDevice(deviceId, path);
+    },
+    cancelTransfer: (id) => files?.cancelOnComputer(id) ?? Promise.resolve(false),
+    setReceiveDir: (folder) => {
+      update((latest) => (latest.receiveDir = path.resolve(folder)));
     },
   };
 }

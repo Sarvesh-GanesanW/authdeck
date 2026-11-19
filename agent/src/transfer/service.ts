@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AgentError, badRequest, rateLimited } from '../errors';
-import type { TransferLabel } from '../events';
+import type { OfferLabel, TransferEvent, TransferLabel } from '../events';
 import {
   DEFAULT_TRANSFER_CHUNK_SIZE,
   type FileEndpoint,
@@ -21,7 +21,7 @@ import { loadOrCreateIdentity, type TlsIdentity } from './cert';
 import { CLEANUP_INTERVAL_MS, removeStaleParts, STALE_PART_MS } from './cleanup';
 import { TransferHttpsServer } from './httpsServer';
 import { InvalidNameError, sanitizeName } from './names';
-import { ProgressReporter, type TransferProgress } from './progress';
+import { ProgressReporter } from './progress';
 import { markReceived } from './quarantine';
 import {
   chunkCount,
@@ -83,7 +83,7 @@ export interface FileTransfersDeps {
   deviceName: (deviceId: string) => string;
   platform: Platform;
   log: (line: string) => void;
-  emit: (event: ({ type: 'transfer.progress' } & TransferProgress & TransferLabel) | ({ type: 'transfer.ended'; outcome: 'done' | 'cancelled' | 'expired'; savedPath?: string } & TransferLabel)) => void;
+  emit: (event: TransferEvent) => void;
   /** Defaults to 0.0.0.0 (tests pass 127.0.0.1). */
   host?: string;
   now?: () => number;
@@ -109,6 +109,10 @@ interface Offer {
 type Params = Record<string, unknown>;
 
 const labelOf = (record: TransferRecord): TransferLabel => ({ transferId: record.id, deviceId: record.deviceId, direction: record.direction, name: record.name });
+const offerLabelOf = (offer: Offer): OfferLabel => ({ offerId: offer.offerId, deviceId: offer.deviceId, name: offer.name, size: offer.size });
+
+/** Hears every transfer event; returns the function that stops listening. */
+export type TransferEventListener = (event: TransferEvent) => void;
 
 function errorCode(err: unknown): string {
   return (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'error';
@@ -124,6 +128,7 @@ export class FileTransfers implements FileLinkHandler {
   private readonly limiters = new Map<string, RateLimiter>();
   private readonly now: () => number;
   private link: FileLinkPort = { sendTo: () => {}, connected: () => new Set() };
+  private readonly listeners = new Set<TransferEventListener>();
   /** Offers run one at a time, so two can't both pass the free-space check on the same bytes. */
   private offerQueue: Promise<unknown> = Promise.resolve();
   private timers: NodeJS.Timeout[] = [];
@@ -136,7 +141,7 @@ export class FileTransfers implements FileLinkHandler {
     this.now = deps.now ?? Date.now;
     this.tokens = new TokenStore(deps.tokenTimes, this.now);
     this.transfers = new TransferStore(deps.home, (file) => deps.log(`File transfer: dropped an unreadable transfer record (${file}).`));
-    this.progress = new ProgressReporter((progress, label) => deps.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
+    this.progress = new ProgressReporter((progress, label) => this.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
     this.routes = new TransferRoutes({
       tokens: this.tokens,
       transfers: this.transfers,
@@ -214,7 +219,7 @@ export class FileTransfers implements FileLinkHandler {
   }
 
   deviceUnpaired(deviceId: string): void {
-    for (const [offerId, offer] of this.offers) if (offer.deviceId === deviceId) this.offers.delete(offerId);
+    for (const offer of [...this.offers.values()]) if (offer.deviceId === deviceId) this.endOffer(offer, 'cancelled');
     this.tokens.revokeDevice(deviceId);
     this.server.limits.closeDevice(deviceId);
     for (const record of this.transfers.all()) {
@@ -249,15 +254,39 @@ export class FileTransfers implements FileLinkHandler {
     };
     this.offers.set(offer.offerId, offer);
     this.deps.log(`File transfer: offered "${offer.name}" (${offer.size} bytes) to ${this.deps.deviceName(deviceId)}.`);
+    this.emit({ type: 'transfer.offered', ...offerLabelOf(offer) });
     if (this.link.connected().has(deviceId)) this.sendOffer(offer);
     return { offerId: offer.offerId, name: offer.name, size: offer.size };
+  }
+
+  /**
+   * Cancel on the computer: ends an offer (by its offerId) or a transfer (by its transferId) in
+   * either direction. Returns false when neither is open, as when it ended meanwhile.
+   */
+  async cancelOnComputer(id: string): Promise<boolean> {
+    const offer = this.offers.get(id);
+    if (offer) {
+      this.deps.log(`File transfer: the offer of "${offer.name}" was cancelled on the computer.`);
+      this.endOffer(offer, 'cancelled');
+      return true;
+    }
+    const record = this.transfers.get(id);
+    if (!record) return false;
+    await this.endTransfer(record, 'cancelled');
+    return true;
+  }
+
+  /** Hears every transfer event as the host does (for `authdeck send`). Returns the unsubscribe. */
+  subscribe(listener: TransferEventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   /** Ends offers and transfers nobody started, and forgets dead tokens. Runs every minute. */
   sweep(): void {
     const now = this.now();
     this.tokens.sweep();
-    for (const [offerId, offer] of this.offers) if (now - offer.createdAt >= UNSTARTED_TTL_MS) this.offers.delete(offerId);
+    for (const offer of [...this.offers.values()]) if (now - offer.createdAt >= UNSTARTED_TTL_MS) this.endOffer(offer, 'expired');
     for (const record of this.transfers.all()) {
       if (record.startedAt === null && now - record.createdAt >= UNSTARTED_TTL_MS) void this.endTransfer(record, 'expired');
     }
@@ -357,6 +386,7 @@ export class FileTransfers implements FileLinkHandler {
     this.offers.delete(offer.offerId);
     const stats = await fsp.stat(offer.sourcePath).catch(() => null);
     if (!stats || stats.size !== offer.size || stats.mtimeMs !== offer.mtimeMs) {
+      this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'changed' });
       throw new AgentError('not_found', 'The file changed or moved on the computer since it was offered.', 'Send it again from the computer.');
     }
     const now = this.now();
@@ -375,6 +405,7 @@ export class FileTransfers implements FileLinkHandler {
       sourceMtimeMs: offer.mtimeMs,
     };
     await this.transfers.add(record);
+    this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'accepted', transferId: record.id });
     return { ...this.ticket(record), name: record.name, size: record.size, chunkSize };
   }
 
@@ -393,7 +424,8 @@ export class FileTransfers implements FileLinkHandler {
       const record = this.transfers.get(transferId);
       if (record?.deviceId === deviceId) await this.endTransfer(record, 'cancelled');
     } else if (typeof offerId === 'string' && TRANSFER_ID.test(offerId)) {
-      if (this.offers.get(offerId)?.deviceId === deviceId) this.offers.delete(offerId);
+      const offer = this.offers.get(offerId);
+      if (offer?.deviceId === deviceId) this.endOffer(offer, 'declined');
     } else {
       throw badRequest('Send the "transferId" to cancel, or the "offerId" to decline.');
     }
@@ -404,6 +436,17 @@ export class FileTransfers implements FileLinkHandler {
 
   private sendOffer(offer: Offer): void {
     this.link.sendTo(offer.deviceId, { event: 'file.offered', data: { offerId: offer.offerId, name: offer.name, size: offer.size } });
+  }
+
+  private endOffer(offer: Offer, outcome: 'declined' | 'expired' | 'cancelled'): void {
+    if (!this.offers.delete(offer.offerId)) return;
+    if (outcome !== 'cancelled') this.deps.log(`File transfer: "${offer.name}" was ${outcome === 'declined' ? 'declined' : 'not taken in time'} by ${this.deps.deviceName(offer.deviceId)}.`);
+    this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome });
+  }
+
+  private emit(event: TransferEvent): void {
+    this.deps.emit(event);
+    for (const listener of this.listeners) listener(event);
   }
 
   private limiterFor(deviceId: string): RateLimiter {
@@ -442,6 +485,6 @@ export class FileTransfers implements FileLinkHandler {
     if (outcome === 'done') this.progress.finish(record.id);
     else this.progress.forget(record.id);
     if (outcome === 'done' && record.direction === 'download') this.deps.log(`File transfer: ${this.deps.deviceName(record.deviceId)} received "${record.name}".`);
-    this.deps.emit({ type: 'transfer.ended', ...labelOf(record), outcome, ...(savedPath !== undefined ? { savedPath } : {}) });
+    this.emit({ type: 'transfer.ended', ...labelOf(record), outcome, ...(savedPath !== undefined ? { savedPath } : {}) });
   }
 }
