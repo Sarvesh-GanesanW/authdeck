@@ -265,7 +265,7 @@ export class ComputerDeck {
     this.pairingRequests.openedFromMenu();
   }
 
-  /** "Use this computer as a deck" in the agent window: a person asking outright, so it arms even after an unpairing. */
+  /** "Open a deck here" in the agent window: a person asking outright, so it arms even after an unpairing. */
   askedToUseDeck(): void {
     this.pairingRequests.askedToUseDeck();
   }

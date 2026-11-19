@@ -47,7 +47,7 @@ export interface DeckPairingRequestDeps {
 /**
  * Who may arm the deck's one pairing ticket, and when. Open Deck in the menu arms it only for a
  * deck this computer never unpaired; after an unpairing it just shows the deck, which offers Pair
- * again. "Use this computer as a deck" in the agent window and a confirmed Pair again are a
+ * again. "Open a deck here" in the agent window and a confirmed Pair again are a
  * person asking outright: they arm it and forget the unpairing.
  */
 export class DeckPairingRequests {
@@ -70,7 +70,7 @@ export class DeckPairingRequests {
     this.deps.tickets.arm();
   }
 
-  /** "Use this computer as a deck" (or "Open deck") in the agent window. */
+  /** "Open a deck here" (or "Open deck") in the agent window. */
   askedToUseDeck(): void {
     if (this.deps.isPaired()) return;
     this.deps.unpaired.clear();

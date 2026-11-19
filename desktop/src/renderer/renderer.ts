@@ -144,9 +144,9 @@ function repairNote(state: ViewState): Child[] {
   return [h('p', { class: 'repair-note' }, [`AuthDeck now encrypts the connection, so ${waiting.join(', ')} must pair once more. Keys and pages stay on the device.`])];
 }
 
-/** "Use this computer as a deck" until the deck is paired, then "Open deck". */
+/** "Open a deck here" until the deck is paired, then "Open deck". Both fit the 256 px devices column on one line. */
 function deckButton(state: ViewState, compact = false): HTMLElement {
-  const label = state.devices.some(isComputerDeck) ? 'Open deck' : 'Use this computer as a deck';
+  const label = state.devices.some(isComputerDeck) ? 'Open deck' : 'Open a deck here';
   return raised(button([icon('computer', compact ? 20 : 24), label], { class: compact ? 'compact' : '', focusKey: 'open-deck', onClick: () => api.openDeck() }), compact ? '' : 'add');
 }
 
@@ -175,20 +175,30 @@ function resetDeckButton(): HTMLElement {
   });
 }
 
+/**
+ * The deck only ever runs on this computer (the agent refuses it from anywhere else), so its row
+ * is just "Deck": the computer's name, or even "This computer", is cut short by the row's two
+ * buttons in the 256 px column. The full name stays in the tooltip.
+ */
+function deviceTitle(device: DeviceView): string {
+  return isComputerDeck(device) ? 'Deck' : device.deviceName;
+}
+
 function deviceCard(device: DeviceView): HTMLElement {
   const state = deviceState(device);
+  const title = deviceTitle(device);
   return raised(
     h('div', { class: 'device c1' }, [
       h('span', { class: 'tile c1', attrs: { 'aria-hidden': 'true' } }, [icon(deviceIcon(device))]),
       h('div', { class: 'device-text' }, [
-        h('span', { class: 'device-name', attrs: { title: device.deviceName } }, [device.deviceName]),
+        h('span', { class: 'device-name', attrs: { title: isComputerDeck(device) ? `The deck on ${device.deviceName}` : device.deviceName } }, [title]),
         state,
       ]),
       ...(isComputerDeck(device) ? [resetDeckButton()] : []),
       button([icon('unlink')], {
         class: 'sq small quiet',
         focusKey: `unpair-${device.deviceId}`,
-        attrs: { 'aria-label': `Unpair ${device.deviceName}`, title: 'Unpair' },
+        attrs: { 'aria-label': isComputerDeck(device) ? 'Unpair the deck on this computer' : `Unpair ${device.deviceName}`, title: 'Unpair' },
         onClick: () => api.unpair(device.deviceId),
       }),
     ]),

@@ -14,7 +14,7 @@
  * the same key, so a leaked deck key can't be revoked from the product.
  *
  * Expected: after the deck is unpaired, the main process gives no pairing ticket until the person
- * opens the deck again (Open deck / Use this computer as a deck). This test fails while the deck
+ * opens the deck again (Open deck / Open a deck here). This test fails while the deck
  * page alone can get one.
  */
 import assert from 'node:assert/strict';

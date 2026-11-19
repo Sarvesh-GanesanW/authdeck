@@ -43,7 +43,7 @@ when you sign in. Once a device is paired, the window lists your devices, lets y
 them, and shows what each key press did. On macOS and Windows you can also pick where command keys
 run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
-No phone? Choose Open Deck in the menu bar or tray menu, or Use this computer as a deck in the
+No phone? Choose “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the
 window. That opens the computer deck, a window with your keys that pairs with the agent when you
 open it. Once you unpair it, it pairs again only after you confirm "Pair this deck with AuthDeck
 Agent again?".

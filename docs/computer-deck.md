@@ -33,7 +33,7 @@ What it doesn't do:
 
 1. Open AuthDeck Agent.
 2. Choose **Open Deck** in the menu bar menu (**Open deck** in the tray menu on Windows and
-   Linux), or **Use this computer as a deck** in the agent window. Once the deck is paired, that
+   Linux), or **Open a deck here** in the agent window. Once the deck is paired, that
    button reads **Open deck**.
 3. The deck pairs with the agent. There's nothing to type: opening the deck is what asks AuthDeck
    Agent to pair it. The agent's device list then shows the deck with a computer icon. Unpairing
@@ -58,7 +58,7 @@ again first shows a system dialog from AuthDeck Agent, "Pair this deck with Auth
 again?", and the deck pairs only if you confirm there. Cancel is the dialog's default, and a
 Cancel leaves nothing armed. Asking again while that dialog is open doesn't open a second one.
 
-**Use this computer as a deck** in the agent window is you asking outright, so it lets the deck
+**Open a deck here** in the agent window is you asking outright, so it lets the deck
 pair even after an unpairing, as a confirmed Pair again does. Either one clears the note.
 
 Each time the deck pairs, it makes a new link key (the key the agent knows it by). So a copy of the
@@ -275,7 +275,7 @@ AuthDeck Agent (Electron main process)
 - **Pairing.** The main process opens the agent's pairing and hands the deck the pairing ticket
   over IPC: the pair URL the QR code would carry, and the PIN. It hands one over only when a
   person asked to pair (Open Deck while the deck isn't paired and this computer didn't unpair it,
-  Use this computer as a deck, or a confirmed "Pair this deck with AuthDeck Agent again?" dialog);
+  Open a deck here, or a confirmed "Pair this deck with AuthDeck Agent again?" dialog);
   otherwise it refuses with `not-armed`. Cancel in that dialog ends any arming left from before. Before it pairs, the deck makes a new link key. The deck pairs by the URL (which
   proves the computer's key and carries a 32-byte one-time secret) and falls back to the PIN only
   if that fails for a reason other than a refusal. Both are the normal pairing flows. The URL comes
@@ -323,7 +323,7 @@ AuthDeck Agent (Electron main process)
 | Element | Where | Handled by |
 | --- | --- | --- |
 | Open Deck (tray menu) | `desktop/src/main/tray.ts` | `showDeck('menu')`: arms a ticket only if the deck isn't paired and `deck/unpaired` isn't there (`DeckPairingRequests.openedFromMenu`); creates or shows the deck window |
-| Use this computer as a deck (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck('agent-window')`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
+| Open a deck here (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck('agent-window')`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
 | Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: writes `deck/unpaired` first, then revokes |
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
 | Pairing when the deck opens | deck pairing view | `deck:agent.pairingTicket` (refused with `not-armed` unless a person asked), a new link key, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |

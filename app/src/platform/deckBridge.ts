@@ -70,7 +70,7 @@ export interface DeckAgentBridge {
   /**
    * Opens pairing for this deck, once per time a person asked for it. Main arms one ticket when
    * the person opens the deck while it isn't paired (Open Deck in the tray, unless this computer
-   * unpaired the deck; "Use this computer as a deck" in the agent window), or confirms
+   * unpaired the deck; "Open a deck here" in the agent window), or confirms
    * askToPairAgain(). The ticket is single use and the arming lapses with the pairing window
    * (60 seconds), so an unpaired deck can't pair itself again on its own.
    *

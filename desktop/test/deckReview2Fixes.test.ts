@@ -288,7 +288,7 @@ describe('review 2: an unpairing sticks', () => {
     assert.equal(afterRestart.ticketCode(), 'not-armed');
   });
 
-  it('"Use this computer as a deck" arms and forgets the unpairing', () => {
+  it('"Open a deck here" arms and forgets the unpairing', () => {
     const home = tempHome();
     const first = deck(home);
     first.requests.unpairedHere();
