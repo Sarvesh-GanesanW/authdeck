@@ -3,7 +3,7 @@
  * the device's storage, the vault's lock, a clock and randomness. The app wires the real ones
  * (./app.ts); tests pass fakes. Design: docs/env.md.
  */
-import type { EnvMethod, EnvMethods } from '../../protocol';
+import type { DeviceForm, EnvMethod, EnvMethods } from '../../protocol';
 import type { EnvTrust } from '../../envcore';
 import type { RandomBytes } from '../../vault/bytes';
 import type { DeviceKeys } from '../../vault/crypto';
@@ -139,6 +139,9 @@ export interface EnvHost {
   link: EnvLink;
   store: EnvStore;
   vault: EnvVaultGate;
-  /** The device's own name ("Pixel 8") and form; member labels add the person's name before it. */
-  device: { label: string; form: 'phone' | 'tablet' | null };
+  /**
+   * The device's own name ("Pixel 8") and form; member labels add the person's name before it.
+   * A computer deck's form is never written to a set file (EnvEngine.memberForm).
+   */
+  device: { label: string; form: DeviceForm | null };
 }

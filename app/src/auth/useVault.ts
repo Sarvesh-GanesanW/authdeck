@@ -1,11 +1,12 @@
 /**
- * The one hook screens use for the authenticator. On a phone or tablet it is the vault engine
- * (./engine). On web, where there is no secure storage, it is always the sample vault from
- * ./mock, so screens can be built and screenshotted there (add ?mockVault=1 to the URL by habit;
- * web is mock either way).
+ * The one hook screens use for the authenticator. On a phone or tablet, and in the computer deck,
+ * it is the vault engine (./engine). In a plain browser, where there is no secure storage, it is
+ * always the sample vault from ./mock, so screens can be built and screenshotted there (add
+ * ?mockVault=1 to the URL by habit; a plain browser is mock either way).
  */
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+
+import { device } from '../platform/device';
 
 import type { CodeView, VaultActions, VaultApi } from './contract';
 import { engineActions } from './engine/engine';
@@ -13,7 +14,7 @@ import { useEngineVault } from './engine/store';
 import { mockActions, useMockVault } from './mock';
 
 /** True when useVault serves the sample vault instead of the real one. */
-export const isMockVault = Platform.OS === 'web';
+export const isMockVault = device.runtime === 'browser';
 
 const useSnapshot = isMockVault ? useMockVault : useEngineVault;
 const actions: VaultActions = isMockVault ? mockActions : engineActions;

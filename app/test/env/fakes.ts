@@ -242,7 +242,10 @@ export interface Rig {
 }
 
 /** An engine on a phone with a vault, its computer online with env sets unless `computer` says otherwise. */
-export async function rig(options: { historyBudgetBytes?: number; personName?: string | null; seed?: string; computer?: EnvComputer | null; open?: boolean; store?: MemoryStore; device?: DeviceKeys } = {}): Promise<Rig> {
+/** `deviceForm`: what the app reports as its own form (a phone unless given; the computer deck says 'computer'). */
+export async function rig(
+  options: { historyBudgetBytes?: number; personName?: string | null; seed?: string; computer?: EnvComputer | null; open?: boolean; store?: MemoryStore; device?: DeviceKeys; deviceForm?: EnvHost['device']['form'] } = {},
+): Promise<Rig> {
   const random = seededRandom(options.seed ?? 'env');
   const device = options.device ?? generateDeviceKeys(random);
   const agent = new FakeAgent();
@@ -255,7 +258,7 @@ export async function rig(options: { historyBudgetBytes?: number; personName?: s
     link: { request: (method, params) => agent.request(method, params) },
     store,
     vault,
-    device: { label: 'Pixel 8', form: 'phone' },
+    device: { label: 'Pixel 8', form: options.deviceForm === undefined ? 'phone' : options.deviceForm },
   };
   if (options.personName !== null && !options.store) store.prefs = { ...store.prefs, personName: options.personName ?? 'Maya Rao' };
   const engine = new EnvEngine(host, options.historyBudgetBytes);

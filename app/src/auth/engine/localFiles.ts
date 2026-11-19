@@ -1,6 +1,7 @@
 /**
  * The part of the local copy that grows with the vault (each identity's log, fork proofs and the
- * caught changes this device handled), kept in files in the app's private document directory.
+ * caught changes this device handled), kept in the device's private files (src/platform: a
+ * phone's document directory, or the computer deck's folder in AuthDeck Agent).
  * AsyncStorage can't hold it: Android refuses a value over about 2 MB ("Row too big") and caps the
  * whole store at 6 MB, while one identity's log may reach its quota.
  *
@@ -14,20 +15,21 @@
  * fresh name), then commits by writing the manifest to the slot the current one isn't in. The
  * manifest carries its own checksum, so a write torn by a crash is just ignored, and a load takes
  * the newest whole manifest: the old copy or the new one, never neither. (Renaming a temp file
- * over the old one isn't atomic here: expo-file-system deletes the destination first, on both
- * platforms.) Rows past a manifest's count, or a file it doesn't name, are leftovers from a save
+ * over the old one isn't atomic on a phone: expo-file-system deletes the destination first, on
+ * both platforms.) Rows past a manifest's count, or a file it doesn't name, are leftovers from a save
  * that never committed.
  *
  * Nothing here is secret: every log line is signed and its contents encrypted. A damaged file
  * costs only what it held, which the next sync reads again from the computer.
  *
- * Nothing is flushed to disk before the manifest commits: expo-file-system (58) offers no fsync on
- * either platform (File.write closes its stream without syncing, and FileHandle has no sync). A
- * power loss can therefore drop a committed save, including a line this device signed and
+ * On a phone nothing is flushed to disk before the manifest commits: expo-file-system (58) offers
+ * no fsync on either platform (File.write closes its stream without syncing, and FileHandle has no
+ * sync). A power loss can therefore drop a committed save, including a line this device signed and
  * counted in its own head (secure storage). The folder usually still has it; when it doesn't,
  * lostOwnLine.ts decides, and the device joins again with new keys rather than sign that seq twice.
+ * (The computer deck's writes are fsynced, which narrows this but doesn't change the design.)
  */
-import { Directory, File, Paths } from 'expo-file-system';
+import { device } from '../../platform/device';
 
 import { toBase64Url, utf8Encode } from '../../vault/bytes';
 import { sha256Bytes } from '../../vault/crypto';
@@ -78,14 +80,13 @@ function serialized<T>(vaultId: string, work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function folder(vaultId: string): Directory {
+/** The vault's folder, a path in the device's private files. */
+function folder(vaultId: string): string {
   if (!isId(vaultId)) throw new Error('A vault id is malformed, so AuthDeck will not use it to find stored vault data.');
-  return new Directory(Paths.document, ROOT, vaultId);
+  return `${ROOT}/${vaultId}`;
 }
 
-function ensureFolder(dir: Directory): void {
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-}
+const pathIn = (dir: string, name: string) => `${dir}/${name}`;
 
 // --- Rows -----------------------------------------------------------------------------------
 
@@ -111,14 +112,14 @@ const rowsText = (lines: readonly string[]) => lines.map((line) => `${toRow(line
  * so the next save may append to it; a short or unreadable file gives what it holds up to the
  * first bad row.
  */
-async function readLog(file: File, rows: number): Promise<{ lines: string[]; exact: boolean }> {
-  let text: string;
+async function readLog(path: string, rows: number): Promise<{ lines: string[]; exact: boolean }> {
+  let text: string | null;
   try {
-    if (!file.exists) return { lines: [], exact: false };
-    text = await file.text();
+    text = await device.files.readText(path);
   } catch {
     return { lines: [], exact: false };
   }
+  if (text === null) return { lines: [], exact: false };
   const parts = text.split('\n');
   // A file ending in a newline splits to a trailing '' that is not a row.
   const whole = parts.length - 1;
@@ -188,12 +189,12 @@ function filesOf(manifest: Manifest | null): Set<string> {
 }
 
 /** The newest whole manifest of the two slots; the empty one when there is none. */
-async function readCommitted(dir: Directory): Promise<Committed> {
+async function readCommitted(dir: string): Promise<Committed> {
   const found: (Manifest | null)[] = [];
   for (const name of SLOTS) {
-    const file = new File(dir, name);
     try {
-      found.push(file.exists ? parseManifest(await file.text()) : null);
+      const text = await device.files.readText(pathIn(dir, name));
+      found.push(text === null ? null : parseManifest(text));
     } catch {
       found.push(null);
     }
@@ -207,7 +208,7 @@ async function readCommitted(dir: Directory): Promise<Committed> {
   return { manifest: found[slot]!, slot, known: new Map() };
 }
 
-async function committedFor(vaultId: string, dir: Directory): Promise<Committed> {
+async function committedFor(vaultId: string, dir: string): Promise<Committed> {
   const cached = committedByVault.get(vaultId);
   if (cached) return cached;
   const committed = await readCommitted(dir);
@@ -219,24 +220,24 @@ async function committedFor(vaultId: string, dir: Directory): Promise<Committed>
  * Commits a new manifest to the slot the current one isn't in, then removes files neither it nor
  * the one it replaces names (the replaced one stays whole, as the fallback if this write tore).
  */
-async function commit(vaultId: string, dir: Directory, before: Committed, manifest: Manifest, known: Map<string, KnownLog>): Promise<void> {
+async function commit(vaultId: string, dir: string, before: Committed, manifest: Manifest, known: Map<string, KnownLog>): Promise<void> {
   const slot = 1 - before.slot;
-  await new File(dir, SLOTS[slot]).write(manifestText(manifest));
+  await device.files.writeText(pathIn(dir, SLOTS[slot]), manifestText(manifest));
   const keep = new Set([...filesOf(manifest), ...filesOf(before.manifest), ...SLOTS]);
   committedByVault.set(vaultId, { manifest, slot, known });
   try {
-    for (const entry of dir.list()) if (entry instanceof File && !keep.has(entry.name)) entry.delete();
+    for (const name of await device.files.list(dir)) if (!keep.has(name)) await device.files.remove(pathIn(dir, name));
   } catch {
     // Leftovers cost only space; the next commit tries again.
   }
 }
 
 /** Runs a change against the committed copy; any failure forgets what this process knew, so the next save reads the manifest again and appends to nothing. */
-async function change(vaultId: string, work: (dir: Directory, committed: Committed) => Promise<void>): Promise<void> {
+async function change(vaultId: string, work: (dir: string, committed: Committed) => Promise<void>): Promise<void> {
   const dir = folder(vaultId);
   await serialized(vaultId, async () => {
     try {
-      ensureFolder(dir);
+      // The platform makes the folder with the first file written into it.
       await work(dir, await committedFor(vaultId, dir));
     } catch (err) {
       committedByVault.delete(vaultId);
@@ -261,7 +262,7 @@ export function readLogFiles(vaultId: string): Promise<LogFiles> {
     const logs: LogFiles = {};
     const known = new Map<string, KnownLog>();
     for (const [id, record] of committed.manifest.logs) {
-      const { lines, exact } = await readLog(new File(dir, record.file), record.rows);
+      const { lines, exact } = await readLog(pathIn(dir, record.file), record.rows);
       if (lines.length > 0) logs[id] = lines;
       if (exact) known.set(id, { ...record, lines });
     }
@@ -285,11 +286,11 @@ export function writeLogFiles(vaultId: string, logs: LogFiles): Promise<void> {
       const prev = before.known.get(id);
       let record: LogRecord;
       if (prev && isPrefix(prev.lines, lines)) {
-        if (lines.length > prev.rows) await new File(dir, prev.file).write(rowsText(lines.slice(prev.rows)), { append: true });
+        if (lines.length > prev.rows) await device.files.writeText(pathIn(dir, prev.file), rowsText(lines.slice(prev.rows)), { append: true });
         record = { file: prev.file, rows: lines.length };
       } else {
         record = { file: `${id}.${gen}.jsonl`, rows: lines.length };
-        await new File(dir, record.file).write(rowsText(lines));
+        await device.files.writeText(pathIn(dir, record.file), rowsText(lines));
       }
       manifest.logs.set(id, record);
       known.set(id, { ...record, lines: [...lines] });
@@ -307,8 +308,8 @@ async function readJsonFile(vaultId: string, pick: (manifest: Manifest) => strin
     const name = pick(committed.manifest);
     if (!name) return null;
     try {
-      const file = new File(dir, name);
-      return file.exists ? (JSON.parse(await file.text()) as unknown) : null;
+      const text = await device.files.readText(pathIn(dir, name));
+      return text === null ? null : (JSON.parse(text) as unknown);
     } catch {
       return null;
     }
@@ -319,7 +320,7 @@ function writeJsonFile(vaultId: string, kind: 'forks' | 'caught' | 'seals', valu
   return change(vaultId, async (dir, before) => {
     const gen = before.manifest.gen + 1;
     const name = `${kind}.${gen}.json`;
-    await new File(dir, name).write(JSON.stringify(value));
+    await device.files.writeText(pathIn(dir, name), JSON.stringify(value));
     await commit(vaultId, dir, before, { ...before.manifest, gen, [kind]: name }, before.known);
   });
 }
@@ -339,6 +340,6 @@ export function forgetVaultFiles(vaultId: string): Promise<void> {
   const dir = folder(vaultId);
   return serialized(vaultId, async () => {
     committedByVault.delete(vaultId);
-    if (dir.exists) dir.delete();
+    await device.files.removeFolder(dir);
   });
 }

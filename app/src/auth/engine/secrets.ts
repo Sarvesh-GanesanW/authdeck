@@ -1,28 +1,18 @@
 /**
- * The device's secrets in platform secure storage (iOS Keychain; Android Keystore-encrypted
- * preferences), and the app-lock prompt.
- *
- * Why the lock is a LocalAuthentication prompt rather than secure-store's requireAuthentication:
- * that option binds items to the current biometric set with no passcode fallback (iOS
- * .biometryCurrentSet; Android BIOMETRIC_STRONG with keys invalidated on enrolment), so adding a
- * fingerprint or a new face would destroy the device's vault keys, and devices with only a
- * passcode could not use app lock at all. Items are instead stored "when unlocked, this device
- * only" (never in backups or on another device), and the app asks for Face ID, a fingerprint or
- * the device passcode before it reads them into memory.
+ * The device's secrets in its secure storage (a phone's Keychain or Keystore; the computer deck's
+ * safeStorage in AuthDeck Agent), and the app-lock prompt, through the device platform
+ * (src/platform/device.ts). Why a phone's lock is a prompt rather than secure-store's own
+ * authentication: see src/platform/native.ts.
  */
-import * as LocalAuthentication from 'expo-local-authentication';
-import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
-
 import { fromBase64Url, toBase64Url } from '../../vault/bytes';
 import { keysFromSecrets, type DeviceKeys } from '../../vault/crypto';
 import { isHash, isId, MAX_IDENTITIES } from '../../vault/entry';
 import type { RememberedHeads } from '../../vault/rollback';
+import { device } from '../../platform/device';
+import { StorageRefusal } from '../../platform/storageRefusal';
 import { canAuthenticate, type DeviceAuth } from './appLock';
-import { deviceUnlockSetupWords, deviceUnlockWords } from './lockWords';
 import type { OwnHead } from './sync';
 
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const DEVICE_KEYS = 'authdeck_device_v1';
 const epochKeysName = (vaultId: string) => `authdeck_keys_${vaultId}`;
 const headsName = (vaultId: string) => `authdeck_heads_${vaultId}`;
@@ -42,13 +32,14 @@ async function guarded<T>(call: () => Promise<T>, message: string): Promise<T> {
   try {
     return await call();
   } catch (err) {
+    if (err instanceof StorageRefusal) throw err;
     console.warn('secure storage:', err instanceof Error ? err.message : String(err));
     throw new Error(message, { cause: err });
   }
 }
 
 async function readJson(name: string): Promise<unknown> {
-  const raw = await guarded(() => SecureStore.getItemAsync(name, STORE_OPTIONS), SECURE_READ_FAILED);
+  const raw = await guarded(() => device.secrets.getItem(name), SECURE_READ_FAILED);
   if (raw === null) return null;
   try {
     return JSON.parse(raw) as unknown;
@@ -58,7 +49,7 @@ async function readJson(name: string): Promise<unknown> {
 }
 
 function writeJson(name: string, value: unknown): Promise<void> {
-  return guarded(() => SecureStore.setItemAsync(name, JSON.stringify(value), STORE_OPTIONS), SECURE_WRITE_FAILED);
+  return guarded(() => device.secrets.setItem(name, JSON.stringify(value)), SECURE_WRITE_FAILED);
 }
 
 /** This device's Ed25519 and X25519 secrets, or null before the first vault or join. */
@@ -201,37 +192,17 @@ export async function keepRestoreAttemptKeys(vaultId: string, keys: DeviceKeys):
 
 /** Forgets the kept restore attempts once one is settled. */
 export function forgetRestoreAttemptKeys(vaultId: string): Promise<void> {
-  return guarded(() => SecureStore.deleteItemAsync(restoreAttemptsName(vaultId), STORE_OPTIONS), SECURE_WRITE_FAILED);
+  return guarded(() => device.secrets.deleteItem(restoreAttemptsName(vaultId)), SECURE_WRITE_FAILED);
 }
 
 export async function forgetVaultSecrets(vaultId: string, { keepDeviceKeys = false }: { keepDeviceKeys?: boolean } = {}): Promise<void> {
   const names = [epochKeysName(vaultId), headsName(vaultId), highestEpochName(vaultId), ownHeadName(vaultId), ...(keepDeviceKeys ? [] : [DEVICE_KEYS])];
-  await Promise.all(names.map((name) => guarded(() => SecureStore.deleteItemAsync(name, STORE_OPTIONS), SECURE_WRITE_FAILED)));
+  await Promise.all(names.map((name) => guarded(() => device.secrets.deleteItem(name), SECURE_WRITE_FAILED)));
 }
 
-const PROMPT_FAILURES: Partial<Record<LocalAuthentication.LocalAuthenticationError, string>> = {
-  user_cancel: 'Unlock was cancelled.',
-  system_cancel: 'Unlock was interrupted. Try again.',
-  app_cancel: 'Unlock was interrupted. Try again.',
-  lockout: `Too many failed attempts. Unlock your device with its ${Platform.OS === 'ios' ? 'passcode' : 'screen lock'}, then try again.`,
-  not_enrolled: `Set up ${deviceUnlockSetupWords(Platform.OS)} in your device settings to use app lock.`,
-  passcode_not_set: `Set ${Platform.OS === 'ios' ? 'a passcode' : 'a screen lock'} in your device settings to use app lock.`,
-  not_available: `This device can't check ${deviceUnlockWords(Platform.OS)} right now.`,
-  authentication_failed: "That didn't match. Try again.",
-};
-
 /** What this device can authenticate with now (appLock.ts decides what that allows). Never throws. */
-export async function deviceAuth(): Promise<DeviceAuth> {
-  try {
-    const [hardware, enrolled, level] = await Promise.all([
-      LocalAuthentication.hasHardwareAsync(),
-      LocalAuthentication.isEnrolledAsync(),
-      LocalAuthentication.getEnrolledLevelAsync(),
-    ]);
-    return { hardware, enrolled, passcode: level !== LocalAuthentication.SecurityLevel.NONE, platform: Platform.OS };
-  } catch {
-    return { hardware: false, enrolled: false, passcode: false, platform: Platform.OS };
-  }
+export function deviceAuth(): Promise<DeviceAuth> {
+  return device.owner.deviceAuth();
 }
 
 /** True when the device has a screen lock (passcode, PIN, pattern or biometrics) app lock can use. */
@@ -239,10 +210,10 @@ export async function canUseAppLock(): Promise<boolean> {
   return canAuthenticate(await deviceAuth());
 }
 
-/** The device's own unlock (lockWords.ts). Resolves when the person passed; rejects with a plain message. */
-export async function confirmOwner(promptMessage: string): Promise<void> {
-  if (!(await canUseAppLock())) throw new Error(PROMPT_FAILURES.not_enrolled);
-  const result = await LocalAuthentication.authenticateAsync({ promptMessage, cancelLabel: 'Cancel', disableDeviceFallback: false });
-  if (result.success) return;
-  throw new Error(PROMPT_FAILURES[result.error] ?? "Couldn't confirm it's you. Try again.");
+/**
+ * The device's own unlock (lockWords.ts); on the computer deck, Touch ID or the deck passcode.
+ * Resolves when the person passed; rejects with a plain message.
+ */
+export function confirmOwner(promptMessage: string): Promise<void> {
+  return device.owner.confirmOwner(promptMessage);
 }

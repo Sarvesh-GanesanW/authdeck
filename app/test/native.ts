@@ -23,10 +23,13 @@ const NATIVE_PACKAGES = new Set([
 const STUB_URL = pathToFileURL(path.join(__dirname, 'stubs', 'native.cjs')).href;
 /** expo-file-system over a temporary folder (stubs/fileSystem.cjs), for the vault's local copy. */
 const FILE_SYSTEM_URL = pathToFileURL(path.join(__dirname, 'stubs', 'fileSystem.cjs')).href;
+/** expo-local-authentication (stubs/localauth.cjs): src/platform/native.ts imports it with the rest. */
+const LOCAL_AUTH_URL = pathToFileURL(path.join(__dirname, 'stubs', 'localauth.cjs')).href;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === 'expo-file-system') return { url: FILE_SYSTEM_URL, format: 'commonjs', shortCircuit: true };
+    if (specifier === 'expo-local-authentication') return { url: LOCAL_AUTH_URL, format: 'commonjs', shortCircuit: true };
     if (NATIVE_PACKAGES.has(specifier)) return { url: STUB_URL, format: 'commonjs', shortCircuit: true };
     return nextResolve(specifier, context);
   },

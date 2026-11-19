@@ -2,9 +2,6 @@
  * Pairing logic that does not draw anything: who we are pairing with, the PIN exchange,
  * saving the result, and the words shown when it fails.
  */
-import * as Device from 'expo-device';
-import { Platform as RNPlatform } from 'react-native';
-
 import type { PairRequest } from '../../link/handshakes';
 import { parseLinkPublicKey } from '../../link/keys';
 import { RequestError, pairWithPin, pairWithQr, plainRefusalWords } from '../../net/client';
@@ -12,6 +9,7 @@ import { connection } from '../../net/connection';
 import { isAllowedHost, type PairLink } from '../../net/discovery';
 import { deviceLinkKey } from '../../net/linkIdentity';
 import { inTwoLines, keyWordsOf } from '../../net/linkState';
+import { device } from '../../platform/device';
 import {
   type PairingRoute,
   type PairingStart,
@@ -23,7 +21,7 @@ import {
   isSameComputerName,
   sameLinkKey,
 } from '../../net/trust';
-import type { AgentInfo, DeviceForm, ErrorCode, Platform } from '../../protocol';
+import type { AgentInfo, ErrorCode, Platform } from '../../protocol';
 import { toBase64Url } from '../../vault/bytes';
 import type { Computer } from '../../state/model';
 import { useStore } from '../../state/store';
@@ -67,21 +65,13 @@ export function targetFromComputer(c: Computer): PairTarget {
   return { name: c.name, platform: c.platform, hosts: c.hosts, port: c.port, agentId: c.agentId, startedFrom: 'saved' };
 }
 
-/** The name the computer lists this device under (`devices` on the agent). */
-function deviceName(): string {
-  if (RNPlatform.OS === 'web') return 'AuthDeck in a browser';
-  return Device.deviceName ?? Device.modelName ?? 'AuthDeck tablet';
-}
-
-function deviceForm(): DeviceForm | undefined {
-  if (Device.deviceType === Device.DeviceType.PHONE) return 'phone';
-  if (Device.deviceType === Device.DeviceType.TABLET) return 'tablet';
-  return undefined;
-}
-
+/**
+ * What the computer lists this device as (`devices` on the agent): its name and form, from the
+ * device platform ("Pixel 9" a phone, "<computer> (computer deck)" a computer).
+ */
 function pairRequest(): PairRequest {
-  const form = deviceForm();
-  return { deviceId: useStore.getState().deviceId, deviceName: deviceName(), ...(form ? { form } : {}) };
+  const form = device.identity.deviceForm();
+  return { deviceId: useStore.getState().deviceId, deviceName: device.identity.deviceName(), ...(form ? { form } : {}) };
 }
 
 /** A pairing the computer accepted, not saved yet. */

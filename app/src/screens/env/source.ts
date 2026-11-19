@@ -4,12 +4,12 @@
  * the sample sets in ./mock instead, so every screen and state can be screenshotted.
  */
 import { useMemo } from 'react';
-import { Platform } from 'react-native';
 
 import type { EnvApi, EnvSnapshot } from '../../auth/envContract';
 import type { VaultStatus } from '../../auth/contract';
 import { useEnv as useEngineEnv } from '../../auth/useEnv';
 import { useVault } from '../../auth/useVault';
+import { device } from '../../platform/device';
 import { ENV_SHOTS } from './devShots';
 import { type MockEnvScenario, type MockRequestKind, mockEnvActions, mockEnvOwnDeviceJoin, mockEnvRequest, mockEnvScenario, useMockEnv } from './mock';
 
@@ -34,12 +34,12 @@ function useShotsEnv(): EnvApi {
 export const useEnv: () => EnvApi = ENV_SHOTS ? useShotsEnv : useEngineEnv;
 
 /**
- * Web runs on sample data only, so screens can be screenshotted in a browser: ?env=<scenario>
+ * A plain browser runs on sample data only, so screens can be screenshotted there: ?env=<scenario>
  * picks the sets, ?envRequest=<kind> puts a computer's request on screen, ?envJoin=own an
- * own-device join request.
+ * own-device join request. The computer deck runs the real engine and never reads these.
  */
 function applyWebScenario(): void {
-  if (Platform.OS !== 'web') return;
+  if (device.runtime !== 'browser') return;
   const params = new URLSearchParams((globalThis as { location?: { search?: string } }).location?.search ?? '');
   const scenario = params.get('env');
   if (scenario) mockEnvScenario(scenario as MockEnvScenario);

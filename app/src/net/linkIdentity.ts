@@ -3,24 +3,25 @@
  * platform secure storage "when unlocked, this device only" (never in backups), and separate from
  * the vault's keys so pairing a computer never touches the vault.
  *
- * On the web there is no secure storage, so the key sits in the browser's local storage: any script
- * that runs on the app's origin, a browser extension with access to it, or anyone with the browser
- * profile can copy it and connect as this device. The pairing screen and the Computers sheet say so
- * (KEY_IN_BROWSER_NOTICE).
+ * In the computer deck it is sealed by AuthDeck Agent's main process (safeStorage), the one secret
+ * the deck hands out while locked, so keys keep working with the vault locked.
+ *
+ * In a plain browser there is no secure storage, so the key sits in the browser's local storage:
+ * any script that runs on the app's origin, a browser extension with access to it, or anyone with
+ * the browser profile can copy it and connect as this device. The pairing screen and the Computers
+ * sheet say so (KEY_IN_BROWSER_NOTICE).
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 
 import { generateLinkKey, linkKeyFromSecret, type LinkKeyPair } from '../link/keys';
+import { device } from '../platform/device';
+import { StorageRefusal } from '../platform/storageRefusal';
 import { fromBase64Url, toBase64Url, type RandomBytes } from '../vault/bytes';
 
 const LINK_KEY_NAME = 'authdeck_link_v1';
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
 /** True where this device's link key sits in browser storage rather than secure storage. */
-export const keyIsInBrowserStorage = Platform.OS === 'web';
+export const keyIsInBrowserStorage = device.runtime === 'browser';
 
 export const KEY_IN_BROWSER_NOTICE =
   "This browser keeps this device's key in its site storage, where other code in the browser could reach it. The AuthDeck phone app keeps it in secure storage, which is safer.";
@@ -37,21 +38,17 @@ async function guarded<T>(call: () => Promise<T>, message: string): Promise<T> {
   try {
     return await call();
   } catch (err) {
+    if (err instanceof StorageRefusal) throw err;
     console.warn('link key storage:', err instanceof Error ? err.message : String(err));
     throw new Error(message, { cause: err });
   }
 }
 
-const storage =
-  Platform.OS === 'web'
-    ? {
-        read: () => guarded(() => AsyncStorage.getItem(LINK_KEY_NAME), LINK_KEY_READ_FAILED),
-        write: (value: string) => guarded(() => AsyncStorage.setItem(LINK_KEY_NAME, value), LINK_KEY_WRITE_FAILED),
-      }
-    : {
-        read: () => guarded(() => SecureStore.getItemAsync(LINK_KEY_NAME, STORE_OPTIONS), LINK_KEY_READ_FAILED),
-        write: (value: string) => guarded(() => SecureStore.setItemAsync(LINK_KEY_NAME, value, STORE_OPTIONS), LINK_KEY_WRITE_FAILED),
-      };
+/** Secure storage on a phone and in the deck; browser storage in a plain browser (device.ts). */
+const storage = {
+  read: () => guarded(() => device.secrets.getItem(LINK_KEY_NAME), LINK_KEY_READ_FAILED),
+  write: (value: string) => guarded(() => device.secrets.setItem(LINK_KEY_NAME, value), LINK_KEY_WRITE_FAILED),
+};
 
 let loading: Promise<LinkKeyPair> | null = null;
 

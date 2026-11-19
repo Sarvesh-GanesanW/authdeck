@@ -5,9 +5,9 @@
  *
  * The own head is raised before a line is sent, so it says this device signed every seq up to it.
  * A seq is never signed twice: two entries at one seq prove the identity signed two histories,
- * and every device then cuts it off. The local copy can lose a line the own head counts, since
- * expo-file-system has no fsync (localFiles.ts): a power loss can drop file data that secure
- * storage already holds the head for. While the folder still has the line, a read brings it
+ * and every device then cuts it off. The local copy can lose a line the own head counts, since a
+ * phone's expo-file-system has no fsync (localFiles.ts): a power loss can drop file data that
+ * secure storage already holds the head for. While the folder still has the line, a read brings it
  * back. When neither has it, the line is gone, and waiting never helps: the device must not sign
  * at that seq again, so it can't write under this identity at all. It needs new keys and to join
  * again, through an approval from another device or the recovery phrase.
