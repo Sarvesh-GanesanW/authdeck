@@ -20,8 +20,10 @@ import { computerLink } from './net/linkState';
 import { DeckScreen } from './screens/deck/DeckScreen';
 import { PairScreen } from './screens/pair/PairScreen';
 import { DeckHost } from './screens/computerDeck/DeckHost';
+import { DeckStorageDamaged } from './screens/computerDeck/DeckStorageDamagedView';
 import { DeckPairing } from './screens/computerDeck/DeckPairingView';
 import { deckBridge } from './platform/device';
+import { useDeckStorageDamaged } from './platform/deckStorageDamaged';
 import { STORAGE_WARNING, connectCanary, heldNotice, useConnectCanary } from './state/connectCanary';
 import type { Computer } from './state/model';
 import { iconCanary } from './state/iconCanary';
@@ -44,11 +46,15 @@ export default function App() {
   // A font that fails to load falls back to the system font rather than holding the splash.
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
+  // The computer deck's sealed storage is damaged: nothing else can work until it is reset.
+  const storageDamaged = useDeckStorageDamaged((s) => s.damaged) && deckBridge !== null;
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000' }}>
       <SafeAreaProvider>
         <DepthProvider>
-          {screen === 'app' ? (
+          {storageDamaged ? (
+            <DeckStorageDamaged bridge={deckBridge!} />
+          ) : screen === 'app' ? (
             <RecoverFromCrash>
               <Root />
             </RecoverFromCrash>

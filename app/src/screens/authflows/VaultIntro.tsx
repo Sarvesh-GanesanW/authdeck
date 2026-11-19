@@ -16,7 +16,7 @@ import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { vaultFeatures } from '../../vault/features';
 import { deckBridge } from '../../platform/device';
-import { passDeckSetupGate } from '../computerDeck/setupGate';
+import { passDeckSetupGate, useSetupRefusal } from '../computerDeck/setupGate';
 import { FlowSheet, type FlowView, Notice, plainError } from './parts';
 import { type StepNumbers, usePhraseSteps } from './RecoverySetup';
 
@@ -45,6 +45,7 @@ export function VaultIntro({ onClose }: SurfaceProps) {
   const [made, setMade] = useState<{ phrase: string[]; flow: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const refusal = useSetupRefusal();
   const steps = usePhraseSteps({ made, steps: SETUP_STEPS, onClose, onDone: () => open('vault') });
 
   /** In the computer deck, setup first passes its checks (keyring, the notice, a passcode). */
@@ -80,9 +81,12 @@ export function VaultIntro({ onClose }: SurfaceProps) {
     onClose,
     footer: (
       <View style={{ gap: 12 }}>
-        <PrimaryButton label="Set up a new vault" icon="plus" busy={busy} onPress={() => void afterSetupChecks(create)} />
-        {vaultFeatures.multiDevice ? <GhostButton label="Join a vault from another device" onPress={() => void afterSetupChecks(() => open('join'))} /> : null}
-        <GhostButton label="Restore with recovery phrase" onPress={() => void afterSetupChecks(() => open('restore'))} />
+        {refusal ? <Notice tone="danger">{refusal}</Notice> : null}
+        <PrimaryButton label="Set up a new vault" icon="plus" busy={busy} disabled={refusal !== null} onPress={() => void afterSetupChecks(create)} />
+        {vaultFeatures.multiDevice ? (
+          <GhostButton label="Join a vault from another device" disabled={refusal !== null} onPress={() => void afterSetupChecks(() => open('join'))} />
+        ) : null}
+        <GhostButton label="Restore with recovery phrase" disabled={refusal !== null} onPress={() => void afterSetupChecks(() => open('restore'))} />
       </View>
     ),
     body: (

@@ -13,11 +13,13 @@ import type { DevicePlatform, OwnerCheck, PrivateFiles, SecretStore } from './ad
 import {
   type DeckBridge,
   type DeckLockResult,
+  DECK_STORAGE_DAMAGED_MESSAGE,
   MAX_DECK_WRITE_BYTES,
   deckBridgeErrorCode,
   deckFilePathProblem,
   isDeckSecretName,
 } from './deckBridge';
+import { noteDeckStorageFailure } from './deckStorageDamaged';
 import { StorageRefusal } from './storageRefusal';
 
 export const DECK_LOCKED = 'AuthDeck is locked on this computer. Unlock it, then try again.';
@@ -29,8 +31,12 @@ export const DECK_PASSCODE_NEEDED = 'Enter the deck passcode to unlock.';
 const UNLOCK_CANCELLED = 'Unlock was cancelled.';
 const LOCK_FAILED = "AuthDeck couldn't check it's you on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
 
-/** A bridge failure as the engine should see it: plain words where the person can act, else the original. */
+/**
+ * A bridge failure as the engine should see it: plain words where the person can act, else the
+ * original. Damaged storage also puts the deck on its reset screen (deckStorageDamaged.ts).
+ */
 function translated(err: unknown): unknown {
+  if (noteDeckStorageFailure(err)) return new StorageRefusal(DECK_STORAGE_DAMAGED_MESSAGE, { cause: err });
   switch (deckBridgeErrorCode(err)) {
     case 'locked':
       return new StorageRefusal(DECK_LOCKED, { cause: err });
@@ -56,7 +62,7 @@ function checkedSecretName(name: string): string {
 
 function secretsOver(bridge: DeckBridge): SecretStore {
   return {
-    protection: () => bridge.secrets.protection(),
+    protection: () => bridged(() => bridge.secrets.protection()),
     getItem: (name) => bridged(() => bridge.secrets.get(checkedSecretName(name))),
     setItem: (name, value) => bridged(() => bridge.secrets.set(checkedSecretName(name), value)),
     deleteItem: (name) => bridged(() => bridge.secrets.delete(checkedSecretName(name))),

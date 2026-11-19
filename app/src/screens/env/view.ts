@@ -338,6 +338,19 @@ const ALLOW_ONCE: RequestButton = { answer: 'once', label: 'Allow once', primary
 
 const APPROVE_LABEL: Record<'push' | 'create' | 'join-keys', string> = { push: 'Sign change', create: 'Create set', 'join-keys': 'Make keys' };
 
+/**
+ * How long a request sheet's answers other than Deny stay off after they appear. A request can
+ * arrive under a click or a key press meant for something else; it must not approve the request.
+ */
+export const APPROVE_WAIT_MS = 1000;
+
+/** Whether an answer can be pressed: never while one is being sent; Deny at once, the rest after the wait. */
+export function answerEnabled(answer: EnvRequestAnswer, state: { busy: boolean; waited: boolean; approveReady: boolean }): boolean {
+  if (state.busy) return false;
+  if (answer === 'deny') return true;
+  return state.waited && state.approveReady;
+}
+
 /** The answers a request offers: release kinds three, the others two, and only Deny when the file failed. */
 export function requestButtons(request: Pick<EnvRequestView, 'kind' | 'problem'>): RequestButton[] {
   if (request.problem) return [DENY];

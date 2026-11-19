@@ -6,11 +6,15 @@
  * device's check offers only Deny. Closing it without an answer denies.
  *
  * Push is a SecureSheet: "Show new values" draws the values the computer sent.
+ *
+ * A request may appear under a click or a key press meant for something else, so it never
+ * approves by accident: every answer but Deny stays off for APPROVE_WAIT_MS after the answers
+ * appear, and focus starts on the request itself, so Enter or Space presses nothing.
  */
 import { device } from '../../platform/device';
-import { passDeckSetupGate } from '../computerDeck/setupGate';
-import { View } from 'react-native';
-import { useEffect, useState } from 'react';
+import { passDeckSetupGate, useSetupRefusal } from '../computerDeck/setupGate';
+import { Platform, View } from 'react-native';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 
 import type { EnvChangeView, EnvRequestAnswer, EnvRequestView } from '../../auth/envContract';
 import { ENV_REVEAL_MS } from '../../auth/envContract';
@@ -29,7 +33,9 @@ import { ButtonRow, ChangeList, FactTable } from './parts';
 import { useEnv } from './source';
 import { type PersonNameStep, usePersonNameStep } from './steps';
 import {
+  answerEnabled,
   answeredWords,
+  APPROVE_WAIT_MS,
   endedWords,
   lockedRequestText,
   PUSH_PENDING,
@@ -60,6 +66,9 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
   // Creating a set or joining one labels this person to others: their name is asked once, here.
   const name = usePersonNameStep(env, stage.kind === 'ask');
   const nameStep = NAMED_KINDS.has(request.kind) ? name : null;
+  // Making or joining a set is setup: refused up front on a computer deck with no keyring.
+  const deckRefusal = useSetupRefusal();
+  const setupRefusal = NAMED_KINDS.has(request.kind) ? deckRefusal : null;
 
   const answer = async (choice: EnvRequestAnswer) => {
     setStage({ kind: 'busy', answer: choice });
@@ -116,23 +125,55 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
 
   const busyWith = stage.kind === 'busy' ? stage.answer : null;
   const screen = useScreen();
+  const answersShown = !gone && stage.kind !== 'signed' && !request.needsUnlock;
+  const waited = useWaited(answersShown, APPROVE_WAIT_MS);
+  const neutral = useNeutralFocus(answersShown);
   const view = gone
     ? goneView(request, endedWords(ended, request), closeEnded)
     : stage.kind === 'signed'
       ? signedView(request, stage.changes, onClose)
       : request.needsUnlock
-        ? lockedView(request, secondsLeft, busyWith, () => void unlock(), () => void answer('deny'))
-        : askView(request, secondsLeft, busyWith, (a) => void answer(a), nameStep);
+        ? lockedView(request, secondsLeft, busyWith, () => void unlock(), () => void answer('deny'), setupRefusal)
+        : askView(request, secondsLeft, busyWith, (a) => void answer(a), nameStep, waited, setupRefusal);
 
   // In a short window a fixed footer leaves no room to read the request, so the buttons scroll after it.
   const inline = screen.height < SHORT_WINDOW;
   return (
     <SheetKind visible onClose={dismiss} title={view.title} subtitle={view.subtitle} maxWidth={560} footer={inline ? undefined : view.footer}>
+      <View ref={neutral} focusable={Platform.OS === 'web'} accessibilityLabel={view.title} style={NEUTRAL_FOCUS_STYLE} />
       {view.body}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {inline ? view.footer : null}
     </SheetKind>
   );
+}
+
+/** The neutral focus target carries the request's title: nothing to press, and nothing drawn. */
+const NEUTRAL_FOCUS_STYLE = { position: 'absolute', width: 1, height: 1, opacity: 0 } as const;
+
+/** False while `active` has been true for less than `ms`; true after. Starts over each time `active` turns on. */
+function useWaited(active: boolean, ms: number): boolean {
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    setWaited(false);
+    if (!active) return;
+    const timer = setTimeout(() => setWaited(true), ms);
+    return () => clearTimeout(timer);
+  }, [active, ms]);
+  return waited;
+}
+
+/**
+ * On the web (the computer deck and the browser), moves keyboard focus onto a neutral element
+ * when the answers appear, so Enter or Space can't reach an answer, or a key behind the sheet.
+ */
+function useNeutralFocus(active: boolean) {
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (!active || Platform.OS !== 'web') return;
+    ref.current?.focus?.();
+  }, [active]);
+  return ref;
 }
 
 interface SheetView {
@@ -148,6 +189,8 @@ function askView(
   busy: EnvRequestAnswer | 'unlock' | null,
   onAnswer: (answer: EnvRequestAnswer) => void,
   nameStep: PersonNameStep | null,
+  waited: boolean,
+  setupRefusal: string | null,
 ): SheetView {
   const model = requestSheet(request);
   const ends = requestEnds(secondsLeft);
@@ -178,7 +221,8 @@ function askView(
     ),
     footer: (
       <View style={{ gap: 12 }}>
-        <AnswerButtons buttons={model.buttons} busy={busy} onAnswer={onAnswer} approveReady={nameStep?.ready ?? true} />
+        {setupRefusal ? <Notice tone="danger">{setupRefusal}</Notice> : null}
+        <AnswerButtons buttons={model.buttons} busy={busy} onAnswer={onAnswer} approveReady={(nameStep?.ready ?? true) && setupRefusal === null} waited={waited} />
         {model.footnote ? (
           <Text variant="caption" tone="faint">
             {model.footnote}
@@ -198,13 +242,17 @@ function AnswerButtons({
   busy,
   onAnswer,
   approveReady,
+  waited,
 }: {
   buttons: RequestButton[];
   busy: EnvRequestAnswer | 'unlock' | null;
   onAnswer: (a: EnvRequestAnswer) => void;
   /** Off until a missing name is typed: everything but Deny waits for it. */
   approveReady: boolean;
+  /** False for APPROVE_WAIT_MS after the answers appear: everything but Deny waits for it. */
+  waited: boolean;
 }) {
+  const enabled = (answer: EnvRequestAnswer) => answerEnabled(answer, { busy: busy !== null, waited, approveReady });
   const draw = (button: RequestButton) =>
     button.primary ? (
       <PrimaryButton
@@ -212,7 +260,7 @@ function AnswerButtons({
         icon={button.answer === 'grant' ? 'clock' : 'check'}
         label={button.label}
         busy={busy === button.answer}
-        disabled={busy !== null || (button.answer !== 'deny' && !approveReady)}
+        disabled={!enabled(button.answer)}
         onPress={() => onAnswer(button.answer)}
       />
     ) : (
@@ -220,7 +268,7 @@ function AnswerButtons({
         key={button.answer}
         danger={button.answer === 'deny'}
         label={busy === button.answer ? `${button.label}…` : button.label}
-        disabled={busy !== null}
+        disabled={!enabled(button.answer)}
         onPress={() => onAnswer(button.answer)}
       />
     );
@@ -236,7 +284,14 @@ function AnswerButtons({
   return <ButtonRow>{buttons.map(draw)}</ButtonRow>;
 }
 
-function lockedView(request: EnvRequestView, secondsLeft: number, busy: EnvRequestAnswer | 'unlock' | null, onUnlock: () => void, onDeny: () => void): SheetView {
+function lockedView(
+  request: EnvRequestView,
+  secondsLeft: number,
+  busy: EnvRequestAnswer | 'unlock' | null,
+  onUnlock: () => void,
+  onDeny: () => void,
+  setupRefusal: string | null,
+): SheetView {
   const words = lockedRequestText(deviceUnlockWords(device.identity.lockPlatform()));
   return {
     title: requestTitle(request),
@@ -244,9 +299,10 @@ function lockedView(request: EnvRequestView, secondsLeft: number, busy: EnvReque
     body: <LockedNote title={words.title} text={words.text} />,
     footer: (
       <View style={{ gap: 12 }}>
+        {setupRefusal ? <Notice tone="danger">{setupRefusal}</Notice> : null}
         <ButtonRow>
           <GhostButton danger label={busy === 'deny' ? 'Deny…' : 'Deny'} disabled={busy !== null} onPress={onDeny} />
-          <PrimaryButton icon="unlock" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={onUnlock} />
+          <PrimaryButton icon="unlock" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null || setupRefusal !== null} onPress={onUnlock} />
         </ButtonRow>
         <Text variant="caption" tone="faint">
           After you unlock, this sheet shows the request, with the same time left.

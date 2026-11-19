@@ -5,6 +5,7 @@
  * lock can work. A phone goes straight through.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 
 import { DECK_NO_KEYRING } from '../../platform/computerDeck';
@@ -17,9 +18,15 @@ const NOTICE_SEEN_KEY = 'authdeck-deck-keys-notice-v1';
 
 export type SetupStep = { kind: 'refuse'; message: string } | { kind: 'notice' } | { kind: 'passcode' } | { kind: 'go' };
 
+/** Why setup can't go ahead with this protection, or null when it can. Pure. */
+export function setupRefusal(protection: SecretProtection): string | null {
+  return protection === 'none' ? DECK_NO_KEYRING : null;
+}
+
 /** The next step before setup may go ahead. Pure. */
 export function nextSetupStep(input: { protection: SecretProtection; noticeSeen: boolean; lock: Pick<DeckLockState, 'touchId' | 'passcodeSet'> }): SetupStep {
-  if (input.protection === 'none') return { kind: 'refuse', message: DECK_NO_KEYRING };
+  const refusal = setupRefusal(input.protection);
+  if (refusal) return { kind: 'refuse', message: refusal };
   if (!input.noticeSeen) return { kind: 'notice' };
   if (!input.lock.touchId && !input.lock.passcodeSet) return { kind: 'passcode' };
   return { kind: 'go' };
@@ -74,4 +81,25 @@ export async function passDeckSetupGate(bridge: DeckBridge | null = deckBridge):
         return true;
     }
   }
+}
+
+/**
+ * The refusal to show above setup buttons, which stay off while there is one: in the computer
+ * deck on a computer with no keyring. Null on a phone, and until the deck has checked.
+ */
+export function useSetupRefusal(bridge: DeckBridge | null = deckBridge): string | null {
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bridge) return;
+    let current = true;
+    device.secrets.protection().then(
+      (protection) => current && setRefusal(setupRefusal(protection)),
+      // The setup gate checks again on a press and says what went wrong there.
+      (err: unknown) => console.warn('deck keyring check:', err instanceof Error ? err.message : String(err)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge]);
+  return refusal;
 }
