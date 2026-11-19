@@ -16,7 +16,7 @@ import { device } from '../platform/device';
 import type { FileMethod, FileMethods } from '../protocol';
 import { useLive } from '../state/live';
 import { useStore } from '../state/store';
-import { type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
+import { EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
 import { askForNotificationsOnce } from './notifications';
 import { readSavedTransfers } from './saved';
 import { TRANSFER_SHOTS, shotTransferModule } from './shots';
@@ -74,6 +74,7 @@ export function startTransfers(): () => void {
   const offEvents = onFileEvent((message) => {
     if (message.event === 'file.offered') controller.offered(message.data).catch(report);
   });
+  const offForget = connection.onForgetComputer((agentId) => controller.forgetComputer(agentId).catch(report));
   let computerKey = '';
   const followComputer = () => {
     const computer = connectedComputer();
@@ -93,13 +94,14 @@ export function startTransfers(): () => void {
     .catch(report);
   return () => {
     offEvents();
+    offForget();
     offLive();
     appState.remove();
     controller.stop();
   };
 }
 
-const EMPTY_STORE = createStore<TransferView>(() => ({ rows: [], incoming: [], shared: [], autoSave: [] }));
+const EMPTY_STORE = createStore<TransferView>(() => EMPTY_VIEW);
 
 /** Reads the transfer list, offers and shares; empty where transfers don't run. */
 export function useTransfers<T>(select: (view: TransferView) => T): T {

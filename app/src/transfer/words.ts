@@ -62,6 +62,14 @@ export function noRoomForSeveral(computerName: string, count: number, needed: nu
   };
 }
 
+/** A download didn't fit on this phone (native's space check, or the disk filled while writing). */
+export function noRoomOnPhone(fileName: string, needed: number): { title: string; detail: string } {
+  return {
+    title: `${fileName} didn't fit on ${THIS_DEVICE}`,
+    detail: `It needs ${sizeWords(needed)} free, counting the other files still arriving. Free up space, then try again.`,
+  };
+}
+
 /** What went wrong, and whether trying again can help. */
 export interface FailureWords {
   message: string;

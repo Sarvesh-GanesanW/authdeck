@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { haptics } from '../../lib/haptics';
 import { useStore } from '../../state/store';
 import { transfers, useTransfers } from '../../transfer/app';
-import { isFinished, type TransferRow } from '../../transfer/controller';
+import { type IncomingOffer, isFinished, MAX_OPEN_DOWNLOADS, type TransferRow } from '../../transfer/controller';
 import { openReceivedFile } from '../../transfer/open';
 import { useLive } from '../../state/live';
 import { GhostButton } from '../../ui/controls';
@@ -14,7 +14,7 @@ import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Group, Section } from '../settings/rows';
 import { OfferRow, SAVED_WHERE } from './IncomingSheet';
-import { ProgressTrack } from './parts';
+import { FileLine, ProgressTrack } from './parts';
 import { ACTION_LABELS, type RowAction, rowView } from './view';
 
 const ACTION_ICONS: Record<RowAction, GlyphName> = {
@@ -50,6 +50,7 @@ function runAction(row: TransferRow, action: RowAction): void {
 export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const rows = useTransfers((view) => view.rows);
   const offers = useTransfers((view) => view.incoming);
+  const queued = useTransfers((view) => view.queued);
   const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
   const anyFinished = rows.some(isFinished);
   return (
@@ -71,7 +72,16 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
           </Group>
         </Section>
       ) : null}
-      {rows.length === 0 && offers.length === 0 ? (
+      {queued.length > 0 ? (
+        <Section title="Waiting to start" footer={`${MAX_OPEN_DOWNLOADS} files come in at a time; these start as others finish.`}>
+          <Group>
+            {queued.map((offer) => (
+              <QueuedRow key={offer.offerId} offer={offer} />
+            ))}
+          </Group>
+        </Section>
+      ) : null}
+      {rows.length === 0 && offers.length === 0 && queued.length === 0 ? (
         <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.</Text>
       ) : rows.length === 0 ? null : (
         <Group>
@@ -81,6 +91,21 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
         </Group>
       )}
     </Sheet>
+  );
+}
+
+function QueuedRow({ offer }: { offer: IncomingOffer }) {
+  const cancel = () => {
+    haptics.tick();
+    transfers?.decline(offer.offerId).catch(report(`Couldn't cancel ${offer.name}`));
+  };
+  return (
+    <View style={{ gap: 10, paddingHorizontal: 18, paddingVertical: 12 }}>
+      <FileLine name={offer.name} size={offer.size} />
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+        <GhostButton small icon={ACTION_ICONS.cancel} label={ACTION_LABELS.cancel} onPress={cancel} />
+      </View>
+    </View>
   );
 }
 

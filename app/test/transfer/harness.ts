@@ -51,7 +51,9 @@ export interface Harness {
   beforeTransferCalls: () => number;
 }
 
-export function harness(options: { saved?: Partial<SavedTransfers>; computer?: TransferComputer | null; native?: FakeTransferModule; link?: ScriptedLink } = {}): Harness {
+export function harness(
+  options: { saved?: Partial<SavedTransfers>; computer?: TransferComputer | null; native?: FakeTransferModule; link?: ScriptedLink; now?: () => number } = {},
+): Harness {
   const native = options.native ?? new FakeTransferModule();
   const link = options.link ?? new ScriptedLink();
   const notices: TransferNotice[] = [];
@@ -73,6 +75,7 @@ export function harness(options: { saved?: Partial<SavedTransfers>; computer?: T
       asked++;
     },
     say: (notice) => notices.push(notice),
+    now: options.now,
   });
   return {
     controller,
