@@ -956,18 +956,26 @@ these differences:
 - **Its copy of the vault** is in `<AUTHDECK_HOME>/deck/files/` (folder 0700, files 0600), with the
   same two-slot manifest as on a phone. Writes there are fsynced.
 - **App lock** is Touch ID on a Mac that has it, otherwise a passcode for the deck (6 to 128
-  characters, scrypt, a pause after 5 wrong tries that survives restarts). Windows Hello is not
-  offered yet. Unlike a phone's, the gate is in AuthDeck Agent's main process: while the deck is
+  characters, scrypt, a pause after 5 wrong tries that quitting AuthDeck Agent doesn't end). Windows
+  Hello is not offered yet. App lock stops someone using the deck window; it is not a barrier
+  against someone with full use of your unlocked account, who can reach the stored keys directly,
+  and restoring an older copy of the deck's secrets file brings back its older passcode state. Unlike a phone's, the gate is in AuthDeck Agent's main process: while the deck is
   locked, it hands the deck no secret but the link key. The unlock ends when the computer sleeps,
   and on macOS and Windows when the screen locks. The vault locks itself after 5 minutes without
   use in the deck, after 1 minute while the deck window is hidden or minimized, and at once when
-  the computer locks or sleeps; locking it ends the main process's unlock too.
+  the computer locks or sleeps; locking it ends the main process's unlock too. Locking the vault
+  also closes every surface showing a secret, on the deck and on a phone: the recovery phrase,
+  typed phrase words, a setup key being entered, and env set values.
 - **Secure sheets.** While a `SecureSheet` is open, the deck window is hidden from screenshots and
-  screen sharing (`setContentProtection`) on macOS and Windows. Linux has no such control.
+  screen sharing (`setContentProtection`) on macOS and Windows; on macOS that may not stop every
+  capture tool. Linux has no such control, so there the deck draws secure sheets as a browser
+  does and never says screenshots are blocked. Where the main process answers that it couldn't
+  protect the window, the sheet asks before it shows its secret ("Show anyway").
 - **Typing a code** goes through the same "type text" action with `secret: true`. The agent first
   brings back the app you were in. On Wayland it can't, so the deck copies the code to the
   clipboard instead (`clipboard.writeSecret` in the main process) and says "Copied. Paste it into
-  the field." The code is cleared after 30 seconds if it's still there.
+  the field." The code is cleared after 30 seconds if it's still there. Clipboard history and sync
+  tools (Klipper, GSConnect, KDE Connect) may keep copies that clear can't remove.
 - **No camera.** Add accounts by pasting an `otpauth://` link or typing the key.
 - **Threat model.** Everything the deck holds is on the computer it types into, so a laptop stolen
   while unlocked, or malware running as you, can get at the vault's keys and every secret in it.

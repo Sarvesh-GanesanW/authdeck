@@ -35,11 +35,28 @@ What it doesn't do:
 2. Choose **Open Deck** in the menu bar menu (**Open deck** in the tray menu on Windows and
    Linux), or **Use this computer as a deck** in the agent window. Once the deck is paired, that
    button reads **Open deck**.
-3. The deck pairs with the agent by itself. There's nothing to type. The agent's device list then
-   shows the deck with a computer icon. Unpairing it there works as for any device.
+3. The deck pairs with the agent. There's nothing to type: opening the deck is what asks AuthDeck
+   Agent to pair it. The agent's device list then shows the deck with a computer icon. Unpairing
+   it there works as for any device.
 4. The deck starts with the same four pages a new phone gets.
 
 Closing the deck window hides it; the deck keeps running while AuthDeck Agent does.
+
+The deck pairs only when you asked for it. If the deck asks to pair at any other time, AuthDeck
+Agent hands it nothing, and the deck says: "AuthDeck Agent didn't hand the deck a pairing code,
+because no one asked it to pair. Choose Open Deck in AuthDeck Agent's menu, or Use this computer as
+a deck in the AuthDeck Agent window, then try again." with a **Try again** button.
+
+### Unpairing and pairing again
+
+Once you unpair the deck in the agent window, it stays unpaired. It never pairs again by itself,
+even if you open it again from the menu. It says "This computer unpaired the deck." with a
+**Pair again** button. Pair again first shows a system dialog from AuthDeck Agent, "Pair this deck with
+AuthDeck Agent again?", and the deck pairs only if you confirm there. Cancel is the dialog's
+default.
+
+Each time the deck pairs, it makes a new link key (the key the agent knows it by). So a copy of the
+old key, taken before you unpaired the deck, is useless afterwards.
 
 ## Keys act on the app you were in
 
@@ -71,7 +88,9 @@ Per system:
 - **Linux Wayland:** no app may move focus there, so the deck can't return to the app you were in.
   A 2FA key copies the code instead and says "Copied. Paste it into the field."; AuthDeck clears
   the code from the clipboard after 30 seconds if it's still there. The same happens on X11
-  without `xdotool`. A shortcut or text key says "On Wayland, keys pressed in the deck can't reach
+  without `xdotool`. Clipboard history and sync tools (Klipper, GSConnect, KDE Connect and the
+  like) may keep their own copy of the code, which that 30-second clear can't remove. A code is
+  good for 30 seconds, but turn off those tools' history for AuthDeck if you can. A shortcut or text key says "On Wayland, keys pressed in the deck can't reach
   the app you were in. Use them from a phone, or switch to an X11 session."
 
 ## 2FA codes on the computer
@@ -81,7 +100,10 @@ follows it:
 
 - **No vault yet:** the deck can make one. It shows the recovery phrase once, as a phone does.
   While the phrase is on screen, the deck window is hidden from screenshots and screen sharing on
-  macOS and Windows. Linux has no way to do that.
+  macOS and Windows. On macOS that may not stop every capture tool. On Linux the deck can't block
+  screenshots at all, so it doesn't say "Screenshots are blocked on this screen." there. If the
+  vault locks while the phrase is on screen (see "App lock"), the phrase screen closes. The same
+  goes for typed phrase words, a setup key being entered and a shown env value.
 - **Your vault is on a phone:** the deck can take it over with your recovery phrase, as a new
   phone would. That removes the phone from the vault. Before anything is sent, the deck says so:
 
@@ -102,9 +124,15 @@ The deck is an env set member like a phone. It can create a set (and own it), jo
 with a six-digit check code, or ask to join a teammate's with key words.
 
 `authdeck env run` asks every member device that is connected. The deck stays connected while
-AuthDeck Agent runs, even with its window closed. A request brings the deck window forward and
-posts a notification that opens it. Allow, Deny and "Allow for 15 minutes" work as on a phone. A
-15-minute grant ends when the computer locks or sleeps, as it does today.
+AuthDeck Agent runs, even with its window closed. A request brings the deck window forward without
+taking keyboard focus from the app you are typing in, and posts a notification that opens it. The notification names the set and the computer, never the
+command. Allow, Deny and "Allow for 15 minutes" work as on a phone. A 15-minute grant ends when
+the computer locks or sleeps, as it does today.
+
+A request can pop up under a click or a key press you meant for something else, so it can't be
+approved by accident, in the deck or on a phone. For the first second after a request shows its
+answers, every answer but Deny is dimmed and can't be pressed; then they simply become active.
+Focus starts on the request itself, not a button, so Enter or Space presses nothing.
 
 In the set file, the deck's member line has no device kind (`form=-`), so agents and apps from 0.4
 read the file unchanged.
@@ -114,7 +142,9 @@ read the file unchanged.
 - **Touch ID** on a Mac that has it.
 - **A passcode** everywhere else (6 to 128 characters). Only a salted hash of it is kept, sealed
   like the deck's other secrets. After 5 wrong tries the deck pauses for 30 seconds, then twice as
-  long after each further wrong try, up to an hour. Restarting doesn't end the pause.
+  long after each further wrong try, up to an hour. The pause is kept with the passcode, so
+  quitting AuthDeck Agent doesn't end it. That holds against someone at the deck, not against
+  someone with full use of your account (see below).
 - Windows Hello is not offered yet.
 
 With app lock on, AuthDeck Agent itself refuses to hand the deck any secret except its link key
@@ -130,6 +160,12 @@ instead.
 
 With no Touch ID and no passcode yet, an unlock or the App lock switch opens the sheet that sets a
 deck passcode first. The deck never asks you to set a screen lock in the system settings.
+
+What app lock covers: it stops someone from using the deck window, for example at your desk while
+you are away. It is not a barrier against someone with full use of your unlocked account. They can
+reach the stored keys directly, without the deck, and restoring an older copy of the deck's
+secrets file brings back its older passcode state (an older passcode, app lock off, or no pause).
+So lock your computer when you step away.
 
 ## The notice
 
@@ -154,7 +190,8 @@ setup.
 
 On Linux without a keyring, the deck refuses to set up 2FA or env sets: "This computer has no
 keyring for AuthDeck to keep keys in. Install and unlock GNOME Keyring or KWallet, then try again."
-Keys still work there. The deck counts GNOME Keyring (or another Secret Service keyring) and
+That sentence shows above the setup buttons (Set up a new vault, Restore with recovery phrase, and
+Create set or Make keys on an env request), which stay off. Keys still work there. The deck counts GNOME Keyring (or another Secret Service keyring) and
 KWallet as a keyring; Electron's built-in fallback (`basic_text`) and an unknown store don't count.
 
 ## Threat model
@@ -170,10 +207,16 @@ they guard. This is what changes:
 | Malware running as you, Windows or Linux | Same as above | **Can decrypt the deck's keys directly**: Windows' data protection and Linux keyrings answer any program running as the same user |
 | `authdeck env run` approval | A second device you hold | A click on the same computer. It stops a stolen repo or another computer, not malware on this one |
 | The vault folder on the computer | Encrypted to keys the computer doesn't have | Encrypted to keys the same computer has |
+| The device's link key leaks | Works from anywhere on the network until you unpair the phone | Works only from this computer: the agent refuses the deck's key from any other address. Unpairing the deck and pairing it again makes a new key |
 
 Other limits:
 
-- App lock protects against someone at the keyboard, not against a program running as you.
+- App lock protects against someone at the keyboard, not against a program running as you, or
+  someone with full use of your unlocked account (see "App lock").
+- On Linux the deck can't keep its window out of screenshots or screen sharing. On macOS, content
+  protection may not stop every capture tool.
+- On Linux, a copied 2FA code can land in clipboard history or sync tools (Klipper, GSConnect,
+  KDE Connect), and the 30-second clear can't remove those copies.
 - macOS builds signed ad hoc get a new signature with each update, and the Keychain then asks once
   whether AuthDeck Agent may use "AuthDeck Agent Safe Storage". Builds signed with a stable
   certificate don't ask.
@@ -211,11 +254,16 @@ AuthDeck Agent (Electron main process)
   `'unsafe-inline'` is for styles only (react-native-web writes style tags). No `eval`, no remote
   content.
 - **Reaching the agent.** The deck connects like any device, over the encrypted link, to
-  `127.0.0.1` and the port the bridge reports. Its page sends `Origin: authdeck-deck://app`, which
+  `127.0.0.1` and the port the bridge reports. The agent refuses a device saved as `computer`, or
+  a pairing that claims that form, from any address but loopback, so the deck can't sign in or
+  pair from another computer on the network. Its page sends `Origin: authdeck-deck://app`, which
   the agent accepts as it accepts a `localhost` page. See [the agent's security
   notes](agent.md#the-computer-deck).
 - **Pairing.** The main process opens the agent's pairing and hands the deck the pairing ticket
-  over IPC: the pair URL the QR code would carry, and the PIN. The deck pairs by the URL (which
+  over IPC: the pair URL the QR code would carry, and the PIN. It hands one over only when a
+  person asked to pair (Open Deck while the deck isn't paired, Use this computer as a deck, or a
+  confirmed "Pair this deck with AuthDeck Agent again?" dialog); otherwise it refuses with
+  `not-armed`. Before it pairs, the deck makes a new link key. The deck pairs by the URL (which
   proves the computer's key and carries a 32-byte one-time secret) and falls back to the PIN only
   if that fails for a reason other than a refusal. Both are the normal pairing flows. The URL comes
   first because PIN pairing pauses for up to an hour after wrong guesses from anyone on the
@@ -224,8 +272,14 @@ AuthDeck Agent (Electron main process)
   device. The deck pairs with `form: 'computer'`.
 - **Secrets.** One file, `<AUTHDECK_HOME>/deck/secrets.bin`, sealed with
   `safeStorage.encryptStringAsync` and written atomically. Names follow expo-secure-store's rules,
-  so the app's existing names work unchanged. App lock's state is `lock.bin` next to it, sealed
-  the same way.
+  so the app's existing names work unchanged. App lock's state (on or off, the passcode's
+  hash, wrong tries, the pause) is in the same sealed record, so it can't be deleted or put back
+  apart from the secrets it guards. Putting back a whole older copy of the file brings back its
+  older state; that is a known limit (see "App lock"). A damaged record fails closed: the deck
+  can't read any key, so it shows a screen that says its storage is damaged, with a **Reset deck**
+  button. The deck's row in the agent window has a **Reset deck** button too. Both ask in a system
+  dialog first; resetting forgets the deck's 2FA vault, env set keys and settings on this computer
+  and unpairs it. Your 2FA codes come back with the recovery phrase.
 - **Files.** `<AUTHDECK_HOME>/deck/files/`, folder 0700 and files 0600, atomic writes with fsync.
   The vault's local copy and env set copies live here; neither holds anything readable without
   the keys.
@@ -248,7 +302,8 @@ AuthDeck Agent (Electron main process)
 | Open Deck (tray menu) | `desktop/src/main/tray.ts` | `showDeck()`: creates or shows the deck window |
 | Use this computer as a deck (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck()` |
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
-| Automatic pairing | deck pairing view | `deck:agent.pairingTicket`, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |
+| Pairing when the deck opens | deck pairing view | `deck:agent.pairingTicket` (refused with `not-armed` unless a person asked), a new link key, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |
+| Pair again (after an unpairing) | deck pairing view | `deck:agent.askToPairAgain` (native dialog); only on yes, the pairing above |
 | Deck keys | deck | agent `run`; focus return first for shortcut and text steps |
 | 2FA key | deck | vault unlock, then `run` text with `secret: true`; where focus can't return (`FocusInfo.supported` false, or the agent answers `unsupported`), `deck:clipboard.writeSecret` with a 30-second clear |
 | Unlock with Touch ID or passcode | vault and env sheets | `deck:lock.confirm` |
@@ -257,9 +312,13 @@ AuthDeck Agent (Electron main process)
 | Auto-lock | deck | 5 minutes without use, 1 minute hidden (page visibility and `deck:event.visibility`), then the vault locks and calls `deck:lock.relock` |
 | Notice, no-keyring refusal, passcode before setup | deck vault intro, env create and join | `deck:secrets.protection`, `deck:lock.state`, the passcode sheet |
 | Make or restore a vault | deck vault screens | the app's vault engine over `deck:secrets.*` and `deck:files.*` |
-| Recovery phrase screen | deck | `deck:window.protectContent`, which calls `BrowserWindow.setContentProtection` |
+| Recovery phrase screen | deck | `deck:window.protectContent`, which calls `BrowserWindow.setContentProtection`; not called on Linux, where it answers false |
+| Secret surfaces close on lock | deck and phone | the vault engine's `lock()` announces it (`auth/vaultLocked.ts`); the recovery phrase, restore, add account and env set sheets close |
 | No keyring refusal | deck vault and env setup | `deck:secrets.protection` (`safeStorage.getSelectedStorageBackend()`) |
-| Env request | deck | `deck:window.requestAttention`: shows and focuses the window, and posts a notification |
+| Env request | deck | `deck:window.requestAttention`: brings the window forward without taking focus (`showInactive`), and posts a notification naming the set and computer, whose click shows and focuses the deck; main writes the notification's text, so no command line reaches it |
+| Env request answers | deck and phone | Allow, Allow for 15 minutes and the other approvals off for 1 second (`APPROVE_WAIT_MS`); focus on a neutral element |
+| Damaged storage screen, Reset deck | deck (whole window) | any `deck:secrets.*` or `deck:files.*` call rejecting with `storage-failed`; Reset deck calls `deck:deck.askToReset` (system dialog), then main resets and reloads the window |
+| Reset deck (agent window) | the deck's device row | the same reset, after the same dialog |
 | Deck backup export and import | deck settings | the deck session's downloads, through a save dialog; Electron's open dialog |
 
 ## How we checked it

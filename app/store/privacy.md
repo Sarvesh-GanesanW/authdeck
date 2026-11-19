@@ -42,7 +42,7 @@ The computer deck is the AuthDeck app in a window of AuthDeck Agent, for using A
 - an encrypted copy of your 2FA vault, and a copy of each env set it is a member of, with values encrypted
 - if you set an app lock passcode, a salted hash of it (never the passcode itself) and a count of wrong tries, sealed the same way
 
-All of this stays on your computer, in your AuthDeck folder and AuthDeck Agent's own folder. None of it is sent to us or to anyone else; the deck talks only to the agent on the same computer. Anyone who can sign in as you on the computer, and on Windows and Linux any program running as you, may be able to read the deck's keys. A phone or tablet keeps them apart from the computer.
+All of this stays on your computer, in your AuthDeck folder and AuthDeck Agent's own folder. None of it is sent to us or to anyone else; the deck talks only to the agent on the same computer. Anyone who can sign in as you on the computer, and on Windows and Linux any program running as you, may be able to read the deck's keys. The deck's app lock stops someone using the deck window, not someone with full use of your unlocked account. A phone or tablet keeps the keys apart from the computer.
 
 ## Env sets
 
@@ -83,7 +83,7 @@ On the computer deck, app lock uses Touch ID on a Mac that has it; macOS does th
 
 ## Screenshots and clipboard
 
-AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output, and, on the computer deck under Linux with Wayland, when you press a 2FA key: the code is copied for you to paste, because the deck can't type it there. The computer deck hides its window from screenshots and screen sharing while your recovery phrase or an env set value is on screen, on macOS and Windows.
+AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output, and, on the computer deck under Linux with Wayland, when you press a 2FA key: the code is copied for you to paste, because the deck can't type it there. The computer deck hides its window from screenshots and screen sharing while your recovery phrase or an env set value is on screen, on macOS and Windows; on macOS this may not stop every capture tool, and on Linux the deck can't do it at all. On Linux, a 2FA code the deck copies can also be kept by clipboard history or sync tools you run (such as Klipper, GSConnect or KDE Connect); AuthDeck's 30-second clear can't remove those copies, and AuthDeck never sends them anywhere.
 
 ## Local network (iOS)
 

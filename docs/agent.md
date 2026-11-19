@@ -44,7 +44,9 @@ them, and shows what each key press did. On macOS and Windows you can also pick 
 run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
 No phone? Choose Open Deck in the menu bar or tray menu, or Use this computer as a deck in the
-window. That opens the computer deck, a window with your keys that pairs with the agent by itself.
+window. That opens the computer deck, a window with your keys that pairs with the agent when you
+open it. Once you unpair it, it pairs again only after you confirm "Pair this deck with AuthDeck
+Agent again?".
 Keys you click there act on the app you were in before. It can also hold your 2FA codes and answer
 env set requests. [The computer deck](computer-deck.md) explains how, and what it costs in safety.
 
@@ -226,6 +228,11 @@ The computer deck is the app's web build running in a window of AuthDeck Agent
   it works on each system is in [computer-deck.md](computer-deck.md#keys-act-on-the-app-you-were-in)).
   It never changes what a device may do. A phone that claims `computer` gets nothing more than that
   check before its keys.
+- **Loopback only for the deck.** A device saved as `computer`, or a pairing that claims that
+  form, is refused unless the connection's own remote address is loopback: "The computer deck can
+  only connect from the computer it runs on." The deck's link key sits on this computer, so a copy
+  of it works only from this computer, never from the network. Unpairing the deck and pairing it
+  again gives it a new key.
 
 ## What each action does
 

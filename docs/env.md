@@ -863,17 +863,22 @@ teammate's with key words. It runs the same env engine, with these differences:
 - **Its member line has no device kind** (`form=-`), since agents and apps from 0.4 refuse a file
   that names any form other than phone or tablet.
 - **It answers with its window closed.** It stays connected while AuthDeck Agent runs. A request
-  brings the deck window forward and posts a notification that opens it. Allow, Deny and "Allow
-  for 15 minutes" work as on a phone, and so do grants: they end when the computer locks or
-  sleeps, as in "Grants".
+  brings the deck window forward and posts a notification that opens it; the notification names
+  the set and the computer, never the command. Allow, Deny and "Allow for 15 minutes" work as on a
+  phone, and so do grants: they end when the computer locks or sleeps, as in "Grants". On the deck
+  and on a phone, every answer but Deny stays off for the first second a request shows its
+  answers, and focus starts on the request rather than a button, so a stray click, Enter or Space
+  can't approve it.
 - **Confirmation** is the deck's app lock: Touch ID on a Mac that has it, otherwise the deck's
   passcode. Windows Hello is not offered yet.
 - **Storage.** The env identity and each set's data keys are sealed with Electron's `safeStorage`
   in `<AUTHDECK_HOME>/deck/secrets.bin` (the Keychain on macOS, Windows' data protection, or a
   Linux keyring). Set copies are files in `<AUTHDECK_HOME>/deck/files/`, still encrypted. On Linux
-  without a keyring, the deck refuses to create or join a set.
+  without a keyring, the deck refuses to create or join a set: the request sheet shows why above
+  its answers, and only Deny can be pressed.
 - **Sheets that show or take a value** hide the deck window from screenshots and screen sharing on
-  macOS and Windows. Linux has no such control.
+  macOS and Windows; on macOS that may not stop every capture tool. Linux has no such control, and
+  the deck doesn't claim one there. They close when the vault locks, on the deck and on a phone.
 
 ## Threat model and limits
 
