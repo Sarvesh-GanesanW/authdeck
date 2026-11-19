@@ -10,7 +10,20 @@ import { LinkError, LinkRefusal } from '../link/errors';
 import { PinPairingClient, SessionClient, type PairRequest } from '../link/handshakes';
 import type { LinkKeyPair } from '../link/keys';
 import { MAX_NOISE_MESSAGE } from '../link/noise';
-import { type AgentInfo, type EnvEventMessage, type EnvMethod, type EnvMethods, type ErrorCode, type EventMessage, type Method, type Methods, WS_PATH } from '../protocol';
+import {
+  type AgentInfo,
+  type EnvEventMessage,
+  type EnvMethod,
+  type EnvMethods,
+  type ErrorCode,
+  type EventMessage,
+  type FileEventMessage,
+  type FileMethod,
+  type FileMethods,
+  type Method,
+  type Methods,
+  WS_PATH,
+} from '../protocol';
 import { connectCanary, HeldHostError } from '../state/connectCanary';
 import { BrowserSocket } from './browserSocket';
 import { linkRandom } from './linkIdentity';
@@ -313,9 +326,12 @@ function closeQuietly(ws: FrameSocket): void {
   }
 }
 
-/** Every method a session sends: protocol 2's, and the env sets extension's (only to an agent listing ENV_FEATURE). */
-export type SessionMethods = Methods & EnvMethods;
-export type SessionMethod = Method | EnvMethod;
+/**
+ * Every method a session sends: protocol 2's, the env sets extension's (only to an agent listing
+ * ENV_FEATURE) and file transfer's (only to an agent listing FILE_TRANSFER_FEATURE).
+ */
+export type SessionMethods = Methods & EnvMethods & FileMethods;
+export type SessionMethod = Method | EnvMethod | FileMethod;
 
 /**
  * Env events from every session, for the env engine. connection.ts forwards only protocol 2
@@ -330,6 +346,18 @@ export function onEnvEvent(listener: EnvEventListener): () => void {
   envEventListeners.add(listener);
   return () => {
     envEventListeners.delete(listener);
+  };
+}
+
+/** File transfer events from every session, for the transfer controller (src/transfer). */
+type FileEventListener = (msg: FileEventMessage, session: AgentSession) => void;
+const fileEventListeners = new Set<FileEventListener>();
+
+/** Subscribes to file transfer events; returns the unsubscribe function. */
+export function onFileEvent(listener: FileEventListener): () => void {
+  fileEventListeners.add(listener);
+  return () => {
+    fileEventListeners.delete(listener);
   };
 }
 
@@ -436,6 +464,9 @@ export class AgentSession {
         return;
       case 'env-event':
         envEventListeners.forEach((listener) => listener(read.message, this));
+        return;
+      case 'file-event':
+        fileEventListeners.forEach((listener) => listener(read.message, this));
         return;
       case 'response': {
         const msg = read.message;
