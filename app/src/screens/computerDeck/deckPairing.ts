@@ -31,7 +31,7 @@ export const AGENT_NOT_RUNNING: DeckPairProblem = {
 /** No one asked AuthDeck Agent to pair a deck, so it gave no ticket. */
 export const PAIRING_NOT_ASKED: DeckPairProblem = {
   title: "AuthDeck Agent didn't hand the deck a pairing code, because no one asked it to pair.",
-  detail: "Choose Open Deck in AuthDeck Agent's menu, or Use this computer as a deck in the AuthDeck Agent window, then try again.",
+  detail: "Open the deck from AuthDeck Agent's menu or from the AuthDeck Agent window, then try again.",
 };
 const AGENT_UNREACHABLE: DeckPairProblem = {
   title: "The deck couldn't reach the agent in AuthDeck Agent.",
