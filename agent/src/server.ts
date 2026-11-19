@@ -37,6 +37,7 @@ import {
   type Events,
   type HelloResponse,
   type Method,
+  type DeviceForm,
   type Platform,
   type ProtocolError,
   type Response,
@@ -276,6 +277,15 @@ export function isLoopbackOrigin(origin: string): boolean {
  */
 export function isAllowedPageOrigin(origin: string): boolean {
   return origin === COMPUTER_DECK_ORIGIN || isLoopbackOrigin(origin);
+}
+
+/**
+ * A socket peer on this computer: 127.0.0.0/8, ::1, or 127.x mapped into IPv6. Takes the socket's
+ * own remote address, never a header.
+ */
+export function isLoopbackAddress(address: string): boolean {
+  const v4 = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address;
+  return address === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4);
 }
 
 /** PIN runs one address left without a guess, and the pause they earned. */
@@ -610,10 +620,15 @@ export class AgentServer {
       session: (linkKey) =>
         asRefusal(() => {
           const device = pairing.session(linkKey);
+          this.refuseDeckFromNetwork(session, device.form, 'sign-in');
           this.keyProven(session, toBase64Url(linkKey));
           return device;
         }),
-      pairWithSecret: (linkKey, request, secret) => asRefusal(() => pairing.pairWithSecret(linkKey, request, secret)),
+      pairWithSecret: (linkKey, request, secret) =>
+        asRefusal(() => {
+          this.refuseDeckFromNetwork(session, request.form, 'pairing');
+          return pairing.pairWithSecret(linkKey, request, secret);
+        }),
       beginPin: () =>
         asRefusal(() => {
           this.checkPinPause(session.address);
@@ -624,7 +639,11 @@ export class AgentServer {
           );
           return pin;
         }),
-      pairWithPin: (linkKey, request) => asRefusal(() => pairing.pairWithPin(linkKey, request)),
+      pairWithPin: (linkKey, request) =>
+        asRefusal(() => {
+          this.refuseDeckFromNetwork(session, request.form, 'pairing');
+          return pairing.pairWithPin(linkKey, request);
+        }),
       endPin: (end) => {
         this.clearPinGuessTimer(session);
         if (end === 'wrong-pin') log(`[${timestamp()}] a device tried a wrong PIN`);
@@ -637,6 +656,16 @@ export class AgentServer {
         }
       },
     };
+  }
+
+  /**
+   * A device paired (or pairing) as the computer deck signs in from loopback only: its key sits on
+   * this computer, and a copy of it must not work from the network. Phones and tablets pass.
+   */
+  private refuseDeckFromNetwork(session: Session, form: DeviceForm | undefined, attempt: 'sign-in' | 'pairing'): void {
+    if (form !== 'computer' || isLoopbackAddress(session.address)) return;
+    this.deps.log(`[${timestamp()}] refused a computer deck ${attempt} from ${printableName(session.address)}: the deck connects from this computer only`);
+    throw new AgentError('unauthorized', 'The computer deck can only connect from the computer it runs on.', 'Open the deck from AuthDeck Agent on this computer.');
   }
 
   private checkPinPause(address: string): void {
