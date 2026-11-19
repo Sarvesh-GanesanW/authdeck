@@ -964,8 +964,13 @@ these differences:
   and on macOS and Windows when the screen locks. The vault locks itself after 5 minutes without
   use in the deck, after 1 minute while the deck window is hidden or minimized, and at once when
   the computer locks or sleeps; locking it ends the main process's unlock too. Locking the vault
-  also closes every surface showing a secret, on the deck and on a phone: the recovery phrase,
-  typed phrase words, a setup key being entered, and env set values.
+  also hides every secret on screen, on the deck and on a phone. A new recovery phrase being shown
+  or checked is covered, not closed: the sheet says "The vault locked. Unlock to see your recovery
+  phrase again." with an **Unlock** button, and after unlocking the same words and step come
+  back, so leaving the app to save the phrase doesn't lose it. The words are kept with the
+  engine's recovery flow and handed out only while the vault is open; closing the covered sheet
+  ends the flow. Sheets with typed phrase words, a setup key being entered, or env set values
+  close.
 - **Secure sheets.** While a `SecureSheet` is open, the deck window is hidden from screenshots and
   screen sharing (`setContentProtection`) on macOS and Windows; on macOS that may not stop every
   capture tool. Linux has no such control, so there the deck draws secure sheets as a browser

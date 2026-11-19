@@ -44,8 +44,9 @@ Closing the deck window hides it; the deck keeps running while AuthDeck Agent do
 
 The deck pairs only when you asked for it. If the deck asks to pair at any other time, AuthDeck
 Agent hands it nothing, and the deck says: "AuthDeck Agent didn't hand the deck a pairing code,
-because no one asked it to pair. Choose Open Deck in AuthDeck Agent's menu, or Use this computer as
-a deck in the AuthDeck Agent window, then try again." with a **Try again** button.
+because no one asked it to pair. Open the deck from AuthDeck Agent's menu or from the AuthDeck
+Agent window, then try again." with a **Try again** button. (The menu item is "Open Deck" on macOS
+and "Open deck" elsewhere.)
 
 ### Unpairing and pairing again
 
@@ -102,8 +103,9 @@ follows it:
   While the phrase is on screen, the deck window is hidden from screenshots and screen sharing on
   macOS and Windows. On macOS that may not stop every capture tool. On Linux the deck can't block
   screenshots at all, so it doesn't say "Screenshots are blocked on this screen." there. If the
-  vault locks while the phrase is on screen (see "App lock"), the phrase screen closes. The same
-  goes for typed phrase words, a setup key being entered and a shown env value.
+  vault locks while the phrase is on screen (see "App lock"), the words are covered until you
+  unlock, then the same phrase comes back at the same step. Typed phrase words, a setup key being
+  entered and a shown env value close instead.
 - **Your vault is on a phone:** the deck can take it over with your recovery phrase, as a new
   phone would. That removes the phone from the vault. Before anything is sent, the deck says so:
 
@@ -313,7 +315,7 @@ AuthDeck Agent (Electron main process)
 | Notice, no-keyring refusal, passcode before setup | deck vault intro, env create and join | `deck:secrets.protection`, `deck:lock.state`, the passcode sheet |
 | Make or restore a vault | deck vault screens | the app's vault engine over `deck:secrets.*` and `deck:files.*` |
 | Recovery phrase screen | deck | `deck:window.protectContent`, which calls `BrowserWindow.setContentProtection`; not called on Linux, where it answers false |
-| Secret surfaces close on lock | deck and phone | the vault engine's `lock()` announces it (`auth/vaultLocked.ts`); the recovery phrase, restore, add account and env set sheets close |
+| Secret surfaces close on lock | deck and phone | the vault engine's `lock()` announces it (`auth/vaultLocked.ts`); restore, add account and env set sheets close; a recovery phrase is covered until an unlock |
 | No keyring refusal | deck vault and env setup | `deck:secrets.protection` (`safeStorage.getSelectedStorageBackend()`) |
 | Env request | deck | `deck:window.requestAttention`: brings the window forward without taking focus (`showInactive`), and posts a notification naming the set and computer, whose click shows and focuses the deck; main writes the notification's text, so no command line reaches it |
 | Env request answers | deck and phone | Allow, Allow for 15 minutes and the other approvals off for 1 second (`APPROVE_WAIT_MS`); focus on a neutral element |
