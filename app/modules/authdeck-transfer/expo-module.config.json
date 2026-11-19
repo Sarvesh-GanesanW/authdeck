@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AuthdeckTransferModule"]
+  },
+  "android": {
+    "modules": ["dev.authdeck.transfer.AuthdeckTransferModule"]
+  }
+}

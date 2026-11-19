@@ -1,0 +1,10 @@
+{
+  "name": "authdeck-transfer",
+  "version": "0.1.0",
+  "license": "FSL-1.1-MIT",
+  "description": "Native file transfer to and from AuthDeck Agent over pinned HTTPS, in parallel chunks with resume",
+  "main": "index.ts",
+  "author": "AuthDeck",
+  "homepage": "https://github.com/Sarvesh-GanesanW/authdeck",
+  "private": true
+}
