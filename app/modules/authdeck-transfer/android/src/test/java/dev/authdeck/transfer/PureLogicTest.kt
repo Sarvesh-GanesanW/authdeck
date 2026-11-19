@@ -86,6 +86,12 @@ class RetryPolicyTest {
     assertEquals(FailureVerdict.Retry, verdict(503, "http_503"))
   }
 
+  @Test fun `a redirect is an unexpected status and ends the transfer`() {
+    for (status in listOf(301, 302, 303, 307, 308)) {
+      assertEquals(FailureVerdict.Fatal(TransferErrorCode.INTERNAL), verdictFor(AgentRefusal(status, "http_$status")))
+    }
+  }
+
   @Test fun `network errors retry but a pin failure and an unreadable source do not`() {
     assertEquals(FailureVerdict.Retry, verdictFor(java.net.SocketException("reset")))
     val pinFailure = javax.net.ssl.SSLHandshakeException("handshake").apply { initCause(java.security.cert.CertificateException("pin")) }

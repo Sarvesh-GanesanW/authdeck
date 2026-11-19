@@ -8,6 +8,7 @@ import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -207,6 +208,39 @@ class TransferRunnerTest {
     val stopped = runCatching { slow.upload(ByteArraySource(content)) }.exceptionOrNull()
     assertTrue(stopped is RunStopped)
     assertTrue("stopped within 5 s", System.nanoTime() - started < 5_000_000_000L)
+  }
+
+  @Test fun `a redirect is not followed and ends the transfer`() {
+    val agent = agent()
+    agent.redirectEverything = true
+    val failure = failureOf { runner(transfer(agent, Direction.UPLOAD)).upload(ByteArraySource(content)) }
+    assertEquals(TransferErrorCode.INTERNAL, failure.code)
+    assertEquals("the redirect target was never requested", 1, agent.requests.get())
+    assertEquals(302, (failure.cause as AgentRefusal).status)
+  }
+
+  @Test fun `the client never follows redirects, plain or TLS`() {
+    val client = pinnedClient(AgentAddress("127.0.0.1", 1, "a".repeat(64)), 1)
+    assertFalse(client.followRedirects)
+    assertFalse(client.followSslRedirects)
+  }
+
+  @Test fun `an error body past 64 KiB is not read and fails the request`() {
+    val agent = agent()
+    agent.errorBodyBytes = 1024 * 1024
+    val api = AgentApi(pinnedClient(agent.address, 1), agent.address, agent.transferId)
+    val refusal = runCatching { api.status(FakeAgent.FIRST_TOKEN) }.exceptionOrNull() as AgentRefusal
+    assertEquals(400, refusal.status)
+    assertEquals(REPLY_TOO_LARGE, refusal.code)
+    assertEquals(FailureVerdict.Fatal(TransferErrorCode.INTERNAL), verdictFor(refusal))
+  }
+
+  @Test fun `an error body at the 64 KiB limit is still read`() {
+    val agent = agent()
+    agent.errorBodyBytes = MAX_ERROR_BODY_BYTES.toInt()
+    val api = AgentApi(pinnedClient(agent.address, 1), agent.address, agent.transferId)
+    val refusal = runCatching { api.status(FakeAgent.FIRST_TOKEN) }.exceptionOrNull() as AgentRefusal
+    assertEquals("not JSON, so the status stands in for the code", "http_400", refusal.code)
   }
 
   @Test fun `an empty file uploads with an empty manifest`() {

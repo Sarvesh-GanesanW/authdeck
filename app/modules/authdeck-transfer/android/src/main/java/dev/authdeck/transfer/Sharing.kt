@@ -2,6 +2,7 @@ package dev.authdeck.transfer
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -13,6 +14,20 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlin.concurrent.thread
+
+private const val TAG = "AuthdeckTransfer"
+
+/**
+ * Whether a shared URI may be read: only a `content://` URI another app serves. The share screen
+ * is exported, so any app can hand it a URI; reading a `file://` one, or one from AuthDeck's own
+ * providers, would read AuthDeck's private files with AuthDeck's rights and send them to the
+ * computer. [providerPackage] names the package serving an authority (null when none does: then
+ * nothing can be opened, and it is not ours either).
+ */
+fun isReadableShare(scheme: String?, authority: String?, ownPackage: String, providerPackage: (String) -> String?): Boolean {
+  if (!ContentResolver.SCHEME_CONTENT.equals(scheme, ignoreCase = true) || authority.isNullOrEmpty()) return false
+  return providerPackage(authority) != ownPackage
+}
 
 /** A file another app shared to AuthDeck: the contract's `SharedItem`. */
 data class SharedItem(val uri: String, val name: String, val size: Long, val mimeType: String?)
@@ -27,17 +42,26 @@ data class SharedItem(val uri: String, val name: String, val size: Long, val mim
  */
 class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> Unit) {
   private val resolver = context.contentResolver
+  private val packageManager = context.packageManager
+  private val ownPackage = context.packageName
   private val stagingDir = File(context.cacheDir, "authdeck-shared")
   private val waiting = mutableListOf<SharedItem>()
 
   @Synchronized
   fun take(): List<SharedItem> = waiting.toList().also { waiting.clear() }
 
-  /** Describes [uris] and queues them; a pipe-backed one is copied first, off the calling thread. */
+  /** The [uris] that may be read: `content://` ones other apps serve (see [isReadableShare]). */
+  fun readable(uris: List<Uri>): List<Uri> = uris.filter { uri ->
+    isReadableShare(uri.scheme, uri.authority, ownPackage) { packageManager.resolveContentProvider(it, 0)?.packageName }
+      .also { readable -> if (!readable) Log.w(TAG, "refused a shared item that is not another app's content") }
+  }
+
+  /** Describes the readable [uris] and queues them; a pipe-backed one is copied first, off the calling thread. */
   fun receive(uris: List<Uri>) {
-    if (uris.isEmpty()) return
+    val accepted = readable(uris)
+    if (accepted.isEmpty()) return
     thread(name = "authdeck-share") {
-      val items = uris.mapNotNull(::describe)
+      val items = accepted.mapNotNull(::describe)
       if (items.isEmpty()) return@thread
       synchronized(this) { waiting += items }
       onShared(items)
@@ -51,7 +75,7 @@ class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> 
       if (size >= 0) SharedItem(uri.toString(), name, size, resolver.getType(uri)) else stage(uri, name)
     } catch (unreadable: Exception) {
       // Only the class: the message may carry the URI.
-      Log.w("AuthdeckTransfer", "a shared item could not be read: ${unreadable.javaClass.name}")
+      Log.w(TAG, "a shared item could not be read: ${unreadable.javaClass.name}")
       null
     }
 
@@ -88,8 +112,10 @@ class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> 
 class ShareReceiverActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    val uris = sharedUris(intent)
-    TransferManager.get(this).sharedInbox.receive(uris)
+    val inbox = TransferManager.get(this).sharedInbox
+    // Only readable URIs are passed on with a read grant, too.
+    val uris = inbox.readable(sharedUris(intent))
+    inbox.receive(uris)
     openApp(uris)
     finish()
   }

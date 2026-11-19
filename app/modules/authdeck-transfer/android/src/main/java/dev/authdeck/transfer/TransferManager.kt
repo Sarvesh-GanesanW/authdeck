@@ -50,13 +50,15 @@ private class ActiveRun(val stop: StopSignal)
 /**
  * Owns every transfer in the process: the stored state, the tokens (memory only), the runs, and
  * the events. The module, the background job, the notification buttons and the share screen all
- * go through the one instance from [get].
+ * go through the one instance from [get]. [freeBytes] reads the free space where downloads land
+ * (the saver's, unless a test says otherwise).
  */
 class TransferManager internal constructor(
   private val context: Context,
   private val store: TransferStore,
   private val background: BackgroundRunner,
   private val grants: SourceGrants = SourceGrants(ContentResolverGrants(context.contentResolver)),
+  freeBytes: (() -> Long)? = null,
 ) {
   @Volatile var events: TransferEvents? = null
 
@@ -68,6 +70,7 @@ class TransferManager internal constructor(
   private val notifiedAt = ConcurrentHashMap<String, Long>()
   private val uploads = UploadSources(context)
   private val saver = DownloadSaver(context)
+  private val space = DownloadSpace(freeBytes ?: saver::freeBytes)
   private val notifications = TransferNotifications(context)
 
   fun storedTransfer(transferId: String): StoredTransfer? = store.get(transferId)
@@ -94,7 +97,7 @@ class TransferManager internal constructor(
     if (runs.containsKey(transferId)) {
       store.update(transferId) { it.copy(state = TransferState.RUNNING) }
     } else if (transfer.state == TransferState.WAITING_TOKEN) {
-      schedule(transfer, revertTo = TransferState.WAITING_TOKEN)
+      admitIfDownload(transfer) { schedule(transfer, revertTo = TransferState.WAITING_TOKEN) }
     }
   }
 
@@ -123,13 +126,24 @@ class TransferManager internal constructor(
       return
     }
     if (!gateFor(transferId).hasToken) {
-      store.update(transferId) { it.copy(state = TransferState.WAITING_TOKEN) }
-      events?.needsToken(transferId)
+      admitIfDownload(transfer) {
+        store.update(transferId) { it.copy(state = TransferState.WAITING_TOKEN) }
+        events?.needsToken(transferId)
+      }
       return
     }
     if (transfer.state == TransferState.RUNNING && background.isScheduled(transferId)) return
-    schedule(transfer.copy(error = null), revertTo = if (transfer.state == TransferState.RUNNING) TransferState.PAUSED else transfer.state)
+    admitIfDownload(transfer) {
+      schedule(transfer.copy(error = null), revertTo = if (transfer.state == TransferState.RUNNING) TransferState.PAUSED else transfer.state)
+    }
   }
+
+  /**
+   * Runs [register], which makes [transfer] an open download, only if the phone has room for it
+   * and every other open download (see [DownloadSpace]). Uploads write nothing here.
+   */
+  private fun <T> admitIfDownload(transfer: StoredTransfer, register: () -> T): T =
+    if (transfer.direction == Direction.DOWNLOAD) space.admit(transfer, store::all, register) else register()
 
   fun cancel(transferId: String) {
     val transfer = requireKnown(transferId)
@@ -240,12 +254,14 @@ class TransferManager internal constructor(
       state = TransferState.RUNNING,
       sourceUri = request.sourceUri,
     )
-    when (request.direction) {
-      Direction.UPLOAD -> checkUploadSource(request)
-      Direction.DOWNLOAD -> saver.checkFreeSpace(request.size)
-    }
-    gateFor(request.transferId).provide(request.token)
-    val saved = store.put(transfer.copy(holdsReadGrant = grants.keep(request.sourceUri)))
+    if (request.direction == Direction.UPLOAD) checkUploadSource(request)
+    admitIfDownload(transfer) { register(transfer, request.token) }
+  }
+
+  /** Saves a new transfer and schedules its run; on a refusal nothing of it is left. */
+  private fun register(transfer: StoredTransfer, token: String) {
+    gateFor(transfer.transferId).provide(token)
+    val saved = store.put(transfer.copy(holdsReadGrant = grants.keep(transfer.sourceUri)))
     try {
       background.schedule(saved)
     } catch (refused: TransferFailure) {

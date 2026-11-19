@@ -6,7 +6,7 @@
 # Needs: a booted emulator (start it headless: -no-window -no-audio -no-boot-anim), and the test
 # APK built from a prebuilt app: (cd app/android && ./gradlew :authdeck-transfer:assembleDebugAndroidTest).
 # Every adb call names the serial, so a phone plugged in is never touched. The harness listens on
-# 127.0.0.1 only, on 47700 and 47701 unless HARNESS_PORT and HARNESS_CONTROL_PORT (47700-47749) say otherwise.
+# 127.0.0.1 only, on 47700 and 47701 unless HARNESS_PORT and HARNESS_CONTROL_PORT (47700-47789) say otherwise.
 set -euo pipefail
 
 SERIAL="${1:?Pass the emulator serial, for example emulator-5580}"
@@ -40,7 +40,7 @@ adb_ shell wm dismiss-keyguard
 
 status=0
 echo "== suite"
-adb_ shell am instrument -w -r -e harness "$HARNESS_URL" -e class dev.authdeck.transfer.TransferInstrumentedTest "$RUNNER" | tee "$SCRATCH/suite.txt" | grep -E "stream=|INSTRUMENTATION_CODE|OK \(|FAILURES|Tests run|shortMsg|test=" || true
+adb_ shell am instrument -w -r -e harness "$HARNESS_URL" -e class dev.authdeck.transfer.TransferInstrumentedTest,dev.authdeck.transfer.DownloadSpaceInstrumentedTest "$RUNNER" | tee "$SCRATCH/suite.txt" | grep -E "stream=|INSTRUMENTATION_CODE|OK \(|FAILURES|Tests run|shortMsg|test=" || true
 grep -q "OK (" "$SCRATCH/suite.txt" || status=1
 
 echo "== resume after kill, step 1 (the process kills itself mid-upload)"

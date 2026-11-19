@@ -17,9 +17,6 @@ import java.io.FileNotFoundException
 /** Where a finished download ended up. */
 data class SavedFile(val uri: String, val name: String)
 
-/** Keep this much free on the phone beyond the file itself, like the agent's reserve. */
-private const val FREE_SPACE_RESERVE = 256L * 1024 * 1024
-
 private const val FOLDER = "AuthDeck"
 
 /**
@@ -32,16 +29,8 @@ private const val FOLDER = "AuthDeck"
 class DownloadSaver(private val context: Context) {
   private val resolver: ContentResolver = context.contentResolver
 
-  /** Fails with `insufficient_space` unless the phone has room for [size] bytes plus a reserve. */
-  fun checkFreeSpace(size: Long) {
-    val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
-    if (free < size + FREE_SPACE_RESERVE) {
-      throw TransferFailure(
-        TransferErrorCode.INSUFFICIENT_SPACE,
-        "The phone needs ${mib(size + FREE_SPACE_RESERVE)} MB free for this file and has ${mib(free)} MB. Free some space and try again.",
-      )
-    }
-  }
+  /** Bytes free where downloads land; [DownloadSpace] decides whether a download fits. */
+  fun freeBytes(): Long = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 
   /** Creates the hidden item the chunks are written into and returns its URI. */
   fun createPending(transferId: String, name: String): String =
@@ -128,6 +117,4 @@ class DownloadSaver(private val context: Context) {
 
   private fun mimeTypeFor(name: String): String? =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-
-  private fun mib(bytes: Long): Long = bytes / (1024 * 1024)
 }

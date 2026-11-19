@@ -50,6 +50,7 @@ private const val HTTP_NOT_FOUND = 404
 private const val HTTP_CONFLICT = 409
 private const val HTTP_INSUFFICIENT_STORAGE = 507
 private const val HTTP_SERVER_ERROR = 500
+private val HTTP_REDIRECTS = 300..399
 
 fun verdictFor(refusal: AgentRefusal): FailureVerdict = when {
   refusal.status == HTTP_UNAUTHORIZED -> FailureVerdict.NeedsToken
@@ -60,6 +61,8 @@ fun verdictFor(refusal: AgentRefusal): FailureVerdict = when {
     if (refusal.code == "disk_full") TransferErrorCode.DISK_FULL else TransferErrorCode.INSUFFICIENT_SPACE,
   )
   refusal.status >= HTTP_SERVER_ERROR -> FailureVerdict.Retry
+  // The agent never redirects; one is unexpected, like the 4xx below, and is not followed.
+  refusal.status in HTTP_REDIRECTS -> FailureVerdict.Fatal(TransferErrorCode.INTERNAL)
   // 400, 405, 411, 416: this client asked for something the protocol does not allow.
   else -> FailureVerdict.Fatal(TransferErrorCode.INTERNAL)
 }

@@ -70,6 +70,7 @@ data class AgentAddress(val host: String, val port: Int, val spkiSha256Hex: Stri
  * An OkHttp client that speaks only TLS 1.3 over HTTP/1.1 to the pinned agent, with at most
  * [maxConnections] sockets. The agent is dialled by IP address, which its certificate does not
  * name, so the host check is "the address we were told to dial"; the pin proves who answers.
+ * Redirects are never followed.
  * [socketFactory] binds sockets to the job's network when the system gave one.
  */
 fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: SocketFactory? = null): OkHttpClient {
@@ -87,6 +88,10 @@ fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: Sock
     .writeTimeout(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     // Chunk bodies hash as they stream, so a silent replay would hash twice: retries are ours.
     .retryOnConnectionFailure(false)
+    // The pin covers the agent's address only: a redirect could send the bearer token elsewhere.
+    // A 3xx comes back as the reply and fails the request (see verdictFor).
+    .followRedirects(false)
+    .followSslRedirects(false)
   socketFactory?.let { builder.socketFactory(it) }
   return builder.build()
 }

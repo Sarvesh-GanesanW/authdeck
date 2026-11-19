@@ -3,5 +3,11 @@
   <application android:usesCleartextTraffic="true">
     <!-- Keeps the test app on screen: Android schedules a user-initiated job only for a visible app. -->
     <activity android:name="dev.authdeck.transfer.OnScreenActivity" android:exported="false" />
+    <!-- The test app's own files, which the share screen must refuse. -->
+    <provider
+      android:name="dev.authdeck.transfer.OwnFilesProvider"
+      android:authorities="${applicationId}.ownfiles"
+      android:exported="false"
+      android:grantUriPermissions="true" />
   </application>
 </manifest>

@@ -4,6 +4,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.StrictMode
 import android.provider.MediaStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -163,6 +164,32 @@ class TransferInstrumentedTest {
     assertEquals(expected, manager.sharedInbox.take().toSet())
     assertEquals("takeSharedItems empties the inbox", emptyList<SharedItem>(), manager.sharedInbox.take())
     assertEquals("a share starts no transfer", transfersBefore, manager.list().size)
+  }
+
+  @Test fun theShareScreenRefusesFileUrisAndAuthDecksOwnContent() {
+    val secret = java.io.File(context.filesDir, "authdeck-private-${System.nanoTime()}.txt").apply { writeText("private") }
+    val own = Uri.parse("content://${OwnFilesProvider.authority(context.packageName)}/${secret.name}")
+    val foreign = createPhoneFile(context, 1L * MIB, seed = 20).also { cleanup += it.uri }
+    manager.sharedInbox.take()
+    val share = Intent(Intent.ACTION_SEND_MULTIPLE).setClass(context, ShareReceiverActivity::class.java)
+      .setType("application/octet-stream")
+      .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(listOf(Uri.fromFile(secret), own, foreign.uri)))
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Android refuses to send a file:// URI to an activity by default; an attacking app need not.
+    val strictMode = StrictMode.getVmPolicy()
+    try {
+      StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
+      context.startActivity(share)
+    } finally {
+      StrictMode.setVmPolicy(strictMode)
+      secret.deleteOnExit()
+    }
+
+    waitFor("onShared") { events.shared.isNotEmpty() }
+    Thread.sleep(500)
+    assertEquals(listOf(SharedItem(foreign.uri.toString(), foreign.name, foreign.size, "application/octet-stream")), events.shared.toList())
+    assertEquals(listOf(foreign.uri.toString()), manager.sharedInbox.take().map { it.uri })
+    secret.delete()
   }
 
   private fun isUserInitiatedJobQueuedOrRunning(transferId: String): Boolean {

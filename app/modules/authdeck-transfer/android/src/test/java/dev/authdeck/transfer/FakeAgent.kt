@@ -38,6 +38,10 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   @Volatile var revokeTokenAfterRequests = Int.MAX_VALUE
   @Volatile var sourceChanged = false
   @Volatile var alwaysUnavailable = false
+  /** Every request is answered with a 302 to the status route, which a follower would then fetch. */
+  @Volatile var redirectEverything = false
+  /** Every request is refused with a 400 whose body has this many bytes; 0 for the normal JSON. */
+  @Volatile var errorBodyBytes = 0
   private var finishes = 0
 
   init {
@@ -63,6 +67,12 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
     val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
     if (token !in validTokens) return refuse(401, "token_unknown")
     if (alwaysUnavailable) return refuse(503, "busy")
+    if (redirectEverything && !request.path!!.endsWith("/redirected")) {
+      return MockResponse().setResponseCode(302).setHeader("Location", "/ft/v1/transfers/$transferId/redirected")
+    }
+    if (errorBodyBytes > 0) {
+      return MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody(okio.Buffer().write(ByteArray(errorBodyBytes) { 'x'.code.toByte() }))
+    }
     val path = request.path!!.removePrefix("/ft/v1/transfers/$transferId")
     return when {
       request.method == "GET" && path == "" -> status()
