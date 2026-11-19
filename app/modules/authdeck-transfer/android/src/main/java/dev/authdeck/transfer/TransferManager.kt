@@ -1,8 +1,6 @@
 package dev.authdeck.transfer
 
-import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
 import android.net.Network
 import android.net.Uri
 import android.os.SystemClock
@@ -58,6 +56,7 @@ class TransferManager internal constructor(
   private val context: Context,
   private val store: TransferStore,
   private val background: BackgroundRunner,
+  private val grants: SourceGrants = SourceGrants(ContentResolverGrants(context.contentResolver)),
 ) {
   @Volatile var events: TransferEvents? = null
 
@@ -246,26 +245,22 @@ class TransferManager internal constructor(
       Direction.DOWNLOAD -> saver.checkFreeSpace(request.size)
     }
     gateFor(request.transferId).provide(request.token)
-    val saved = store.put(transfer)
+    val saved = store.put(transfer.copy(holdsReadGrant = grants.keep(request.sourceUri)))
     try {
       background.schedule(saved)
     } catch (refused: TransferFailure) {
+      grants.release(saved, store.all())
       store.delete(saved.transferId)
       gates.remove(saved.transferId)
       throw refused
     }
   }
 
-  /** Fails at once if the file is unreadable or its size is not what JavaScript offered; keeps access if it can. */
+  /** Fails at once if the file is unreadable or its size is not what JavaScript offered. */
   private fun checkUploadSource(request: TransferStart) {
-    val uri = Uri.parse(request.sourceUri)
-    val size = uploads.sizeOf(uri)
+    val size = uploads.sizeOf(Uri.parse(request.sourceUri))
     if (size >= 0 && size != request.size) {
       throw TransferFailure(TransferErrorCode.BAD_INPUT, "The file is $size bytes, not the ${request.size} offered.")
-    }
-    // Documents picked with ACTION_OPEN_DOCUMENT can keep access across a restart; shares cannot.
-    if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-      runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
   }
 
@@ -284,6 +279,7 @@ class TransferManager internal constructor(
       it.copy(state = TransferState.DONE, bytesDone = it.size, savedUri = savedUri, savedName = savedName, chunkSha256 = emptyMap(), targetUri = null)
     } ?: return
     releaseLeftovers(transfer)
+    store.update(transferId) { it.copy(holdsReadGrant = false) }
     gates.remove(transferId)
     events?.done(transferId, transfer.size, savedUri, savedName)
   }
@@ -308,7 +304,7 @@ class TransferManager internal constructor(
   private fun endCancelled(transferId: String) {
     val before = store.get(transferId) ?: return
     releaseLeftovers(before)
-    store.update(transferId) { it.copy(state = TransferState.CANCELLED, chunkSha256 = emptyMap(), targetUri = null) }
+    store.update(transferId) { it.copy(state = TransferState.CANCELLED, chunkSha256 = emptyMap(), targetUri = null, holdsReadGrant = false) }
     gates.remove(transferId)
     notifications.cancel(transferId)
     events?.cancelled(transferId)
@@ -318,10 +314,7 @@ class TransferManager internal constructor(
   private fun releaseLeftovers(transfer: StoredTransfer) {
     transfer.targetUri?.let(saver::discard)
     uploads.discardStaged(transfer.transferId)
-    val source = transfer.sourceUri?.let(Uri::parse) ?: return
-    if (source.scheme == ContentResolver.SCHEME_CONTENT) {
-      runCatching { context.contentResolver.releasePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-    }
+    grants.release(transfer, store.all())
   }
 
   private fun requireKnown(transferId: String): StoredTransfer =

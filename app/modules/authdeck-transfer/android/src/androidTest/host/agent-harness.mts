@@ -8,7 +8,7 @@
  *   POST /harness/source { size }      -> { path, name, sha256 }  a random file to download
  *   GET  /harness/received?name=<name> -> { sha256, size }        a file an upload placed
  *   GET  /harness/puts?id=<transferId> -> { puts }                chunk PUTs that reached the routes
- * Ports are 47700-47709 so a real agent (47474/47475) and the spike's own scripts never clash.
+ * Ports are 47700-47749 so a real agent (47474/47475) and the spike's own scripts never clash.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ import { DEFAULT_IDLE_MS, DEFAULT_LIFETIME_MS, TokenStore } from '../../../../..
 import { TransferStore } from '../../../../../../../spikes/file-transfer/server/transfers.ts';
 
 const LOOPBACK = '127.0.0.1';
-const PORTS = { first: 47700, last: 47709 };
+const PORTS = { first: 47700, last: 47749 };
 const PUT_CHUNK = /^\/ft\/v1\/transfers\/([0-9a-f]{32})\/chunks\/\d+$/;
 const MIB = 1024 * 1024;
 

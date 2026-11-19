@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -131,6 +132,19 @@ class TransferInstrumentedTest {
     assertEquals(setOf("transferId", "direction", "name", "size", "bytesDone", "state", "host", "port", "updatedAt"), record.keys)
     assertEquals("done", record["state"])
     assertEquals(file.size, record["bytesDone"])
+  }
+
+  @Test fun aFileWhoseProviderOffersNoLastingGrantIsSentAndHoldsNone() {
+    val file = createPhoneFile(context, 1L * MIB, seed = 5).also { cleanup += it.uri }
+    assertFalse("MediaStore offers no lasting grant to its own items' owner", ContentResolverGrants(context.contentResolver).take(file.uri.toString()))
+    val offer = Harness.uploadOffer(file.name, file.size)
+    val start = startFrom(offer, Direction.UPLOAD, file.name, file.size, sourceUri = file.uri.toString())
+    manager.start(start).also { started += start.transferId }
+    assertFalse(manager.storedTransfer(start.transferId)!!.holdsReadGrant)
+
+    val end = events.awaitEnd(start.transferId)
+    assertEquals("done", end.kind)
+    assertEquals(file.sha256, Harness.received(end.savedName!!).getString("sha256"))
   }
 
   @Test fun sharedFilesWaitForJavaScriptAndStartNothing() {
