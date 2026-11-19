@@ -32,6 +32,16 @@ export const WS_PATH = '/authdeck/ws';
  *  Scanning it is what authenticates the computer, so the link key never comes from the network. */
 export const PAIR_URL_PREFIX = 'authdeck://pair';
 
+/**
+ * The computer deck: the app's web build running in a window of AuthDeck Agent (desktop), served
+ * from this scheme. Its pages send `Origin: authdeck-deck://app`; the agent accepts that origin as
+ * it accepts a localhost page. No browser page can send it, and a native program could send any
+ * Origin (or none) anyway, so it opens nothing new: the deck still pairs like any other device.
+ */
+export const COMPUTER_DECK_SCHEME = 'authdeck-deck';
+export const COMPUTER_DECK_HOST = 'app';
+export const COMPUTER_DECK_ORIGIN = `${COMPUTER_DECK_SCHEME}://${COMPUTER_DECK_HOST}`;
+
 export type Platform = 'macos' | 'windows' | 'linux';
 
 export interface AgentInfo {
@@ -365,8 +375,13 @@ export interface RunParams {
   label?: string;
 }
 
-/** What kind of screen the paired device has; the agent shows a matching icon. */
-export type DeviceForm = 'phone' | 'tablet';
+/**
+ * What kind of screen the paired device has; the agent shows a matching icon. 'computer' is the
+ * computer deck (0.5); agents before it drop a form they don't know, so the device just shows
+ * without one there.
+ */
+export type DeviceForm = 'phone' | 'tablet' | 'computer';
+export const DEVICE_FORMS: readonly DeviceForm[] = ['phone', 'tablet', 'computer'];
 
 /** Requests inside the encrypted channel. Pairing and sign-in happen in the handshake, not here. */
 export interface Methods {

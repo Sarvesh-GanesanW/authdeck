@@ -25,7 +25,7 @@
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, takeRandom, utf8Decode, utf8Encode, type RandomBytes } from '../vault/bytes';
-import { PROTOCOL_VERSION, type AgentInfo, type DeviceForm, type ProtocolError } from '../protocol';
+import { DEVICE_FORMS, PROTOCOL_VERSION, type AgentInfo, type DeviceForm, type ProtocolError } from '../protocol';
 import { SecureChannel } from './channel';
 import { CPACE_ELEMENT_BYTES, CpaceInitiator, cpaceRespond, type CpaceInputs } from './cpace';
 import { LinkError, LinkRefusal } from './errors';
@@ -94,7 +94,7 @@ function parsePairRequest(value: unknown): (PairRequest & { secret?: string }) |
     throw new LinkError('malformed', 'The pairing request needs a device id and name.');
   }
   if (fields.secret !== undefined && !isShortText(fields.secret, MAX_SECRET_LENGTH)) throw new LinkError('malformed', 'The pairing secret is empty or not text.');
-  const form = fields.form === 'phone' || fields.form === 'tablet' ? fields.form : undefined;
+  const form = DEVICE_FORMS.find((known) => known === fields.form);
   return {
     deviceId: fields.deviceId,
     deviceName: fields.deviceName,

@@ -15,7 +15,7 @@ import type { IconService } from '../src/icons/service';
 import { CpaceInitiator } from '../src/link/cpace';
 import { FRAME, encodeFrame } from '../src/link/frames';
 import { PIN_SID_BYTES } from '../src/link/handshakes';
-import { HELLO_PATH, PROTOCOL_VERSION, WS_PATH, type RunParams } from '../src/protocol';
+import { COMPUTER_DECK_ORIGIN, HELLO_PATH, PROTOCOL_VERSION, WS_PATH, type RunParams } from '../src/protocol';
 import {
   AgentServer,
   CLOSE_LINK_BROKEN,
@@ -292,8 +292,13 @@ describe('pages from other sites', () => {
     for (const origin of ['http://localhost:8081', 'http://127.0.0.1:19006', 'https://localhost', 'http://[::1]:8081']) assert.equal(await openWith(origin), 'opened', origin);
   });
 
+  it('accepts the computer deck inside AuthDeck Agent', async () => {
+    assert.equal(await openWith(COMPUTER_DECK_ORIGIN), 'opened');
+  });
+
   it('refuses a WebSocket from any other site', async () => {
-    for (const origin of ['http://evil.example', 'http://192.168.1.5:8081', 'null', 'http://localhost.evil.example', 'file://']) assert.match(await openWith(origin), /403/, origin);
+    for (const origin of ['http://evil.example', 'http://192.168.1.5:8081', 'null', 'http://localhost.evil.example', 'file://', 'authdeck-deck://other', 'authdeck-deck://app.evil.example', 'authdeck://app'])
+      assert.match(await openWith(origin), /403/, origin);
   });
 
   it('answers /hello with CORS only for localhost pages', async () => {
@@ -306,6 +311,12 @@ describe('pages from other sites', () => {
     const preflight = await fetch(`http://127.0.0.1:${t.port}${HELLO_PATH}`, { method: 'OPTIONS', headers: { Origin: 'http://localhost:8081' } });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:8081');
+    const deck = await fetch(`http://127.0.0.1:${t.port}${HELLO_PATH}`, { headers: { Origin: COMPUTER_DECK_ORIGIN } });
+    assert.equal(deck.headers.get('access-control-allow-origin'), COMPUTER_DECK_ORIGIN);
+    await deck.body?.cancel();
+    const otherScheme = await fetch(`http://127.0.0.1:${t.port}${HELLO_PATH}`, { headers: { Origin: 'authdeck-deck://other' } });
+    assert.equal(otherScheme.headers.get('access-control-allow-origin'), null);
+    await otherScheme.body?.cancel();
     const native = await fetch(`http://127.0.0.1:${t.port}${HELLO_PATH}`);
     assert.equal(native.status, 200);
     await native.body?.cancel();

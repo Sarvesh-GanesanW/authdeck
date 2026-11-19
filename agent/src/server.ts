@@ -23,6 +23,7 @@ import { linkFingerprint, type LinkKeyPair } from './link/keys';
 import { MAX_NOISE_MESSAGE } from './link/noise';
 import { printableName, type Pairing } from './pairing';
 import {
+  COMPUTER_DECK_ORIGIN,
   HELLO_PATH,
   PROTOCOL_VERSION,
   WS_PATH,
@@ -269,6 +270,14 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
+/**
+ * A page that may reach the agent: the web build on localhost while developing, or the computer
+ * deck inside AuthDeck Agent (COMPUTER_DECK_ORIGIN). Either still has to pair like any device.
+ */
+export function isAllowedPageOrigin(origin: string): boolean {
+  return origin === COMPUTER_DECK_ORIGIN || isLoopbackOrigin(origin);
+}
+
 /** PIN runs one address left without a guess, and the pause they earned. */
 interface AbandonedRuns {
   at: number[];
@@ -436,11 +445,11 @@ export class AgentServer {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
       return;
     }
-    // The native app reads this without CORS; only the web build on localhost gets CORS headers,
-    // so a page from any other site can't read the computer's name and key.
+    // The native app reads this without CORS; only the web build on localhost and the computer
+    // deck get CORS headers, so a page from any other site can't read the computer's name and key.
     const origin = req.headers.origin;
     const cors: Record<string, string> =
-      origin !== undefined && isLoopbackOrigin(origin)
+      origin !== undefined && isAllowedPageOrigin(origin)
         ? {
             'Access-Control-Allow-Origin': origin,
             'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -517,10 +526,11 @@ export class AgentServer {
       this.refuseHttp(socket, '404 Not Found');
       return;
     }
-    // Native apps send no Origin; the web build in development runs on localhost. A page from
-    // any other site, open in a browser on this network, may not reach the link at all.
+    // Native apps send no Origin; the web build in development runs on localhost, and the computer
+    // deck on its own scheme. A page from any other site, open in a browser on this network, may
+    // not reach the link at all.
     const origin = req.headers.origin;
-    if (origin !== undefined && !isLoopbackOrigin(origin)) {
+    if (origin !== undefined && !isAllowedPageOrigin(origin)) {
       this.refuseHttp(socket, '403 Forbidden');
       return;
     }
