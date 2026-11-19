@@ -1109,7 +1109,7 @@ export class AgentServer {
     const title = keyLabel(params.label) ?? activity.title;
     this.deps.emit({ type: 'action.started', actionId, deviceName: device, at: started, ...activity, title });
     try {
-      const result = await this.deps.runner.run(params);
+      const result = await this.deps.runner.run(params, { deviceForm: session.device?.form });
       const durationMs = Date.now() - started;
       this.deps.log(`[${timestamp()}] ${device}  ${summary}  ok  ${durationMs} ms`);
       this.deps.emit({ type: 'action.finished', actionId, ok: true, durationMs, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}) });

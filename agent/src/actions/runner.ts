@@ -5,9 +5,10 @@ import type { AppCatalog } from '../apps/catalog';
 import type { InstalledApp } from '../apps/types';
 import { AgentError } from '../errors';
 import type { ExecuteOptions, Executor } from '../executor';
+import type { FocusReturn } from '../focusReturn';
 import { resolveUserPath } from '../host';
 import { APP_START_WAIT_MS, type Plan } from '../plan';
-import type { Action, CommandAction, RunResult, StepAction } from '../protocol';
+import type { Action, CommandAction, DeviceForm, RunResult, StepAction } from '../protocol';
 import { DEFAULT_COMMAND_TIMEOUT_SEC, type BackgroundOutcome } from './background';
 import type { BuildContext, PlatformActions, ShellInvocation } from './context';
 import { normalizeUrl } from './url';
@@ -21,10 +22,54 @@ export interface RunnerDeps {
   executor: Executor;
   runBackground: (shell: ShellInvocation, cwd: string, timeoutSec: number) => Promise<BackgroundOutcome>;
   log: (line: string) => void;
+  /** Brings back the app the person was in before keys from the computer deck; absent in tests that don't need it. */
+  focusReturn?: FocusReturn;
+}
+
+/** Who sent the action. */
+export interface RunOrigin {
+  /** The sending device's form; 'computer' is the deck window on this computer. */
+  deviceForm?: DeviceForm;
 }
 
 /** Steps that can start an app, so a later step aimed at that app waits for it to come up. */
 const APP_STARTING_STEPS: ReadonlySet<StepAction['type']> = new Set(['launch', 'open', 'command', 'url']);
+
+type SingleStep = Exclude<Action, { type: 'macro' }>;
+
+/** Keys that go to whatever app is in front. */
+function sendsKeysToFrontApp(action: SingleStep): boolean {
+  return action.type === 'text' || (action.type === 'hotkey' && !action.focusAppId);
+}
+
+/** Steps that put an app in front themselves; keys after them are meant for that app. */
+function bringsAppForward(action: SingleStep): boolean {
+  if (action.type === 'command') return action.mode === 'terminal';
+  return action.type === 'launch' || action.type === 'open' || action.type === 'url' || (action.type === 'hotkey' && Boolean(action.focusAppId));
+}
+
+/**
+ * A click on the computer deck makes AuthDeck Agent the app in front. Before the first keys of a
+ * run from the deck, focus goes back to the app that was in front before it; once it has, or a
+ * step has put an app in front on purpose, the rest of the run leaves focus alone.
+ */
+class DeckFocus {
+  private pending: boolean;
+
+  constructor(private readonly focusReturn: FocusReturn | undefined) {
+    this.pending = focusReturn !== undefined;
+  }
+
+  async beforeStep(action: SingleStep): Promise<void> {
+    if (!this.pending || !this.focusReturn) return;
+    if (sendsKeysToFrontApp(action)) {
+      this.pending = false;
+      await this.focusReturn.returnFocus();
+    } else if (bringsAppForward(action)) {
+      this.pending = false;
+    }
+  }
+}
 
 /** A relative path is taken relative to the page folder when there is one. */
 function relativeTo(input: string, base: string | undefined, platform: string): string {
@@ -39,20 +84,21 @@ export class ActionRunner {
   constructor(private readonly deps: RunnerDeps) {}
 
   /** `params` comes straight from the tablet (shape of RunParams, unchecked). */
-  async run(params: { action?: unknown; cwd?: unknown }): Promise<RunResult> {
+  async run(params: { action?: unknown; cwd?: unknown }, origin: RunOrigin = {}): Promise<RunResult> {
     const started = Date.now();
     const action = validateAction(params.action);
     const defaultCwd = typeof params.cwd === 'string' && params.cwd.trim() !== '' ? params.cwd : undefined;
-    const extra = action.type === 'macro' ? await this.runMacro(action.steps, defaultCwd) : await this.runStep(action, defaultCwd);
+    const focus = new DeckFocus(origin.deviceForm === 'computer' ? this.deps.focusReturn : undefined);
+    const extra = action.type === 'macro' ? await this.runMacro(action.steps, defaultCwd, focus) : await this.runStep(action, defaultCwd, focus);
     return { durationMs: Date.now() - started, ...extra };
   }
 
-  private async runMacro(steps: { action: StepAction; delayMs: number }[], defaultCwd: string | undefined): Promise<Partial<RunResult>> {
+  private async runMacro(steps: { action: StepAction; delayMs: number }[], defaultCwd: string | undefined, focus: DeckFocus): Promise<Partial<RunResult>> {
     const notes: string[] = [];
     for (const [index, step] of steps.entries()) {
       const mayHaveStartedApp = steps.slice(0, index).some((earlier) => APP_STARTING_STEPS.has(earlier.action.type));
       try {
-        const res = await this.runStep(step.action, defaultCwd, mayHaveStartedApp ? APP_START_WAIT_MS : 0);
+        const res = await this.runStep(step.action, defaultCwd, focus, mayHaveStartedApp ? APP_START_WAIT_MS : 0);
         if (res.note) notes.push(`Step ${index + 1}: ${res.note}`);
       } catch (err) {
         const cause = err instanceof AgentError ? err : new AgentError('failed', (err as Error).message);
@@ -64,8 +110,9 @@ export class ActionRunner {
   }
 
   /** `startWaitMs`: how long a step aimed at an app waits for it to start (an earlier step may have started it). */
-  private async runStep(action: Exclude<Action, { type: 'macro' }>, defaultCwd: string | undefined, startWaitMs = 0): Promise<Partial<RunResult>> {
+  private async runStep(action: SingleStep, defaultCwd: string | undefined, focus: DeckFocus, startWaitMs = 0): Promise<Partial<RunResult>> {
     const { actions, ctx } = this.deps;
+    await focus.beforeStep(action);
     switch (action.type) {
       case 'launch':
         return this.execute(actions.launch(await this.app(action.appId, action.appName), ctx));

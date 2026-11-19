@@ -35,11 +35,13 @@ import { envSocketPath, type EnvAgentControl, type EnvAgentEventListener } from 
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
 import { FocusTracker, createFocusProbe, focusSupported } from './focus';
+import { createFocusReturn, type FocusReturn } from './focusReturn';
 import { currentPlatform, type HostContext } from './host';
 import { LinuxIconResolver } from './icons/linux';
 import { IconService } from './icons/service';
 import { PAIRING_WINDOW_MS, Pairing, type PairingWindow } from './pairing';
 import { WinHelper } from './platform/winHelper';
+import { runProcess } from './proc';
 import { ENV_FEATURE, PROTOCOL_VERSION, type AgentInfo, type Platform } from './protocol';
 import { AgentServer, type ServerDeps } from './server';
 import { createToolLookup } from './which';
@@ -175,12 +177,16 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   const scratchDir = path.join(home, 'run');
   removeOldRunScripts(scratchDir);
   const ctx: BuildContext = { ...host, terminal: config.terminal, shell: config.shell, scratchDir, newId: () => crypto.randomUUID() };
+  const hostAppName = options.hostAppName ?? macHostAppName(env);
+  const focusReturn: FocusReturn = options.dryRun
+    ? { supported: true, returnFocus: async () => log('  [dry-run] bring back the app that was in front before the deck') }
+    : createFocusReturn({ ...host, ownPid: process.pid, runCommand: runProcess, winHelper, hostAppName });
 
   const runner = new ActionRunner({
     ctx,
     actions: PLATFORM_ACTIONS[host.platform],
     catalog,
-    executor: options.dryRun ? new DryRunExecutor(log) : new PlanExecutor({ hostAppName: options.hostAppName ?? macHostAppName(env), winHelper }),
+    executor: options.dryRun ? new DryRunExecutor(log) : new PlanExecutor({ hostAppName, winHelper }),
     runBackground: options.dryRun
       ? async (shell, cwd, timeoutSec) => {
           const [line] = describePlan([{ kind: 'run', cmd: shell.cmd, args: shell.args, purpose: 'run the command', failure: 'plain' }]);
@@ -189,6 +195,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
         }
       : runBackgroundCommand,
     log,
+    focusReturn,
   });
 
   const focusDeps = { platform: host.platform, env: host.env, hasTool: host.hasTool, apps: () => catalog.snapshot(), winHelper };

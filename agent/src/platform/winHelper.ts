@@ -48,6 +48,18 @@ while ($true) {
         if ($null -eq $app) { $resp = @{ id = $id; ok = $true; exe = $null; aumid = $null; name = '' } }
         else { $resp = @{ id = $id; ok = $true; exe = $app.Exe; aumid = $app.Aumid; name = $app.Name } }
       }
+      'frontWindow' {
+        $front = [AuthDeckNative]::FrontWindow()
+        $resp = @{ id = $id; ok = $true; window = $front.Window; pid = $front.Pid }
+      }
+      'windowBelow' {
+        $below = [AuthDeckNative]::WindowBelow([string]$req.window, [uint32]$req.pid)
+        if ($null -eq $below) { $resp = @{ id = $id; ok = $false; error = 'not_found' } } else { $resp = @{ id = $id; ok = $true; window = $below } }
+      }
+      'raiseWindow' {
+        [AuthDeckNative]::RaiseWindow([string]$req.window)
+        $resp = @{ id = $id; ok = $true }
+      }
       default { $resp = @{ id = $id; ok = $false; error = ('unknown op ' + $req.op) } }
     }
   } catch {
@@ -71,6 +83,10 @@ export interface WinHelperResponse {
   exe?: string | null;
   aumid?: string | null;
   name?: string;
+  /** Window handle in decimal (frontWindow, windowBelow); '0' when no window is in front. */
+  window?: string;
+  /** Process of the window in front (frontWindow). */
+  pid?: number;
 }
 
 interface Pending {
