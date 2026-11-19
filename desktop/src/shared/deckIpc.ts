@@ -29,6 +29,7 @@ export const DECK_IPC = {
   windowRequestAttention: 'deck:window.requestAttention',
   windowProtectContent: 'deck:window.protectContent',
   windowIsVisible: 'deck:window.isVisible',
+  clipboardWriteSecret: 'deck:clipboard.writeSecret',
   /** Main to deck: the main process relocked (computer locked or slept). */
   lockRelocked: 'deck:event.relocked',
   /** Main to deck: the deck window was shown or hidden. */
@@ -51,7 +52,7 @@ export function isDeckSender(frameUrl: string | undefined, isTopFrame: boolean):
   }
 }
 
-type DeckArea = 'agent' | 'secrets' | 'files' | 'lock' | 'window';
+type DeckArea = 'agent' | 'secrets' | 'files' | 'lock' | 'window' | 'clipboard';
 /** `area.method` for every bridge method that is a request (subscriptions start with `on`). */
 type BridgeRequestName = { [Area in DeckArea]: `${Area}.${Exclude<keyof DeckBridge[Area] & string, `on${string}`>}` }[DeckArea];
 type ChannelRequestName<Channel> = Channel extends `deck:event.${string}` ? never : Channel extends `deck:${infer Name}` ? Name : never;

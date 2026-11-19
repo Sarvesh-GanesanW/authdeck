@@ -60,6 +60,9 @@ const bridge: DeckBridge = {
     isVisible: () => invoke(DECK_IPC.windowIsVisible),
     onVisibilityChanged: (listener) => subscribe<[boolean]>(DECK_IPC.windowVisibility, (visible) => listener(visible === true)),
   },
+  clipboard: {
+    writeSecret: (text, clearAfterMs) => invoke(DECK_IPC.clipboardWriteSecret, text, clearAfterMs),
+  },
 };
 
 contextBridge.exposeInMainWorld(DECK_BRIDGE_GLOBAL, bridge);

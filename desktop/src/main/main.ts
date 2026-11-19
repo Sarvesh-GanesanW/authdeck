@@ -344,10 +344,9 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
   });
   app.on('will-quit', (event) => {
-    if (!host.running) return;
     event.preventDefault();
     // A second app.quit() from here is ignored on some quit paths (SIGTERM), so exit directly.
-    void host.stop().finally(() => app.exit(0));
+    void Promise.allSettled([host.stop(), deck.clearClipboardOnQuit()]).finally(() => app.exit(0));
   });
   nativeTheme.on('updated', () => {
     if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());

@@ -35,6 +35,9 @@ export interface DeckHandlers {
     protectContent(on: unknown): boolean;
     isVisible(): boolean;
   };
+  clipboard: {
+    writeSecret(text: unknown, clearAfterMs: unknown): Promise<void>;
+  };
 }
 
 type Answer = (...args: unknown[]) => unknown;
@@ -42,7 +45,7 @@ type RequestChannel = Exclude<DeckIpcChannel, `deck:event.${string}`>;
 
 /** One answer per request channel; the compiler checks none is missing. */
 function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
-  const { agent, secrets, files, lock, window } = handlers;
+  const { agent, secrets, files, lock, window, clipboard } = handlers;
   return {
     [DECK_IPC.agentAddress]: () => agent.address(),
     [DECK_IPC.agentPairingTicket]: () => agent.pairingTicket(),
@@ -64,6 +67,7 @@ function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
     [DECK_IPC.windowRequestAttention]: (attention) => window.requestAttention(attention),
     [DECK_IPC.windowProtectContent]: (on) => window.protectContent(on),
     [DECK_IPC.windowIsVisible]: () => window.isVisible(),
+    [DECK_IPC.clipboardWriteSecret]: (text, clearAfterMs) => clipboard.writeSecret(text, clearAfterMs),
   };
 }
 

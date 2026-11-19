@@ -20,6 +20,7 @@ function setUp() {
     files: { readText: record('readText'), writeText: record('writeText'), list: record('list'), remove: record('remove'), removeFolder: record('removeFolder') },
     lock: { state: record('state'), confirm: record('confirm'), setPasscode: record('setPasscode'), setEnabled: record('setEnabled'), relock: record('relock') },
     window: { requestAttention: record('requestAttention'), protectContent: record('protectContent'), isVisible: record('isVisible') },
+    clipboard: { writeSecret: record('writeSecret') },
   } as unknown as DeckHandlers;
   registerDeckIpc({ handle: (channel: string, listener: Listener) => void registered.set(channel, listener) } as never, handlers);
   return { registered, calls };

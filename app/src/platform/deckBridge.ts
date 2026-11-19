@@ -37,6 +37,7 @@ export interface DeckBridge {
   readonly files: DeckFileStore;
   readonly lock: DeckLock;
   readonly window: DeckWindow;
+  readonly clipboard: DeckClipboard;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +217,36 @@ export interface DeckWindow {
 }
 
 // ---------------------------------------------------------------------------
+// Clipboard
+// ---------------------------------------------------------------------------
+
+/**
+ * A 2FA code copied where no key can type it (Wayland, or X11 without xdotool). The main process
+ * writes it to the system clipboard and, after `clearAfterMs`, clears the clipboard only if it
+ * still holds exactly that text, so nothing the person copied since is wiped. A new secret
+ * replaces the pending clear; quitting clears a pending one that is still on the clipboard. The
+ * text is never logged.
+ */
+export interface DeckClipboard {
+  writeSecret(text: string, clearAfterMs: number): Promise<void>;
+}
+
+/** A 2FA code, with room for the longest codes some services use. */
+export const MAX_DECK_CLIPBOARD_SECRET_LENGTH = 16;
+export const MIN_DECK_CLIPBOARD_CLEAR_MS = 1_000;
+export const MAX_DECK_CLIPBOARD_CLEAR_MS = 120_000;
+
+/** Why a clipboard secret is refused, or null when the main process takes it. */
+export function deckClipboardSecretProblem(text: unknown, clearAfterMs: unknown): string | null {
+  if (typeof text !== 'string' || text.length === 0) return 'Only a code as text can be copied.';
+  if ([...text].length > MAX_DECK_CLIPBOARD_SECRET_LENGTH) return `A copied code can be at most ${MAX_DECK_CLIPBOARD_SECRET_LENGTH} characters.`;
+  if (typeof clearAfterMs !== 'number' || !Number.isInteger(clearAfterMs) || clearAfterMs < MIN_DECK_CLIPBOARD_CLEAR_MS || clearAfterMs > MAX_DECK_CLIPBOARD_CLEAR_MS) {
+    return `The clipboard is cleared after 1 to ${MAX_DECK_CLIPBOARD_CLEAR_MS / 1000} seconds.`;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -225,6 +256,7 @@ export type DeckBridgeErrorCode =
   | 'bad-name'
   | 'bad-path'
   | 'too-large'
+  | 'bad-value'
   | 'locked'
   | 'no-keyring'
   | 'storage-failed';

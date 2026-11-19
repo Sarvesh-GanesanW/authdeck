@@ -1,4 +1,4 @@
-import { Notification, safeStorage, systemPreferences, type IpcMain } from 'electron';
+import { Notification, clipboard, safeStorage, systemPreferences, type IpcMain } from 'electron';
 import path from 'node:path';
 import type { RunningAgent } from '../../../../agent/src/agent.ts';
 import { pairUrl } from '../../../../agent/src/banner.ts';
@@ -6,6 +6,7 @@ import { loadLinkKey, type AgentConfig } from '../../../../agent/src/config.ts';
 import type { DeckAgentAddress, DeckPlatform, DeckSecretProtection } from '../../shared/deckBridge.ts';
 import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
+import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
 import { DeckLock, emptyLockRecord, parseLockRecord, type TouchId } from './deckLock.ts';
 import { DeckWindow } from './deckWindow.ts';
@@ -32,6 +33,7 @@ export interface DeckSystem {
   protection: () => Promise<DeckSecretProtection>;
   touchId: TouchId;
   notify: (title: string, body: string, onClick: () => void) => void;
+  clipboard: TextClipboard;
 }
 
 export interface ComputerDeckOptions {
@@ -66,6 +68,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
   const live = new Set<Notification>();
   return {
     sealer: safeStorageSealer,
+    clipboard: { readText: () => clipboard.readText(), writeText: (text) => clipboard.writeText(text), clear: () => clipboard.clear() },
     protection: () => {
       protection ??= safeStorage.isAsyncEncryptionAvailable().then((available) =>
         secretProtection({ platform, available, linuxBackend: platform === 'linux' ? safeStorage.getSelectedStorageBackend() : '' }),
@@ -101,6 +104,7 @@ export class ComputerDeck {
   private readonly files: DeckPrivateFiles;
   private readonly lock: DeckLock;
   private readonly tickets: DeckPairingTickets;
+  private readonly clipboard: ClipboardSecrets;
 
   private readonly options: ComputerDeckOptions;
 
@@ -115,6 +119,7 @@ export class ComputerDeck {
       isLocked: () => this.lock.isLocked(),
     });
     this.files = new DeckPrivateFiles(path.join(dir, 'files'));
+    this.clipboard = new ClipboardSecrets({ clipboard: system.clipboard });
     this.tickets = new DeckPairingTickets({
       agent: () => options.agentHost.running,
       pairLink: (pairSecret, port) =>
@@ -162,6 +167,9 @@ export class ComputerDeck {
         protectContent: (on) => this.window.protectContent(on),
         isVisible: () => this.window.isVisible(),
       },
+      clipboard: {
+        writeSecret: (text, clearAfterMs) => this.clipboard.writeSecret(text, clearAfterMs),
+      },
     });
   }
 
@@ -169,6 +177,11 @@ export class ComputerDeck {
   relockFromSystem(): void {
     this.lock.relockFromSystem();
     this.window.send(DECK_IPC.lockRelocked);
+  }
+
+  /** The app is quitting: a copied code still on the clipboard goes with it. */
+  clearClipboardOnQuit(): Promise<void> {
+    return this.clipboard.clearPending();
   }
 
   private agentPort(): number {
