@@ -13,7 +13,8 @@ class ShareSourceTest {
     "dev.authdeck.app.FileSystemFileProvider" to OWN,
   )
 
-  private fun readable(scheme: String?, authority: String?) = isReadableShare(scheme, authority, OWN) { providers[it] }
+  private fun readable(scheme: String?, authority: String?, encodedAuthority: String? = authority) =
+    isReadableShare(scheme, authority, encodedAuthority, OWN) { providers[it] }
 
   @Test fun `another app's content is readable`() {
     assertTrue(readable("content", "media"))
@@ -39,5 +40,22 @@ class ShareSourceTest {
 
   @Test fun `an authority nothing serves is not ours, so the open decides`() {
     assertTrue(readable("content", "gone.provider"))
+  }
+
+  @Test fun `a user id in front of AuthDeck's own authority is refused`() {
+    // ContentResolver strips `<userId>@` before it opens the provider: these would reach AuthDeck's own files.
+    assertFalse(readable("content", "0@dev.authdeck.app.FileSystemFileProvider"))
+    assertFalse(readable("content", "10@dev.authdeck.app.FileSystemFileProvider"))
+  }
+
+  @Test fun `a percent-encoded user id in front of AuthDeck's own authority is refused`() {
+    // Uri.getAuthority decodes `%40`, getEncodedAuthority keeps it; either alone must refuse.
+    assertFalse(readable("content", "0@dev.authdeck.app.FileSystemFileProvider", "0%40dev.authdeck.app.FileSystemFileProvider"))
+    assertFalse(readable("content", "0%40dev.authdeck.app.FileSystemFileProvider", "0%40dev.authdeck.app.FileSystemFileProvider"))
+    assertFalse(readable("content", "0%40dev.authdeck.app.FileSystemFileProvider", null))
+  }
+
+  @Test fun `any user info is refused, even in front of another app's authority`() {
+    assertFalse(readable("content", "0@media"))
   }
 }

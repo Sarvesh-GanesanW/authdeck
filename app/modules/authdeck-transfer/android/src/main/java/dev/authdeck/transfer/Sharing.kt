@@ -23,11 +23,31 @@ private const val TAG = "AuthdeckTransfer"
  * providers, would read AuthDeck's private files with AuthDeck's rights and send them to the
  * computer. [providerPackage] names the package serving an authority (null when none does: then
  * nothing can be opened, and it is not ours either).
+ *
+ * [authority] is the decoded authority and [encodedAuthority] the one as written. An authority
+ * with user info (`0@dev.authdeck.app.FileSystemFileProvider`, `@` possibly written `%40`) names
+ * no provider here, yet ContentResolver drops the `<userId>@` before it opens one, so the open
+ * would reach AuthDeck's own. No real share needs user info, so any is refused.
  */
-fun isReadableShare(scheme: String?, authority: String?, ownPackage: String, providerPackage: (String) -> String?): Boolean {
+fun isReadableShare(
+  scheme: String?,
+  authority: String?,
+  encodedAuthority: String?,
+  ownPackage: String,
+  providerPackage: (String) -> String?,
+): Boolean {
   if (!ContentResolver.SCHEME_CONTENT.equals(scheme, ignoreCase = true) || authority.isNullOrEmpty()) return false
-  return providerPackage(authority) != ownPackage
+  if (hasUserInfo(authority) || hasUserInfo(encodedAuthority)) return false
+  return providerPackage(withoutUserId(authority)) != ownPackage
 }
+
+private const val ENCODED_AT = "%40"
+
+private fun hasUserInfo(authority: String?): Boolean =
+  authority != null && ('@' in authority || authority.contains(ENCODED_AT, ignoreCase = true))
+
+/** The authority ContentResolver opens: it strips a `<userId>@` prefix first. */
+private fun withoutUserId(authority: String): String = authority.substringAfterLast('@')
 
 /** A file another app shared to AuthDeck: the contract's `SharedItem`. */
 data class SharedItem(val uri: String, val name: String, val size: Long, val mimeType: String?)
@@ -52,8 +72,10 @@ class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> 
 
   /** The [uris] that may be read: `content://` ones other apps serve (see [isReadableShare]). */
   fun readable(uris: List<Uri>): List<Uri> = uris.filter { uri ->
-    isReadableShare(uri.scheme, uri.authority, ownPackage) { packageManager.resolveContentProvider(it, 0)?.packageName }
-      .also { readable -> if (!readable) Log.w(TAG, "refused a shared item that is not another app's content") }
+    val readable = uri.userInfo == null &&
+      isReadableShare(uri.scheme, uri.authority, uri.encodedAuthority, ownPackage) { packageManager.resolveContentProvider(it, 0)?.packageName }
+    if (!readable) Log.w(TAG, "refused a shared item that is not another app's content")
+    readable
   }
 
   /** Describes the readable [uris] and queues them; a pipe-backed one is copied first, off the calling thread. */

@@ -166,14 +166,18 @@ class TransferInstrumentedTest {
     assertEquals("a share starts no transfer", transfersBefore, manager.list().size)
   }
 
-  @Test fun theShareScreenRefusesFileUrisAndAuthDecksOwnContent() {
+  @Test fun theShareScreenRefusesFileUrisAndAuthDecksOwnContentWithOrWithoutAUserId() {
     val secret = java.io.File(context.filesDir, "authdeck-private-${System.nanoTime()}.txt").apply { writeText("private") }
-    val own = Uri.parse("content://${OwnFilesProvider.authority(context.packageName)}/${secret.name}")
+    val ownAuthority = OwnFilesProvider.authority(context.packageName)
+    val own = Uri.parse("content://$ownAuthority/${secret.name}")
+    // ContentResolver drops a `<userId>@` prefix before it opens the provider, so these reach ours too.
+    val ownWithUserId = Uri.parse("content://0@$ownAuthority/${secret.name}")
+    val ownWithEncodedUserId = Uri.parse("content://0%40$ownAuthority/${secret.name}")
     val foreign = createPhoneFile(context, 1L * MIB, seed = 20).also { cleanup += it.uri }
     manager.sharedInbox.take()
     val share = Intent(Intent.ACTION_SEND_MULTIPLE).setClass(context, ShareReceiverActivity::class.java)
       .setType("application/octet-stream")
-      .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(listOf(Uri.fromFile(secret), own, foreign.uri)))
+      .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(listOf(Uri.fromFile(secret), own, ownWithUserId, ownWithEncodedUserId, foreign.uri)))
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
     // Android refuses to send a file:// URI to an activity by default; an attacking app need not.
     val strictMode = StrictMode.getVmPolicy()
