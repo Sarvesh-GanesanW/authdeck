@@ -18,6 +18,15 @@
  *
  * Expected: after a confirmed reset, the deck's storage starts empty. This test fails while a
  * write from before the reset can land after it.
+ *
+ * Edited after the fix, where the contract changed (and only there):
+ * - resetDeck takes a new step, retireStorage, which retires the old record (later calls refused,
+ *   queued writes dropped) and waits for a write already in flight. ComputerDeck passes
+ *   DeckRecordFile.retire (with DeckPrivateFiles.retire); here openStorage keeps the record so the
+ *   test can pass it too.
+ * - Because the reset now waits for the write in flight, the held seal is released once the old
+ *   record is retired (inside retireStorage, before its wait), not after the reset resolved;
+ *   awaiting the reset first would wait forever on the held seal.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -59,44 +68,51 @@ function holdableSealer() {
 /** ComputerDeck.openStorage, without Electron: one record, its lock off, its secret store. */
 function openStorage(dir: string, sealer: Sealer) {
   const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, sealer);
-  return new DeckSecretStore({ file: record.secrets, protection: async () => 'keychain', isLocked: async () => false });
+  return { record, store: new DeckSecretStore({ file: record.secrets, protection: async () => 'keychain', isLocked: async () => false }) };
 }
 
 describe('computer deck review 2: Reset deck', () => {
   it('forgets the old keys even when a secret write was in flight', async () => {
     const dir = path.join(tempHome(), 'deck');
     const { sealer, holdNext } = holdableSealer();
-    let storage = openStorage(dir, sealer);
-    await storage.set(VAULT_KEYS, 'the old vault keys');
+    let opened = openStorage(dir, sealer);
+    const storage = () => opened.store;
+    await storage().set(VAULT_KEYS, 'the old vault keys');
 
     // The deck saves two keys; the first one's seal is still running, and the second waits
     // behind it, when the person confirms Reset.
     let release!: () => void;
     const sealing = holdNext(new Promise<void>((resolve) => (release = resolve)));
-    const firstWrite = storage.set(ENV_KEYS, 'an env set key').catch(() => 'failed');
+    const firstWrite = storage().set(ENV_KEYS, 'an env set key').catch(() => 'failed');
     await sealing;
-    const queuedWrite = storage.set(ENV_KEYS, 'the env set key again').catch(() => 'failed');
+    const queuedWrite = storage().set(ENV_KEYS, 'the env set key again').catch(() => 'failed');
 
-    const reset = await resetDeck({
+    const oldRecord = opened.record;
+    const resetting = resetDeck({
       confirm: async () => true,
       checkCanUnpair: () => undefined,
       closeWindow: () => undefined,
+      retireStorage: () => {
+        const retired = oldRecord.retire();
+        release();
+        return retired;
+      },
       deckDir: dir,
       clearBrowserStorage: async () => undefined,
       reopenStorage: () => {
-        storage = openStorage(dir, sealer);
+        opened = openStorage(dir, sealer);
       },
       unpairDeck: () => undefined,
     });
+    const reset = await resetting;
     assert.equal(reset, true);
     assert.equal(fs.existsSync(path.join(dir, 'secrets.bin')), false, 'the reset removed the record');
 
-    release();
     await firstWrite;
     await queuedWrite;
 
     assert.equal(
-      await storage.get(VAULT_KEYS),
+      await storage().get(VAULT_KEYS),
       null,
       'A write queued before Reset deck wrote the whole old record back: the "forgotten" vault keys are on disk and handed to the fresh deck.',
     );

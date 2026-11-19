@@ -96,14 +96,14 @@ describe('deck sealed record', () => {
       await writeSealed(paths(dir).record, { authdeck_keys_a: 'k' });
       await writeSealed(paths(dir).legacyLock, damage);
       const { lock, secrets } = startDeck(dir);
-      await rejectsWith(secrets.get('authdeck_keys_a'), 'storage-failed');
-      await rejectsWith(lock.state(), 'storage-failed');
+      await rejectsWith(secrets.get('authdeck_keys_a'), 'storage-damaged');
+      await rejectsWith(lock.state(), 'storage-damaged');
       assert.equal(fs.existsSync(paths(dir).legacyLock), true, 'kept for a later try');
     }
     const dir = path.join(tempHome(), 'deck');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(paths(dir).legacyLock, 'not sealed JSON');
-    await rejectsWith(startDeck(dir).secrets.get('authdeck_keys_a'), 'storage-failed');
+    await rejectsWith(startDeck(dir).secrets.get('authdeck_keys_a'), 'storage-damaged');
   });
 
   it('refuses everything when the record is malformed', async () => {
@@ -121,8 +121,8 @@ describe('deck sealed record', () => {
       const dir = path.join(tempHome(), 'deck');
       await writeSealed(paths(dir).record, damage);
       const deck = startDeck(dir);
-      await rejectsWith(deck.secrets.get('authdeck_link_v1'), 'storage-failed');
-      await rejectsWith(deck.lock.state(), 'storage-failed');
+      await rejectsWith(deck.secrets.get('authdeck_link_v1'), 'storage-damaged');
+      await rejectsWith(deck.lock.state(), 'storage-damaged');
     }
   });
 });

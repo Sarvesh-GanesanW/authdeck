@@ -56,11 +56,12 @@ const MAX_REASON_LENGTH = 200;
  * isLocked() is true and the secret store withholds LOCKED secrets. The unlock lives in memory
  * only, so a restart, relock() or the computer locking or sleeping (relockFromSystem) ends it.
  * Checks run one at a time, so parallel guesses can't slip past the pause. Each relock starts a
- * new generation, and a check that began in an older one never unlocks when it finishes.
+ * new generation, and a call that came in during an older one never unlocks when it finishes,
+ * even if it waited its turn behind another call while the relock came.
  */
 export class DeckLock {
   private unlocked = false;
-  /** Bumped by every relock; an unlock counts only in the generation its check started in. */
+  /** Bumped by every relock; an unlock counts only in the generation its call came in. */
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
@@ -90,11 +91,11 @@ export class DeckLock {
   }
 
   confirm(input: unknown): Promise<DeckLockResult> {
+    const generation = this.generation;
     return this.serialized(async () => {
       const { reason, passcode } = readConfirmInput(input);
-      if (passcode !== undefined) return this.checkPasscode(passcode);
+      if (passcode !== undefined) return this.checkPasscode(passcode, generation);
       if (!this.deps.touchId.canPrompt()) return { ok: false, failure: 'unavailable' };
-      const generation = this.generation;
       try {
         await this.deps.touchId.prompt(reason);
       } catch {
@@ -105,12 +106,13 @@ export class DeckLock {
   }
 
   setPasscode(input: unknown): Promise<DeckLockResult> {
+    const generation = this.generation;
     return this.serialized(async () => {
       const { current, next } = readSetPasscodeInput(input);
       const record = await this.record();
       if (record.passcode !== null) {
         if (current === null) return { ok: false, failure: 'wrong-passcode' };
-        const checked = await this.checkPasscode(current);
+        const checked = await this.checkPasscode(current, generation);
         if (!checked.ok) return checked;
       } else {
         if (record.enabled && !this.unlocked) throw new DeckError('locked', 'Unlock the deck before you set a passcode.');
@@ -134,6 +136,7 @@ export class DeckLock {
   }
 
   setEnabled(enabled: unknown): Promise<DeckLockResult> {
+    const generation = this.generation;
     return this.serialized(async () => {
       if (typeof enabled !== 'boolean') throw new DeckError('bad-name', 'App lock is either on or off.');
       const record = await this.record();
@@ -142,8 +145,9 @@ export class DeckLock {
         if (!this.unlocked) throw new DeckError('locked', 'Unlock the deck before you turn app lock off.');
       } else {
         if (record.passcode === null && !this.deps.touchId.canPrompt()) return { ok: false, failure: 'unavailable' };
-        // Everything was readable a moment ago; turning the lock on starts it unlocked.
-        this.unlocked = true;
+        // Everything was readable a moment ago; turning the lock on starts it unlocked, unless a
+        // relock came after the call did, which wins.
+        if (generation === this.generation) this.unlocked = true;
       }
       await this.write((latest) => {
         latest.enabled = enabled;
@@ -174,9 +178,11 @@ export class DeckLock {
     return { ok: true };
   }
 
-  /** Counts the try before checking it, so killing the app mid-check never saves a guess. */
-  private async checkPasscode(passcode: string): Promise<DeckLockResult> {
-    const generation = this.generation;
+  /**
+   * Counts the try before checking it, so killing the app mid-check never saves a guess.
+   * `generation` is the one the public call came in, read before it was queued.
+   */
+  private async checkPasscode(passcode: string, generation: number): Promise<DeckLockResult> {
     const record = await this.record();
     if (record.passcode === null) return { ok: false, failure: 'unavailable' };
     const now = this.now();

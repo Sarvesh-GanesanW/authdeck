@@ -5,6 +5,8 @@ import { DECK_IPC, DECK_REQUEST_CHANNELS, type DeckIpcChannel } from '../../shar
 /** What answers each bridge method in the main process. Arguments arrive unchecked from the page. */
 export interface DeckHandlers {
   isFromDeck(event: IpcMainInvokeEvent): boolean;
+  /** Throws the 'resetting' refusal while a reset the deck page asked for runs (DeckPageResetGate). */
+  resetGate: { check(): void };
   agent: {
     address(): DeckAgentAddress;
     pairingTicket(): DeckPairingTicket;
@@ -80,6 +82,7 @@ function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
 /**
  * Answers every deck request channel, and only for the deck page itself (isFromDeck: the deck
  * window's top frame on the deck origin). Anything else gets a refusal without a hint of state.
+ * While a reset from the deck page runs, the deck page itself is refused too ('resetting').
  */
 export function registerDeckIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: DeckHandlers): void {
   const table = answers(handlers);
@@ -87,6 +90,7 @@ export function registerDeckIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: Deck
     const answer = table[channel as RequestChannel];
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       if (!handlers.isFromDeck(event)) throw new Error('Only the AuthDeck deck window may use this.');
+      handlers.resetGate.check();
       return answer(...args);
     });
   }

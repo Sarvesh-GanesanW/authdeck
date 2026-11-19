@@ -7,7 +7,7 @@ import { DECK_STORAGE_DAMAGED_MESSAGE, deckBridgeErrorCode } from '../src/shared
 import { DECK_IPC } from '../src/shared/deckIpc.ts';
 import { registerDeckIpc, type DeckHandlers } from '../src/main/deck/deckIpcHandlers.ts';
 import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
-import { agentForUnpairing, checkAgentRunningForDeckPage, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, DeckPageResetGate, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
 
 const DEVICES = [
@@ -37,6 +37,7 @@ function steps(dir: string, options: { confirmed: boolean; agentRunning?: boolea
     },
     checkCanUnpair: () => void agentForUnpairing(agent),
     closeWindow: () => void calls.push('closeWindow'),
+    retireStorage: async () => void calls.push('retireStorage'),
     deckDir: dir,
     clearBrowserStorage: async () => {
       calls.push('clearBrowserStorage');
@@ -62,7 +63,7 @@ describe('Reset deck', () => {
     const { reset, calls, revoked } = steps(dir, { confirmed: true });
     assert.equal(await resetDeck(reset), true);
     assert.equal(fs.existsSync(dir), false, 'secrets record, lock and files are gone');
-    assert.deepEqual(calls, ['confirm', 'closeWindow', 'clearBrowserStorage', 'reopenStorage']);
+    assert.deepEqual(calls, ['confirm', 'closeWindow', 'retireStorage', 'clearBrowserStorage', 'reopenStorage']);
     assert.deepEqual(revoked, ['deck-1'], 'the phone stays paired');
   });
 
@@ -94,9 +95,10 @@ describe('Reset deck', () => {
 
   it('keeps the deck paired when its storage could not be cleared, so Reset deck stays to try again', async () => {
     const dir = damagedDeckDir();
-    const { reset, revoked } = steps(dir, { confirmed: true, clearFails: true });
+    const { reset, revoked, calls } = steps(dir, { confirmed: true, clearFails: true });
     await assert.rejects(resetDeck(reset), /storage busy/);
     assert.deepEqual(revoked, []);
+    assert.equal(calls.at(-1), 'reopenStorage', 'the retired storage is replaced, so the deck keeps working');
   });
 
   it('gives the deck a message that says what happened and what to do', () => {
@@ -112,9 +114,11 @@ type Listener = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unkno
 function deckPageReset(reset: DeckResetSteps) {
   const after: string[] = [];
   const registered = new Map<string, Listener>();
+  const gate = new DeckPageResetGate();
   const handlers = {
     isFromDeck: (event: IpcMainInvokeEvent) => (event as unknown as { deck: boolean }).deck,
-    deck: { askToReset: () => resetFromDeckPage(reset, { armPairing: () => void after.push('armPairing'), reloadDeck: () => void after.push('reloadDeck') }) },
+    resetGate: gate,
+    deck: { askToReset: () => resetFromDeckPage(reset, { armPairing: () => void after.push('armPairing'), reloadDeck: () => void after.push('reloadDeck') }, gate) },
   } as unknown as DeckHandlers;
   registerDeckIpc({ handle: (channel: string, listener: Listener) => void registered.set(channel, listener) } as never, handlers);
   const ask = (fromDeck: boolean) => registered.get(DECK_IPC.deckAskToReset)!({ deck: fromDeck } as unknown as IpcMainInvokeEvent);

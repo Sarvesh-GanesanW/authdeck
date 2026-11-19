@@ -21,6 +21,12 @@ export interface DeckResetSteps {
   checkCanUnpair(): void;
   /** Closes the deck window, so its page can't write while its storage goes. */
   closeWindow(): void;
+  /**
+   * Retires the storage objects in use, so no write queued before the reset lands after it:
+   * later calls are refused, queued writes are dropped, and this resolves once a write already
+   * on its way to disk is done.
+   */
+  retireStorage(): Promise<void>;
   /** `<home>/deck`: the sealed record (secrets and lock), a leftover lock.bin, and files/. */
   deckDir: string;
   /** Clears the deck window's browser storage (the persist:computer-deck partition). */
@@ -41,9 +47,15 @@ export async function resetDeck(steps: DeckResetSteps): Promise<boolean> {
   steps.checkCanUnpair();
   if (!(await steps.confirm())) return false;
   steps.closeWindow();
-  await fs.rm(steps.deckDir, { recursive: true, force: true });
-  await steps.clearBrowserStorage();
-  steps.reopenStorage();
+  await steps.retireStorage();
+  try {
+    await fs.rm(steps.deckDir, { recursive: true, force: true });
+    await steps.clearBrowserStorage();
+  } finally {
+    // Retired storage refuses everything, so even a reset that failed here leaves working storage
+    // (reading whatever is still on disk) for Reset deck to try again.
+    steps.reopenStorage();
+  }
   steps.unpairDeck();
   return true;
 }
@@ -52,19 +64,59 @@ export async function resetDeck(steps: DeckResetSteps): Promise<boolean> {
 export interface AfterDeckPageReset {
   /** The person confirmed a fresh start: the reloaded deck may pair once. */
   armPairing(): void;
-  /** Reloads the deck window to its fresh start, after the page has its answer. */
-  reloadDeck(): void;
+  /** Reloads the deck window to its fresh start, after the page has its answer; calls `reloaded` once the new page is in. */
+  reloadDeck(reloaded: () => void): void;
+}
+
+/**
+ * Refuses the deck page's IPC with 'resetting' from the moment a reset from the deck page is
+ * confirmed until its reload is in, so the old page (which keeps running until then) can't touch
+ * the storage that is going, nor the fresh one.
+ */
+export class DeckPageResetGate {
+  private resetting = false;
+
+  get isResetting(): boolean {
+    return this.resetting;
+  }
+
+  begin(): void {
+    this.resetting = true;
+  }
+
+  end(): void {
+    this.resetting = false;
+  }
+
+  /** Throws the 'resetting' refusal while a reset runs. */
+  check(): void {
+    if (this.resetting) throw new DeckError('resetting', 'AuthDeck Agent is resetting the deck. The deck reloads in a moment.');
+  }
 }
 
 /**
  * Reset deck, asked for by the deck page (its storage is damaged): the same reset, behind the
  * same native confirmation, so the page alone can never reset. The window stays open (its page
- * waits for the answer) and is reloaded once the reset is done.
+ * waits for the answer) and is reloaded once the reset is done. From the confirmation on, `gate`
+ * refuses the page's other calls until the reload is in; a reset that fails opens it again.
  */
-export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset): Promise<boolean> {
-  if (!(await resetDeck(steps))) return false;
+export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset, gate: DeckPageResetGate): Promise<boolean> {
+  const gated: DeckResetSteps = {
+    ...steps,
+    confirm: async () => {
+      const confirmed = await steps.confirm();
+      if (confirmed) gate.begin();
+      return confirmed;
+    },
+  };
+  try {
+    if (!(await resetDeck(gated))) return false;
+  } catch (err) {
+    gate.end();
+    throw err;
+  }
   after.armPairing();
-  after.reloadDeck();
+  after.reloadDeck(() => gate.end());
   return true;
 }
 

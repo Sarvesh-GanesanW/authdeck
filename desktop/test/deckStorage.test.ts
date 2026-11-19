@@ -102,13 +102,13 @@ describe('deck secrets', () => {
     await rejectsWith(store.get('authdeck_keys_v1'), 'no-keyring');
   });
 
-  it('reports a file it cannot open as a storage failure and leaves it alone', async () => {
+  it('reports a file it cannot open as damaged storage and leaves it alone', async () => {
     const { file } = secretStore();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, 'not sealed by us');
     const store = new DeckSecretStore({ file: recordSecrets(file), protection: async () => 'keychain', isLocked: async () => false });
-    await rejectsWith(store.get('authdeck_link_v1'), 'storage-failed');
-    await rejectsWith(store.set('authdeck_link_v1', 'x'), 'storage-failed');
+    await rejectsWith(store.get('authdeck_link_v1'), 'storage-damaged');
+    await rejectsWith(store.set('authdeck_link_v1', 'x'), 'storage-damaged');
     assert.equal(fs.readFileSync(file, 'utf8'), 'not sealed by us');
   });
 });

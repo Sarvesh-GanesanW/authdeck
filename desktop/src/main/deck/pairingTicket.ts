@@ -59,10 +59,19 @@ export class DeckPairingTickets {
     this.armedUntil = this.now() + DECK_TICKET_MS;
   }
 
-  /** Asks the person with `confirm`; arms one ticket only when they said yes. */
+  /** No ticket may be taken until a person asks again. */
+  disarm(): void {
+    this.armedUntil = null;
+  }
+
+  /**
+   * Asks the person with `confirm`; arms one ticket only when they said yes. A Cancel also ends
+   * an arming left from before (Open Deck a moment ago), so no ticket survives a "no".
+   */
   async armIfConfirmed(confirm: () => Promise<boolean>): Promise<boolean> {
     const confirmed = await confirm();
     if (confirmed) this.arm();
+    else this.disarm();
     return confirmed;
   }
 

@@ -8,21 +8,27 @@ import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
-import { agentForUnpairing, checkAgentRunningForDeckPage, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, DeckPageResetGate, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
 import { clearDeckBrowserStorage } from './deckSession.ts';
 import { DeckLock, type TouchId } from './deckLock.ts';
 import { DeckRecordFile } from './deckRecord.ts';
 import { DeckWindow } from './deckWindow.ts';
-import { DeckError } from './errors.ts';
+import { DeckError, KeyStoreUnavailableError } from './errors.ts';
 import { SCRYPT_COST } from './passcode.ts';
+import { DeckPairingRequests, DeckUnpairedMark } from './deckPairingRequests.ts';
 import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
 import { DeckPrivateFiles } from './privateFiles.ts';
 import { secretProtection } from './protection.ts';
 import type { Sealer } from './sealedFile.ts';
 import { DeckSecretStore } from './secretStore.ts';
+import { sharedWhileOpen } from './sharedAnswer.ts';
 
-/** The deck's folder in AUTHDECK_HOME: secrets.bin (sealed: secrets and app lock) and files/ (private). */
+/**
+ * The deck's folder in AUTHDECK_HOME: secrets.bin (sealed: secrets and app lock), files/
+ * (private), and `unpaired` while this computer has unpaired the deck.
+ */
 export const DECK_DIR_NAME = 'deck';
+const UNPAIRED_MARK_NAME = 'unpaired';
 
 /** The running agent and its config, as AgentHost keeps them. */
 export interface DeckAgentSource {
@@ -91,13 +97,21 @@ export interface ComputerDeckOptions {
   system?: DeckSystem;
 }
 
-/** Electron safeStorage. The async calls, since the sync ones are deprecated in Electron 45. */
+async function keyStoreAvailable(): Promise<void> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new KeyStoreUnavailableError("the computer's key store is not available");
+}
+
+/**
+ * Electron safeStorage. The async calls, since the sync ones are deprecated in Electron 45. An
+ * unavailable store is checked first, so a locked keyring isn't taken for a damaged record.
+ */
 export const safeStorageSealer: Sealer = {
   async seal(text) {
-    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('the computer\'s key store is not available');
+    await keyStoreAvailable();
     return safeStorage.encryptStringAsync(text);
   },
   async open(sealed) {
+    await keyStoreAvailable();
     return (await safeStorage.decryptStringAsync(Buffer.from(sealed))).result;
   },
 };
@@ -144,10 +158,15 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
 export class ComputerDeck {
   readonly window: DeckWindow;
   // Replaced by a reset, so nothing of the old storage stays in memory.
+  private record!: DeckRecordFile;
   private secrets!: DeckSecretStore;
   private files!: DeckPrivateFiles;
   private lock!: DeckLock;
   private readonly tickets: DeckPairingTickets;
+  private readonly pairingRequests: DeckPairingRequests;
+  private readonly resetGate = new DeckPageResetGate();
+  /** Reset deck from the deck page; a second ask while the dialog is open joins it. */
+  private readonly askToReset: () => Promise<boolean>;
   private readonly clipboard: ClipboardSecrets;
   private readonly system: DeckSystem;
 
@@ -165,6 +184,13 @@ export class ComputerDeck {
         pairUrl({ name: options.agentHost.config().name, port, hosts: [DECK_AGENT_HOST], linkKey: loadLinkKey(options.home).public, pairSecret }),
       agentWindowServesPairing: options.agentWindowServesPairing,
     });
+    this.pairingRequests = new DeckPairingRequests({
+      tickets: this.tickets,
+      unpaired: new DeckUnpairedMark(path.join(this.dir, UNPAIRED_MARK_NAME)),
+      isPaired: () => this.isPaired(),
+      confirmPairAgain: () => system.confirmPairAgain(this.window.browserWindow),
+    });
+    this.askToReset = sharedWhileOpen(() => this.resetFromDeckPage());
     this.window = new DeckWindow({
       platform: options.platform,
       preload: path.join(options.outDir, 'deckPreload.cjs'),
@@ -187,6 +213,7 @@ export class ComputerDeck {
   private openStorage(): void {
     const record = new DeckRecordFile({ record: path.join(this.dir, 'secrets.bin'), legacyLock: path.join(this.dir, 'lock.bin') }, this.system.sealer);
     const lock = new DeckLock({ file: record.lock, touchId: this.system.touchId, cost: SCRYPT_COST });
+    this.record = record;
     this.lock = lock;
     this.secrets = new DeckSecretStore({ file: record.secrets, protection: this.system.protection, isLocked: () => lock.isLocked() });
     this.files = new DeckPrivateFiles(path.join(this.dir, 'files'));
@@ -201,7 +228,7 @@ export class ComputerDeck {
   }
 
   /** Reset deck asked for by the deck page: the same reset and confirmation, on the deck window. */
-  private askToReset(): Promise<boolean> {
+  private resetFromDeckPage(): Promise<boolean> {
     const steps = this.resetSteps(this.window.browserWindow, () => undefined);
     return resetFromDeckPage(
       {
@@ -211,8 +238,9 @@ export class ComputerDeck {
       {
         armPairing: () => this.tickets.arm(),
         // After this turn, so the page gets its answer before it reloads.
-        reloadDeck: () => setTimeout(() => this.window.reload(), 0),
+        reloadDeck: (reloaded) => setTimeout(() => this.window.reload(reloaded), 0),
       },
+      this.resetGate,
     );
   }
 
@@ -222,6 +250,9 @@ export class ComputerDeck {
       confirm: () => this.system.confirmReset(parent),
       checkCanUnpair: () => void agentForUnpairing(agentHost.running),
       closeWindow,
+      retireStorage: async () => {
+        await Promise.all([this.record.retire(), this.files.retire()]);
+      },
       deckDir: this.dir,
       clearBrowserStorage: () => this.system.clearBrowserStorage(),
       reopenStorage: () => this.openStorage(),
@@ -229,9 +260,19 @@ export class ComputerDeck {
     };
   }
 
-  /** A person asked to pair the deck (Open Deck while it isn't paired): the deck page may take one ticket. */
-  armPairing(): void {
-    this.tickets.arm();
+  /** Open Deck in the tray menu: arms a ticket only for a deck this computer never unpaired. */
+  openedFromMenu(): void {
+    this.pairingRequests.openedFromMenu();
+  }
+
+  /** "Use this computer as a deck" in the agent window: a person asking outright, so it arms even after an unpairing. */
+  askedToUseDeck(): void {
+    this.pairingRequests.askedToUseDeck();
+  }
+
+  /** This computer unpaired the deck: Open Deck no longer pairs it until a person asks outright. */
+  unpairedHere(): void {
+    this.pairingRequests.unpairedHere();
   }
 
   /** The deck paired with this agent before. */
@@ -242,11 +283,12 @@ export class ComputerDeck {
   registerIpc(ipcMain: Pick<IpcMain, 'handle'>): void {
     registerDeckIpc(ipcMain, {
       isFromDeck: (event) => this.window.isFromDeck(event),
+      resetGate: this.resetGate,
       agent: {
         address: () => this.address(),
         pairingTicket: () => this.tickets.ticket(),
         pairingDone: () => this.tickets.done(),
-        askToPairAgain: () => this.tickets.armIfConfirmed(() => this.system.confirmPairAgain(this.window.browserWindow)),
+        askToPairAgain: () => this.pairingRequests.pairAgain(),
       },
       // Through `this`, so calls after a reset reach the new storage.
       secrets: {

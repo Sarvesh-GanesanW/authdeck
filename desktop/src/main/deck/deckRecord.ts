@@ -81,6 +81,11 @@ export class DeckRecordFile {
     };
   }
 
+  /** A reset is about to delete the record: refuses every later access and waits out a write in progress. */
+  async retire(): Promise<void> {
+    await Promise.all([this.file.retire(), this.legacyLock.retire()]);
+  }
+
   /** Runs the migration once; a failed one is retried on the next access, and fails it too. */
   private migrated(): Promise<void> {
     this.migration ??= this.migrate().catch((err: unknown) => {

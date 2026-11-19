@@ -69,10 +69,10 @@ export interface DeckAgentBridge {
   address(): Promise<DeckAgentAddress>;
   /**
    * Opens pairing for this deck, once per time a person asked for it. Main arms one ticket when
-   * the person opens the deck while it isn't paired (Open Deck in the tray, "Use this computer
-   * as a deck" or "Open deck" in the agent window), or confirms askToPairAgain(). The ticket is
-   * single use and the arming lapses with the pairing window (60 seconds), so an unpaired deck
-   * can't pair itself again on its own.
+   * the person opens the deck while it isn't paired (Open Deck in the tray, unless this computer
+   * unpaired the deck; "Use this computer as a deck" in the agent window), or confirms
+   * askToPairAgain(). The ticket is single use and the arming lapses with the pairing window
+   * (60 seconds), so an unpaired deck can't pair itself again on its own.
    *
    * Rejects with 'not-armed' when no person asked; with 'pairing-busy' while the pairing view in
    * the agent window is open for another device, so a code shown there is never handed over too.
@@ -81,7 +81,8 @@ export interface DeckAgentBridge {
   /**
    * Asks the person, in a native dialog on the deck window, "Pair this deck with AuthDeck Agent
    * again?" (Pair again / Cancel, Cancel the default). Resolves true and arms one ticket on
-   * "Pair again"; resolves false on Cancel.
+   * "Pair again"; resolves false on Cancel, which also ends any arming left from before. A second
+   * call while the dialog is open joins it; it shows no second dialog.
    */
   askToPairAgain(): Promise<boolean>;
   /** Tells the main process the ticket is used up (paired or failed); it closes pairing at once. */
@@ -276,8 +277,10 @@ export interface DeckReset {
    * Cancel the default); the page can never reset without that confirmation. On Reset the main
    * process forgets the deck's storage on this computer (its 2FA vault, env set keys, settings and
    * browser storage) and unpairs it, arms one pairing ticket, resolves true, and then reloads the
-   * deck window to a fresh start. Resolves false on Cancel, having changed nothing. Rejects with
-   * 'agent-not-running' while the agent isn't running (nothing is asked or changed then).
+   * deck window to a fresh start. From the confirmation until the reload, every other call
+   * rejects with 'resetting'. Resolves false on Cancel, having changed nothing. Rejects with
+   * 'agent-not-running' while the agent isn't running (nothing is asked or changed then). A
+   * second call while the dialog is open joins it; it shows no second dialog.
    */
   askToReset(): Promise<boolean>;
 }
@@ -296,10 +299,21 @@ export type DeckBridgeErrorCode =
   | 'bad-value'
   | 'locked'
   | 'no-keyring'
-  | 'storage-failed';
+  /**
+   * A passing failure: the disk is full, a permission or I/O error, the keyring can't be reached.
+   * The message names the cause where known; the same call may work later.
+   */
+  | 'storage-failed'
+  /**
+   * Real damage: the sealed record or a sealed file exists but can't be unsealed or parsed, or
+   * is in a format this version doesn't know. Nothing that needs it works until the deck is reset.
+   */
+  | 'storage-damaged'
+  /** A reset the deck page asked for is running; every call is refused until the page reloads. */
+  | 'resetting';
 
 /**
- * What the deck shows when a call rejects with 'storage-failed': the way out when its sealed
+ * What the deck shows when a call rejects with 'storage-damaged': the way out when its sealed
  * storage can't be read (the main process refuses everything rather than guess).
  */
 export const DECK_STORAGE_DAMAGED_MESSAGE = "This deck's storage on this computer is damaged, so its keys can't be read. Reset the deck to start again; restore your 2FA with your recovery phrase afterwards.";

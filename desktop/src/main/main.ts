@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
-import { IPC, showsPairing, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
+import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
@@ -169,14 +169,17 @@ function syncDock(): void {
 }
 
 /**
- * Opens the deck. A deck that isn't paired yet takes over from the agent window's pairing view,
- * which would otherwise keep pairing open for a phone and refuse the deck its ticket.
+ * Opens the deck. `asked` is where the person asked: Open Deck in the tray menu pairs a deck that
+ * isn't paired unless this computer unpaired it (then the deck offers Pair again); "Use this
+ * computer as a deck" in the agent window pairs it either way. A deck that isn't paired yet takes
+ * over from the agent window's pairing view, which would otherwise keep pairing open for a phone
+ * and refuse the deck its ticket.
  */
-function showDeck(): void {
+function showDeck(asked: 'menu' | 'agent-window'): void {
   if (quitting) return;
   const paired = deck.isPaired();
-  // The person asked for the deck: it may pair once. A paired deck needs no ticket.
-  if (!paired) deck.armPairing();
+  if (asked === 'menu') deck.openedFromMenu();
+  else deck.askedToUseDeck();
   if (!paired && windowOnScreen() && showsPairing(viewState())) window?.hide();
   if (isMac) void app.dock?.show();
   deck.window.show();
@@ -219,6 +222,8 @@ async function confirmUnpair(deviceId: string): Promise<void> {
   const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
   if (response !== 0) return;
   try {
+    // First, so a deck unpaired here is never paired again by Open Deck alone, even after a restart.
+    if (isComputerDeck(device)) deck.unpairedHere();
     agent.revokeDevice(deviceId);
   } catch (err) {
     const failure = {
@@ -337,7 +342,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.chooseCommandRunner, (_event, anchor: AnchorRect) => chooseCommandRunner(anchor));
   ipcMain.on(IPC.openAccessibilitySettings, () => void shell.openExternal(ACCESSIBILITY_SETTINGS_URL));
   ipcMain.on(IPC.retryStart, () => void startAgent());
-  ipcMain.on(IPC.openDeck, () => showDeck());
+  ipcMain.on(IPC.openDeck, () => showDeck('agent-window'));
   ipcMain.on(IPC.resetDeck, () => void confirmResetDeck());
   ipcMain.on(IPC.endGrant, (_event, grantId: string) => host.endGrant(grantId));
   ipcMain.on(IPC.endAllGrants, () => host.endAllGrants('ended-on-computer'));
@@ -376,7 +381,7 @@ if (!app.requestSingleInstanceLock()) {
     checkAccessibility();
     tray = new AgentTray(resources, platform, {
       open: showWindow,
-      openDeck: showDeck,
+      openDeck: () => showDeck('menu'),
       pair: showPairing,
       setStartAtSignIn: changeStartAtSignIn,
       endGrants: () => host.endAllGrants('ended-on-computer'),
