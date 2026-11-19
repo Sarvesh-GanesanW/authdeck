@@ -118,6 +118,14 @@
         }
       ],
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "AuthDeck opens your photos and videos only when you pick some to send to your computer.",
+          "cameraPermission": "AuthDeck uses the camera only to scan QR codes: the pairing code shown by AuthDeck Agent on your computer, and the 2FA setup codes sites show.",
+          "microphonePermission": "AuthDeck never records audio. The camera is used only to scan QR codes."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",

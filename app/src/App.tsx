@@ -20,6 +20,9 @@ import { computerLink } from './net/linkState';
 import { DeckScreen } from './screens/deck/DeckScreen';
 import { PairScreen } from './screens/pair/PairScreen';
 import { DeckHost } from './screens/computerDeck/DeckHost';
+import { TransferHost } from './screens/transfer/TransferHost';
+import { TransferShots } from './screens/transfer/TransferShots';
+import { TRANSFER_SHOTS } from './transfer/shots';
 import { DeckStorageDamaged } from './screens/computerDeck/DeckStorageDamagedView';
 import { DeckPairing } from './screens/computerDeck/DeckPairingView';
 import { deckBridge } from './platform/device';
@@ -320,7 +323,8 @@ function Root() {
   const keepAwake = useStore((s) => s.settings.keepAwake);
   const url = Linking.useLinkingURL();
 
-  useEffect(() => connection.init(), []);
+  // The screenshot build draws a computer that looks connected and never connects anywhere.
+  useEffect(() => (TRANSFER_SHOTS ? undefined : connection.init()), []);
   useEffect(() => sounds.load(), []);
   useEffect(() => {
     void tellHiddenIcons();
@@ -360,8 +364,9 @@ function Root() {
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
       <PushedBack color={cw.case}>{showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}</PushedBack>
       <AuthHost />
-      {deckBridge ? <DeckHost bridge={deckBridge} /> : null}
+      {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
       <ConnectNotice />
+      {TRANSFER_SHOTS ? <TransferShots /> : null}
       <ToastHost />
     </View>
   );

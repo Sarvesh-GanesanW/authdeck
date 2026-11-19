@@ -1,0 +1,94 @@
+/** What the transfer screens show for each transfer, offer and share. Pure. */
+import type { IncomingOffer, TransferRow } from '../../transfer/controller';
+import { directionWords, sizeWords, speedWords, timeLeftWords } from '../../transfer/words';
+
+export type RowAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'open' | 'remove';
+
+export interface RowView {
+  name: string;
+  /** "To MacBook" / "From MacBook". */
+  direction: string;
+  /** 0 to 1. */
+  progress: number;
+  /** "1.1 GB of 1.8 GB", "Paused", "Saved as report (1).pdf"… */
+  status: string;
+  /** "12 MB/s", while running. */
+  speed: string | null;
+  timeLeft: string | null;
+  /** The failure in plain words, for a failed row. */
+  problem: string | null;
+  /** Buttons, in the order they are drawn; the last one is the main one. */
+  actions: RowAction[];
+}
+
+export const ACTION_LABELS: Record<RowAction, string> = {
+  pause: 'Pause',
+  resume: 'Resume',
+  cancel: 'Cancel',
+  retry: 'Try again',
+  open: 'Open',
+  remove: 'Remove',
+};
+
+function amountWords(row: TransferRow): string {
+  return `${sizeWords(row.bytesDone)} of ${sizeWords(row.size)}`;
+}
+
+export function rowView(row: TransferRow, computerName: string): RowView {
+  const base = {
+    name: row.name,
+    direction: directionWords(row.direction, computerName),
+    progress: row.size > 0 ? Math.min(1, row.bytesDone / row.size) : row.state === 'done' ? 1 : 0,
+    speed: null,
+    timeLeft: null,
+    problem: null,
+  };
+  switch (row.state) {
+    case 'running':
+      return {
+        ...base,
+        status: amountWords(row),
+        speed: speedWords(row.bytesPerSecond),
+        timeLeft: timeLeftWords(row.size - row.bytesDone, row.bytesPerSecond),
+        actions: ['cancel', 'pause'],
+      };
+    case 'paused':
+      return { ...base, status: `Paused at ${amountWords(row)}`, actions: ['cancel', 'resume'] };
+    case 'waiting-token':
+      return { ...base, status: `Waiting for ${computerName}`, actions: ['cancel'] };
+    case 'failed':
+      return { ...base, status: `Stopped at ${amountWords(row)}`, problem: row.failure?.message ?? 'It stopped.', actions: row.failure?.canRetry === false ? ['remove'] : ['remove', 'retry'] };
+    case 'cancelled':
+      return { ...base, status: 'Cancelled', actions: ['remove'] };
+    case 'done':
+      return row.direction === 'download'
+        ? { ...base, status: `Saved as ${row.savedName ?? row.name}`, actions: row.savedUri ? ['remove', 'open'] : ['remove'] }
+        : { ...base, status: `Sent, ${sizeWords(row.size)}`, actions: ['remove'] };
+  }
+}
+
+/** Transfers moving or about to move: what the header's indicator stands for. */
+export function activeRows(rows: readonly TransferRow[]): TransferRow[] {
+  return rows.filter((row) => row.state === 'running' || row.state === 'waiting-token');
+}
+
+/** How far the active transfers are together, 0 to 1. */
+export function overallProgress(rows: readonly TransferRow[]): number {
+  const size = rows.reduce((n, row) => n + row.size, 0);
+  return size > 0 ? rows.reduce((n, row) => n + row.bytesDone, 0) / size : 0;
+}
+
+/** What the incoming sheet says: one offer names the file, several count them. */
+export function incomingSentence(offers: readonly IncomingOffer[]): string {
+  const first = offers[0];
+  if (!first) return '';
+  const computers = new Set(offers.map((o) => o.computerName));
+  if (offers.length === 1) return `${first.computerName} wants to send you ${first.name} (${sizeWords(first.size)})`;
+  const from = computers.size === 1 ? first.computerName : 'Your computers';
+  return `${from} ${computers.size === 1 ? 'wants' : 'want'} to send you ${offers.length} files (${sizeWords(offers.reduce((n, o) => n + o.size, 0))})`;
+}
+
+/** One line under the share sheet's title. */
+export function sharedSummary(count: number, bytes: number): string {
+  return `${count === 1 ? '1 file' : `${count} files`}, ${sizeWords(bytes)}.`;
+}

@@ -24,6 +24,7 @@ import { Bands, outlineBands, Shape, VOXEL } from '../../ui/voxel';
 import { computerDetail, Lamp, OsTile } from '../pair/ComputerTile';
 import { AGENT_COMMAND } from '../pair/pairing';
 import { deckBridge } from '../../platform/device';
+import { FilesSection } from '../transfer/FilesSection';
 import { type ConfirmRequest, ConfirmSheet } from './ConfirmSheet';
 
 /**
@@ -89,6 +90,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
           </Animated.View>
         ))}
       </View>
+      {deckBridge ? null : <FilesSection />}
       {keyIsInBrowserStorage ? (
         <Text variant="caption" tone="dim" style={{ marginTop: 14 }}>
           {KEY_IN_BROWSER_NOTICE}

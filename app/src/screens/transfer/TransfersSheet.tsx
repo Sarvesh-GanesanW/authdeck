@@ -1,0 +1,127 @@
+/** Every transfer this phone knows: progress, speed and time left, with Pause, Resume, Cancel, Try again and Open. */
+import { View } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
+
+import { haptics } from '../../lib/haptics';
+import { useStore } from '../../state/store';
+import { transfers, useTransfers } from '../../transfer/app';
+import { isFinished, type TransferRow } from '../../transfer/controller';
+import { openReceivedFile } from '../../transfer/open';
+import { useLive } from '../../state/live';
+import { GhostButton } from '../../ui/controls';
+import type { GlyphName } from '../../ui/Icon';
+import { Sheet } from '../../ui/Sheet';
+import { Text } from '../../ui/Text';
+import { Group, Section } from '../settings/rows';
+import { OfferRow, SAVED_WHERE } from './IncomingSheet';
+import { ProgressTrack } from './parts';
+import { ACTION_LABELS, type RowAction, rowView } from './view';
+
+const ACTION_ICONS: Record<RowAction, GlyphName> = {
+  pause: 'pause',
+  resume: 'play',
+  cancel: 'close',
+  retry: 'reload',
+  open: 'file',
+  remove: 'trash',
+};
+
+const report = (title: string) => (err: unknown) => {
+  haptics.error();
+  useLive.getState().showToast({ tone: 'fail', title, detail: err instanceof Error ? err.message : String(err) });
+};
+
+function runAction(row: TransferRow, action: RowAction): void {
+  const controller = transfers;
+  if (!controller) return;
+  haptics.tick();
+  const id = row.transferId;
+  const actions: Record<RowAction, () => Promise<void>> = {
+    pause: () => controller.pause(id),
+    resume: () => controller.resume(id),
+    cancel: () => controller.cancel(id),
+    retry: () => controller.retry(id),
+    remove: () => controller.remove(id),
+    open: () => openReceivedFile(row.savedUri!, row.savedName ?? row.name),
+  };
+  actions[action]().catch(report(action === 'open' ? `Couldn't open ${row.savedName ?? row.name}` : `Couldn't ${ACTION_LABELS[action].toLowerCase()} ${row.name}`));
+}
+
+export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const rows = useTransfers((view) => view.rows);
+  const offers = useTransfers((view) => view.incoming);
+  const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
+  const anyFinished = rows.some(isFinished);
+  return (
+    <Sheet
+      visible={visible}
+      onClose={onClose}
+      title="Transfers"
+      subtitle="Files moving between this phone and your computers."
+      maxWidth={640}
+      tall
+      footer={anyFinished ? <GhostButton label="Clear finished" icon="close" onPress={() => void transfers?.clearFinished().catch(report("Couldn't clear the list"))} /> : undefined}
+    >
+      {offers.length > 0 ? (
+        <Section title="Waiting for you" footer={SAVED_WHERE}>
+          <Group>
+            {offers.map((offer) => (
+              <OfferRow key={offer.offerId} offer={offer} />
+            ))}
+          </Group>
+        </Section>
+      ) : null}
+      {rows.length === 0 && offers.length === 0 ? (
+        <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet, or use Send to phone in AuthDeck Agent.</Text>
+      ) : rows.length === 0 ? null : (
+        <Group>
+          {rows.map((row) => (
+            <TransferRowView key={row.transferId} row={row} computerName={(row.agentId && names[row.agentId]) || 'Computer'} />
+          ))}
+        </Group>
+      )}
+    </Sheet>
+  );
+}
+
+function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
+  const view = rowView(row, computerName);
+  return (
+    <View style={{ gap: 8, paddingHorizontal: 18, paddingVertical: 14 }}>
+      <View style={{ gap: 2 }}>
+        <Text weight="semibold" numberOfLines={1} ellipsizeMode="middle">
+          {view.name}
+        </Text>
+        <Text variant="caption" tone="dim">
+          {view.direction}
+        </Text>
+      </View>
+      <ProgressTrack progress={view.progress} label={`${view.name}, ${view.status}`} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 }}>
+        <Text variant="label" tone="dim" style={{ flexShrink: 1 }}>
+          {view.status}
+        </Text>
+        {view.speed ? (
+          <Text variant="label" tone="dim">
+            {view.speed}
+          </Text>
+        ) : null}
+        {view.timeLeft ? (
+          <Text variant="label" tone="dim">
+            {view.timeLeft}
+          </Text>
+        ) : null}
+      </View>
+      {view.problem ? (
+        <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">
+          {view.problem}
+        </Text>
+      ) : null}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10 }}>
+        {view.actions.map((action) => (
+          <GhostButton key={action} small icon={ACTION_ICONS[action]} label={ACTION_LABELS[action]} onPress={() => runAction(row, action)} />
+        ))}
+      </View>
+    </View>
+  );
+}

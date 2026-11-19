@@ -39,6 +39,7 @@ import { PageTabs } from './PageTabs';
 import { Pager } from './Pager';
 import { type HeaderRoom, pillDotOnly } from './headerRoom';
 import { StatusPill } from './StatusPill';
+import { TransferIndicator } from '../transfer/TransferIndicator';
 import { useTwoFaPage } from './twoFaPage';
 import { typeOtpCode } from './typeOtp';
 import { useAddAccount } from './useAddAccount';
@@ -507,6 +508,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const statusPill = <StatusPill name={name} compact={compact} dotOnly={pillDot} onPress={showComputerSheet} />;
   const settingsButton = <HeaderButton label="Settings" icon="settings-cog" iconOnly compact={compact} onPress={() => setShowSettings(true)} />;
   const vaultControls = vaultShown ? <VaultControls compact={compact} /> : null;
+  const transferIndicator = <TransferIndicator compact={compact} />;
 
   const sidePad = { paddingLeft: insets.left + m.margin, paddingRight: insets.right + m.margin };
   const paneOpen = wide && editing && !!selected;
@@ -524,6 +526,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
           <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control + 4 }, sidePad]}>
             {statusPill}
             <Fill />
+            {transferIndicator}
             {editButton}
             {settingsButton}
           </View>
@@ -540,6 +543,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
           {/* On a phone the tabs bar takes the free width, so every control is one gap apart. */}
           {compact ? null : <Fill onWidth={onFillWidth} />}
           {vaultControls}
+          {transferIndicator}
           {/* Only the page tabs give up width; the computer's name goes first, leaving its light. */}
           <View style={{ flexShrink: 0, maxWidth: pillMax }}>{statusPill}</View>
           {editButton}

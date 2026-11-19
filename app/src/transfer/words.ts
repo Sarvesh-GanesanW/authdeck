@@ -1,0 +1,108 @@
+/**
+ * How file transfers read on screen: sizes, speeds, time left, and each failure in plain words.
+ * Pure. The person never sees the protocol's own terms (tokens, chunks, pins).
+ */
+import type { TransferDirection, TransferErrorCode } from '../../modules/authdeck-transfer';
+import { THIS_DEVICE, THIS_DEVICE_START } from '../platform/deviceNoun';
+
+const UNITS = ['KB', 'MB', 'GB', 'TB'] as const;
+const STEP = 1000;
+
+/** "512 bytes", "4.2 MB", "120 MB", "1.3 GB": decimal units, as phones and Finder show them. */
+export function sizeWords(bytes: number): string {
+  if (bytes < STEP) return bytes === 1 ? '1 byte' : `${Math.max(0, Math.round(bytes))} bytes`;
+  let value = bytes / STEP;
+  let unit = 0;
+  while (value >= STEP && unit < UNITS.length - 1) {
+    value /= STEP;
+    unit++;
+  }
+  const shown = value < 10 ? value.toFixed(1).replace(/\.0$/, '') : String(Math.round(value));
+  return `${shown} ${UNITS[unit]}`;
+}
+
+/** "12.4 MB/s"; null while nothing is moving. */
+export function speedWords(bytesPerSecond: number): string | null {
+  if (!(bytesPerSecond > 0)) return null;
+  return `${sizeWords(bytesPerSecond)}/s`;
+}
+
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+
+/** "8 s left", "3 min left", "1 h 20 min left"; null when the speed doesn't say. */
+export function timeLeftWords(bytesLeft: number, bytesPerSecond: number): string | null {
+  if (!(bytesPerSecond > 0) || bytesLeft <= 0) return null;
+  const seconds = Math.ceil(bytesLeft / bytesPerSecond);
+  if (seconds < MINUTE) return `${seconds} s left`;
+  if (seconds < HOUR) return `${Math.ceil(seconds / MINUTE)} min left`;
+  const hours = Math.floor(seconds / HOUR);
+  const minutes = Math.round((seconds - hours * HOUR) / MINUTE);
+  return minutes > 0 ? `${hours} h ${minutes} min left` : `${hours} h left`;
+}
+
+/** A transfer's direction from the phone's side. */
+export function directionWords(direction: TransferDirection, computerName: string): string {
+  return direction === 'upload' ? `To ${computerName}` : `From ${computerName}`;
+}
+
+/** The computer has no room for an offered file (file.offer answered `insufficient_space`). */
+export function noRoomOnComputer(computerName: string, fileName: string, needed: number, free: number): { title: string; detail: string } {
+  return {
+    title: `${computerName} doesn't have room for ${fileName}`,
+    detail: `It needs ${sizeWords(needed)} free and has ${sizeWords(free)}. Free up space on ${computerName}, then send it again.`,
+  };
+}
+
+/** Several offers in one go found no room. */
+export function noRoomForSeveral(computerName: string, count: number, needed: number, free: number): { title: string; detail: string } {
+  return {
+    title: `${computerName} doesn't have room for ${count} of the files`,
+    detail: `They need ${sizeWords(needed)} free and it has ${sizeWords(free)}. Free up space on ${computerName}, then send them again.`,
+  };
+}
+
+/** What went wrong, and whether trying again can help. */
+export interface FailureWords {
+  message: string;
+  canRetry: boolean;
+}
+
+/** A native failure code in the person's words. */
+export function failureWords(code: TransferErrorCode, direction: TransferDirection, computerName: string): FailureWords {
+  const sending = direction === 'upload';
+  switch (code) {
+    case 'pin_mismatch':
+      return { message: `${computerName}'s identity changed, so nothing was sent. Pair ${computerName} again, then try again.`, canRetry: false };
+    case 'not_allowed':
+      return { message: `${computerName} turned this transfer down. If ${THIS_DEVICE} was unpaired there, pair it again.`, canRetry: false };
+    case 'unreachable':
+      return { message: `Couldn't reach ${computerName}. Check that both are on the same network and AuthDeck Agent is running.`, canRetry: true };
+    case 'too_many_retries':
+      return { message: `The connection to ${computerName} kept dropping.`, canRetry: true };
+    case 'insufficient_space':
+    case 'disk_full':
+      return sending
+        ? { message: `${computerName} ran out of room. Free up space there, then try again.`, canRetry: true }
+        : { message: `${THIS_DEVICE_START} ran out of room. Free up space, then try again.`, canRetry: true };
+    case 'source_unreadable':
+      return { message: `${THIS_DEVICE_START} can't read the file any more. Pick it again.`, canRetry: false };
+    case 'source_changed':
+      return sending
+        ? { message: `The file changed on ${THIS_DEVICE} while it was being sent. Send it again.`, canRetry: false }
+        : { message: `The file changed or moved on ${computerName}. Send it again from there.`, canRetry: false };
+    case 'transfer_unknown':
+    case 'unknown_transfer':
+      return { message: `${computerName} no longer has this transfer. ${sending ? 'Send the file again.' : 'Send it again from there.'}`, canRetry: false };
+    case 'chunk_mismatch':
+      return { message: 'The file arrived damaged.', canRetry: true };
+    case 'bad_input':
+    case 'internal':
+      return { message: 'AuthDeck hit a problem moving this file.', canRetry: true };
+  }
+}
+
+/** A transfer the computer forgot (cancelled there, or ended after a long pause). */
+export function goneWords(direction: TransferDirection, computerName: string): FailureWords {
+  return failureWords('transfer_unknown', direction, computerName);
+}
