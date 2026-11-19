@@ -15,7 +15,7 @@ function setUp() {
   };
   const handlers = {
     isFromDeck: (event: IpcMainInvokeEvent) => (event as unknown as { deck: boolean }).deck,
-    agent: { address: record('address'), pairingTicket: record('pairingTicket'), pairingDone: record('pairingDone') },
+    agent: { address: record('address'), pairingTicket: record('pairingTicket'), pairingDone: record('pairingDone'), askToPairAgain: record('askToPairAgain') },
     secrets: { protection: record('protection'), get: record('get'), set: record('set'), delete: record('delete') },
     files: { readText: record('readText'), writeText: record('writeText'), list: record('list'), remove: record('remove'), removeFolder: record('removeFolder') },
     lock: { state: record('state'), confirm: record('confirm'), setPasscode: record('setPasscode'), setEnabled: record('setEnabled'), relock: record('relock') },

@@ -67,10 +67,22 @@ export interface DeckAgentBridge {
   /** Rejects with code 'agent-not-running' while the agent is starting or failed to start. */
   address(): Promise<DeckAgentAddress>;
   /**
-   * Opens pairing for this deck. Rejects with 'pairing-busy' while the pairing view in the agent
-   * window is open for another device, so a code shown there is never handed over too.
+   * Opens pairing for this deck, once per time a person asked for it. Main arms one ticket when
+   * the person opens the deck while it isn't paired (Open Deck in the tray, "Use this computer
+   * as a deck" or "Open deck" in the agent window), or confirms askToPairAgain(). The ticket is
+   * single use and the arming lapses with the pairing window (60 seconds), so an unpaired deck
+   * can't pair itself again on its own.
+   *
+   * Rejects with 'not-armed' when no person asked; with 'pairing-busy' while the pairing view in
+   * the agent window is open for another device, so a code shown there is never handed over too.
    */
   pairingTicket(): Promise<DeckPairingTicket>;
+  /**
+   * Asks the person, in a native dialog on the deck window, "Pair this deck with AuthDeck Agent
+   * again?" (Pair again / Cancel, Cancel the default). Resolves true and arms one ticket on
+   * "Pair again"; resolves false on Cancel.
+   */
+  askToPairAgain(): Promise<boolean>;
   /** Tells the main process the ticket is used up (paired or failed); it closes pairing at once. */
   pairingDone(): Promise<void>;
 }
@@ -253,6 +265,7 @@ export function deckClipboardSecretProblem(text: unknown, clearAfterMs: unknown)
 export type DeckBridgeErrorCode =
   | 'agent-not-running'
   | 'pairing-busy'
+  | 'not-armed'
   | 'bad-name'
   | 'bad-path'
   | 'too-large'

@@ -9,6 +9,7 @@ export interface DeckHandlers {
     address(): DeckAgentAddress;
     pairingTicket(): DeckPairingTicket;
     pairingDone(): void;
+    askToPairAgain(): Promise<boolean>;
   };
   secrets: {
     protection(): Promise<DeckSecretProtection>;
@@ -50,6 +51,7 @@ function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
     [DECK_IPC.agentAddress]: () => agent.address(),
     [DECK_IPC.agentPairingTicket]: () => agent.pairingTicket(),
     [DECK_IPC.agentPairingDone]: () => agent.pairingDone(),
+    [DECK_IPC.agentAskToPairAgain]: () => agent.askToPairAgain(),
     [DECK_IPC.secretsProtection]: () => secrets.protection(),
     [DECK_IPC.secretsGet]: (name) => secrets.get(name),
     [DECK_IPC.secretsSet]: (name, value) => secrets.set(name, value),

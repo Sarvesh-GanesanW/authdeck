@@ -60,6 +60,12 @@ export class DeckWindow {
     return window && !window.isDestroyed() ? window.webContents : null;
   }
 
+  /** The window when it exists, to attach a dialog to; never makes one. */
+  get browserWindow(): BrowserWindow | null {
+    const window = this.window;
+    return window && !window.isDestroyed() ? window : null;
+  }
+
   /** Makes the window, hidden, if it isn't there yet, so the deck connects without being shown. */
   ensure(): BrowserWindow {
     if (this.window && !this.window.isDestroyed()) return this.window;

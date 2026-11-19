@@ -1,4 +1,4 @@
-import { Notification, clipboard, safeStorage, systemPreferences, type IpcMain } from 'electron';
+import { Notification, clipboard, dialog, safeStorage, systemPreferences, type BrowserWindow, type IpcMain, type MessageBoxOptions } from 'electron';
 import path from 'node:path';
 import type { RunningAgent } from '../../../../agent/src/agent.ts';
 import { pairUrl } from '../../../../agent/src/banner.ts';
@@ -34,6 +34,25 @@ export interface DeckSystem {
   touchId: TouchId;
   notify: (title: string, body: string, onClick: () => void) => void;
   clipboard: TextClipboard;
+  /** Asks "Pair this deck with AuthDeck Agent again?" in a dialog on `parent`; true on Pair again. */
+  confirmPairAgain: (parent: BrowserWindow | null) => Promise<boolean>;
+}
+
+const PAIR_AGAIN_BUTTONS = ['Pair again', 'Cancel'];
+const PAIR_AGAIN_BUTTON = 0;
+const PAIR_AGAIN_CANCEL = 1;
+
+async function confirmPairAgainDialog(parent: BrowserWindow | null): Promise<boolean> {
+  const options: MessageBoxOptions = {
+    type: 'question',
+    message: 'Pair this deck with AuthDeck Agent again?',
+    buttons: PAIR_AGAIN_BUTTONS,
+    defaultId: PAIR_AGAIN_CANCEL,
+    cancelId: PAIR_AGAIN_CANCEL,
+    noLink: true,
+  };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return response === PAIR_AGAIN_BUTTON;
 }
 
 export interface ComputerDeckOptions {
@@ -90,6 +109,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
       notification.on('close', () => live.delete(notification));
       notification.show();
     },
+    confirmPairAgain: confirmPairAgainDialog,
   };
 }
 
@@ -105,12 +125,14 @@ export class ComputerDeck {
   private readonly lock: DeckLock;
   private readonly tickets: DeckPairingTickets;
   private readonly clipboard: ClipboardSecrets;
+  private readonly system: DeckSystem;
 
   private readonly options: ComputerDeckOptions;
 
   constructor(options: ComputerDeckOptions) {
     this.options = options;
     const system = options.system ?? electronSystem(options.platform);
+    this.system = system;
     const dir = path.join(options.home, DECK_DIR_NAME);
     this.lock = new DeckLock({ file: new SealedJsonFile(path.join(dir, 'lock.bin'), system.sealer, emptyLockRecord, parseLockRecord), touchId: system.touchId, cost: SCRYPT_COST });
     this.secrets = new DeckSecretStore({
@@ -140,6 +162,11 @@ export class ComputerDeck {
     });
   }
 
+  /** A person asked to pair the deck (Open Deck while it isn't paired): the deck page may take one ticket. */
+  armPairing(): void {
+    this.tickets.arm();
+  }
+
   /** The deck paired with this agent before. */
   isPaired(): boolean {
     return this.options.agentHost.config().devices.some(isComputerDeck);
@@ -152,6 +179,7 @@ export class ComputerDeck {
         address: () => this.address(),
         pairingTicket: () => this.tickets.ticket(),
         pairingDone: () => this.tickets.done(),
+        askToPairAgain: () => this.tickets.armIfConfirmed(() => this.system.confirmPairAgain(this.window.browserWindow)),
       },
       secrets: this.secrets,
       files: this.files,

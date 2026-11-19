@@ -12,6 +12,7 @@ export const DECK_IPC = {
   agentAddress: 'deck:agent.address',
   agentPairingTicket: 'deck:agent.pairingTicket',
   agentPairingDone: 'deck:agent.pairingDone',
+  agentAskToPairAgain: 'deck:agent.askToPairAgain',
   secretsProtection: 'deck:secrets.protection',
   secretsGet: 'deck:secrets.get',
   secretsSet: 'deck:secrets.set',

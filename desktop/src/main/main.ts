@@ -174,7 +174,10 @@ function syncDock(): void {
  */
 function showDeck(): void {
   if (quitting) return;
-  if (!deck.isPaired() && windowOnScreen() && showsPairing(viewState())) window?.hide();
+  const paired = deck.isPaired();
+  // The person asked for the deck: it may pair once. A paired deck needs no ticket.
+  if (!paired) deck.armPairing();
+  if (!paired && windowOnScreen() && showsPairing(viewState())) window?.hide();
   if (isMac) void app.dock?.show();
   deck.window.show();
 }

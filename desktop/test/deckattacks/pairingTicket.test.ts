@@ -54,7 +54,8 @@ describe('computer deck review: unpairing the deck', () => {
       setTimer: () => () => undefined,
     });
 
-    // First pairing, after the person chose Open Deck.
+    // First pairing, after the person chose Open Deck (main arms one ticket for that click).
+    tickets.arm();
     tickets.ticket();
     tickets.done();
 

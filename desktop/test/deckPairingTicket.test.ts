@@ -26,20 +26,23 @@ function fakeAgent(): TicketAgent & { opened: number; closed: number; window: Pa
   return agent;
 }
 
-function tickets(options: { agent?: TicketAgent | null; busy?: boolean } = {}) {
+/** Tickets for a deck a person just opened (armed), unless `armed` is false. */
+function tickets(options: { agent?: TicketAgent | null; busy?: boolean; armed?: boolean } = {}) {
   const timers: (() => void)[] = [];
+  const clock = { now: NOW };
   const agent = options.agent === undefined ? fakeAgent() : options.agent;
   const deck = new DeckPairingTickets({
     agent: () => agent,
     pairLink: (secret, port) => `authdeck://pair?p=${port}&h=127.0.0.1&s=${secret}`,
     agentWindowServesPairing: () => options.busy ?? false,
-    now: () => NOW,
+    now: () => clock.now,
     setTimer: (run) => {
       timers.push(run);
       return () => timers.splice(timers.indexOf(run), 1);
     },
   });
-  return { deck, agent, timers };
+  if (options.armed ?? true) deck.arm();
+  return { deck, agent, timers, clock };
 }
 
 function codeOf(run: () => unknown): string | null {
@@ -82,6 +85,7 @@ describe('deck pairing ticket', () => {
     const { deck, agent } = tickets();
     deck.ticket();
     agent!.openPairing();
+    deck.arm();
     deck.done();
     assert.equal(agent!.pairingWindow()?.pairSecret, 'secret-2');
   });
@@ -89,5 +93,45 @@ describe('deck pairing ticket', () => {
   it('refuses while the agent window shows its pairing view, or no agent runs', () => {
     assert.equal(codeOf(() => tickets({ busy: true }).deck.ticket()), 'pairing-busy');
     assert.equal(codeOf(() => tickets({ agent: null }).deck.ticket()), 'agent-not-running');
+  });
+
+  it('gives no ticket that no person asked for', () => {
+    const { deck, agent } = tickets({ armed: false });
+    assert.equal(codeOf(() => deck.ticket()), 'not-armed');
+    assert.equal((agent as ReturnType<typeof fakeAgent>).opened, 0);
+  });
+
+  it('gives one ticket per arming', () => {
+    const { deck } = tickets();
+    deck.ticket();
+    assert.equal(codeOf(() => deck.ticket()), 'not-armed');
+    deck.arm();
+    deck.arm();
+    deck.ticket();
+    assert.equal(codeOf(() => deck.ticket()), 'not-armed', 'arming twice still gives one ticket');
+  });
+
+  it('lets an unused arming lapse with the pairing window', () => {
+    const { deck, clock } = tickets();
+    clock.now += DECK_TICKET_MS + 1;
+    assert.equal(codeOf(() => deck.ticket()), 'not-armed');
+  });
+
+  it('keeps the arming while the agent window is busy, so a retry works', () => {
+    let busy = true;
+    const agent = fakeAgent();
+    const deck = new DeckPairingTickets({ agent: () => agent, pairLink: () => 'x', agentWindowServesPairing: () => busy, now: () => NOW, setTimer: () => () => undefined });
+    deck.arm();
+    assert.equal(codeOf(() => deck.ticket()), 'pairing-busy');
+    busy = false;
+    assert.equal(codeOf(() => deck.ticket()), null);
+  });
+
+  it('arms one ticket when the person confirms pairing again, and none when they cancel', async () => {
+    const { deck } = tickets({ armed: false });
+    assert.equal(await deck.armIfConfirmed(async () => false), false);
+    assert.equal(codeOf(() => deck.ticket()), 'not-armed');
+    assert.equal(await deck.armIfConfirmed(async () => true), true);
+    assert.equal(codeOf(() => deck.ticket()), null);
   });
 });

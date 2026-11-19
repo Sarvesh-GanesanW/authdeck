@@ -32,6 +32,7 @@ const bridge: DeckBridge = {
     address: () => invoke(DECK_IPC.agentAddress),
     pairingTicket: () => invoke(DECK_IPC.agentPairingTicket),
     pairingDone: () => invoke(DECK_IPC.agentPairingDone),
+    askToPairAgain: () => invoke(DECK_IPC.agentAskToPairAgain),
   },
   secrets: {
     protection: () => invoke(DECK_IPC.secretsProtection),
