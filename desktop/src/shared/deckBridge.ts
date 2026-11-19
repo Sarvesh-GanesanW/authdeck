@@ -209,13 +209,20 @@ export type DeckAttentionReason = 'env-release' | 'env-join' | 'env-change' | 'v
 
 export interface DeckAttention {
   reason: DeckAttentionReason;
-  /** Shown in the system notification when the window can't be brought forward; no secrets. */
+  /** The notification's title: names the set and the computer, never a value or a command line. */
   title: string;
-  body: string;
+  /**
+   * Not shown. The main process writes the notification's text for each reason, so a command line
+   * or its arguments never reach a notification. Optional, and ignored when sent.
+   */
+  body?: string;
 }
 
 export interface DeckWindow {
-  /** Shows the deck window and brings it forward; posts a notification that opens it as well. */
+  /**
+   * Brings the deck window forward without taking keyboard focus (showInactive), and posts a
+   * notification whose click shows and focuses the deck.
+   */
   requestAttention(attention: DeckAttention): Promise<void>;
   /**
    * Keeps the window out of screenshots and screen sharing while a recovery phrase or codes are

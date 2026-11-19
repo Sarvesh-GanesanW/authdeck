@@ -1,15 +1,12 @@
 import { BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { COMPUTER_DECK_ORIGIN } from '../../../../agent/src/protocol.ts';
-import type { DeckAttention, DeckAttentionReason, DeckPlatform } from '../../shared/deckBridge.ts';
+import type { DeckPlatform } from '../../shared/deckBridge.ts';
 import { DECK_IPC, isDeckSender } from '../../shared/deckIpc.ts';
+import { attentionNotice, bringForwardWithoutFocus } from './attention.ts';
 import { computerNameArgument } from './computerNameArgument.ts';
 import { deckSession } from './deckSession.ts';
 import { DeckError } from './errors.ts';
 import { DECK_INDEX_URL } from './scheme.ts';
-
-const ATTENTION_REASONS: readonly DeckAttentionReason[] = ['env-release', 'env-join', 'env-change', 'vault-approve'];
-const MAX_TITLE_LENGTH = 120;
-const MAX_BODY_LENGTH = 400;
 
 export interface DeckWindowDeps {
   platform: DeckPlatform;
@@ -30,15 +27,6 @@ export interface DeckWindowDeps {
 /** Same-origin navigation only (a reload of the deck); everything else is refused. */
 function isDeckUrl(url: string): boolean {
   return url.startsWith(`${COMPUTER_DECK_ORIGIN}/`);
-}
-
-/** The attention a page asked for, checked; it goes into a system notification. */
-export function readAttention(input: unknown): DeckAttention {
-  const { reason, title, body } = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
-  if (!ATTENTION_REASONS.includes(reason as DeckAttentionReason) || typeof title !== 'string' || typeof body !== 'string') {
-    throw new DeckError('bad-name', 'The deck asked for attention without a known reason, title and text.');
-  }
-  return { reason: reason as DeckAttentionReason, title: title.slice(0, MAX_TITLE_LENGTH), body: body.slice(0, MAX_BODY_LENGTH) };
 }
 
 /**
@@ -85,11 +73,16 @@ export class DeckWindow {
     return !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
   }
 
-  /** Shows the deck and posts a notification that shows it again when clicked. */
+  /**
+   * Brings the deck forward without taking keyboard focus, and posts a notification whose click
+   * shows and focuses it.
+   */
   requestAttention(input: unknown): void {
-    const attention = readAttention(input);
-    this.show();
-    this.deps.notify(attention.title, attention.body, () => this.show());
+    const notice = attentionNotice(input);
+    const window = this.ensure();
+    if (window.webContents.isLoading()) window.once('ready-to-show', () => bringForwardWithoutFocus(window));
+    else bringForwardWithoutFocus(window);
+    this.deps.notify(notice.title, notice.body, () => this.show());
   }
 
   /** Returns whether the window is now kept out of screenshots; Linux can't. */
