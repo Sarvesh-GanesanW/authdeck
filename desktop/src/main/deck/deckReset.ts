@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import type { DeviceForm } from '../../../../agent/src/protocol.ts';
 import { isComputerDeck } from '../../shared/state.ts';
+import { DeckError } from './errors.ts';
 
 /** The confirmation shown before a reset (a native dialog in the app, a stub in tests). */
 export const RESET_DECK_CONFIRMATION = {
@@ -47,6 +48,26 @@ export async function resetDeck(steps: DeckResetSteps): Promise<boolean> {
   return true;
 }
 
+/** What follows a reset the deck page asked for. */
+export interface AfterDeckPageReset {
+  /** The person confirmed a fresh start: the reloaded deck may pair once. */
+  armPairing(): void;
+  /** Reloads the deck window to its fresh start, after the page has its answer. */
+  reloadDeck(): void;
+}
+
+/**
+ * Reset deck, asked for by the deck page (its storage is damaged): the same reset, behind the
+ * same native confirmation, so the page alone can never reset. The window stays open (its page
+ * waits for the answer) and is reloaded once the reset is done.
+ */
+export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset): Promise<boolean> {
+  if (!(await resetDeck(steps))) return false;
+  after.armPairing();
+  after.reloadDeck();
+  return true;
+}
+
 /** The part of the running agent unpairing needs. */
 export interface UnpairingAgent {
   revokeDevice(deviceId: string): boolean;
@@ -61,4 +82,9 @@ export function agentForUnpairing<A extends UnpairingAgent>(agent: A | null): A 
 /** Unpairs every device paired as the computer deck; phones and tablets stay. */
 export function unpairComputerDecks(agent: UnpairingAgent, devices: readonly { deviceId: string; form?: DeviceForm }[]): void {
   for (const device of devices.filter(isComputerDeck)) agent.revokeDevice(device.deviceId);
+}
+
+/** For the deck page: rejects with 'agent-not-running' (a code the page reads) when the agent is down. */
+export function checkAgentRunningForDeckPage(agent: UnpairingAgent | null): void {
+  if (!agent) throw new DeckError('agent-not-running', "AuthDeck Agent is not running, so the deck can't be reset. Open the agent window to see why.");
 }

@@ -8,7 +8,7 @@ import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
-import { agentForUnpairing, resetDeck, unpairComputerDecks } from './deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
 import { clearDeckBrowserStorage } from './deckSession.ts';
 import { DeckLock, type TouchId } from './deckLock.ts';
 import { DeckRecordFile } from './deckRecord.ts';
@@ -41,6 +41,22 @@ export interface DeckSystem {
   confirmPairAgain: (parent: BrowserWindow | null) => Promise<boolean>;
   /** Clears the deck window's browser storage. */
   clearBrowserStorage: () => Promise<void>;
+  /** Asks "Reset the deck?" in a dialog on `parent` (Cancel the default); true on Reset. */
+  confirmReset: (parent: BrowserWindow | null) => Promise<boolean>;
+}
+
+async function confirmResetDialog(parent: BrowserWindow | null): Promise<boolean> {
+  const options: MessageBoxOptions = {
+    type: 'warning',
+    message: RESET_DECK_CONFIRMATION.message,
+    detail: RESET_DECK_CONFIRMATION.detail,
+    buttons: [...RESET_DECK_CONFIRMATION.buttons],
+    defaultId: RESET_DECK_CONFIRMATION.cancelButton,
+    cancelId: RESET_DECK_CONFIRMATION.cancelButton,
+    noLink: true,
+  };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return response === RESET_DECK_CONFIRMATION.resetButton;
 }
 
 const PAIR_AGAIN_BUTTONS = ['Pair again', 'Cancel'];
@@ -116,6 +132,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
     },
     confirmPairAgain: confirmPairAgainDialog,
     clearBrowserStorage: clearDeckBrowserStorage,
+    confirmReset: confirmResetDialog,
   };
 }
 
@@ -176,19 +193,40 @@ export class ComputerDeck {
   }
 
   /**
-   * Reset deck (the deck's row in the agent window): on the person's go-ahead (`confirm`), forgets
+   * Reset deck from the deck's row in the agent window: asks in a dialog on `parent`, then forgets
    * the deck's storage and browser storage and unpairs it. Resolves false when they cancelled.
    */
-  reset(confirm: () => Promise<boolean>): Promise<boolean> {
-    return resetDeck({
-      confirm,
-      checkCanUnpair: () => void agentForUnpairing(this.options.agentHost.running),
-      closeWindow: () => this.window.destroy(),
+  reset(parent: BrowserWindow | null): Promise<boolean> {
+    return resetDeck(this.resetSteps(parent, () => this.window.destroy()));
+  }
+
+  /** Reset deck asked for by the deck page: the same reset and confirmation, on the deck window. */
+  private askToReset(): Promise<boolean> {
+    const steps = this.resetSteps(this.window.browserWindow, () => undefined);
+    return resetFromDeckPage(
+      {
+        ...steps,
+        checkCanUnpair: () => checkAgentRunningForDeckPage(this.options.agentHost.running),
+      },
+      {
+        armPairing: () => this.tickets.arm(),
+        // After this turn, so the page gets its answer before it reloads.
+        reloadDeck: () => setTimeout(() => this.window.reload(), 0),
+      },
+    );
+  }
+
+  private resetSteps(parent: BrowserWindow | null, closeWindow: () => void): DeckResetSteps {
+    const agentHost = this.options.agentHost;
+    return {
+      confirm: () => this.system.confirmReset(parent),
+      checkCanUnpair: () => void agentForUnpairing(agentHost.running),
+      closeWindow,
       deckDir: this.dir,
       clearBrowserStorage: () => this.system.clearBrowserStorage(),
       reopenStorage: () => this.openStorage(),
-      unpairDeck: () => unpairComputerDecks(agentForUnpairing(this.options.agentHost.running), this.options.agentHost.config().devices),
-    });
+      unpairDeck: () => unpairComputerDecks(agentForUnpairing(agentHost.running), agentHost.config().devices),
+    };
   }
 
   /** A person asked to pair the deck (Open Deck while it isn't paired): the deck page may take one ticket. */
@@ -238,6 +276,9 @@ export class ComputerDeck {
       },
       clipboard: {
         writeSecret: (text, clearAfterMs) => this.clipboard.writeSecret(text, clearAfterMs),
+      },
+      deck: {
+        askToReset: () => this.askToReset(),
       },
     });
   }

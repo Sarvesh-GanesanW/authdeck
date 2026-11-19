@@ -39,6 +39,9 @@ export interface DeckHandlers {
   clipboard: {
     writeSecret(text: unknown, clearAfterMs: unknown): Promise<void>;
   };
+  deck: {
+    askToReset(): Promise<boolean>;
+  };
 }
 
 type Answer = (...args: unknown[]) => unknown;
@@ -46,7 +49,7 @@ type RequestChannel = Exclude<DeckIpcChannel, `deck:event.${string}`>;
 
 /** One answer per request channel; the compiler checks none is missing. */
 function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
-  const { agent, secrets, files, lock, window, clipboard } = handlers;
+  const { agent, secrets, files, lock, window, clipboard, deck } = handlers;
   return {
     [DECK_IPC.agentAddress]: () => agent.address(),
     [DECK_IPC.agentPairingTicket]: () => agent.pairingTicket(),
@@ -70,6 +73,7 @@ function answers(handlers: DeckHandlers): Record<RequestChannel, Answer> {
     [DECK_IPC.windowProtectContent]: (on) => window.protectContent(on),
     [DECK_IPC.windowIsVisible]: () => window.isVisible(),
     [DECK_IPC.clipboardWriteSecret]: (text, clearAfterMs) => clipboard.writeSecret(text, clearAfterMs),
+    [DECK_IPC.deckAskToReset]: () => deck.askToReset(),
   };
 }
 

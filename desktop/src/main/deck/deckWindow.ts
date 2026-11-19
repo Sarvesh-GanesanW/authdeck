@@ -104,6 +104,11 @@ export class DeckWindow {
     this.webContents?.send(channel, ...args);
   }
 
+  /** Loads the deck page again from the start (after a reset); does nothing without a window. */
+  reload(): void {
+    this.webContents?.reload();
+  }
+
   /** The app is quitting: closes for real. */
   destroy(): void {
     if (this.window && !this.window.isDestroyed()) this.window.destroy();

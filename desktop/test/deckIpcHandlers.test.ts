@@ -21,6 +21,7 @@ function setUp() {
     lock: { state: record('state'), confirm: record('confirm'), setPasscode: record('setPasscode'), setEnabled: record('setEnabled'), relock: record('relock') },
     window: { requestAttention: record('requestAttention'), protectContent: record('protectContent'), isVisible: record('isVisible') },
     clipboard: { writeSecret: record('writeSecret') },
+    deck: { askToReset: record('askToReset') },
   } as unknown as DeckHandlers;
   registerDeckIpc({ handle: (channel: string, listener: Listener) => void registered.set(channel, listener) } as never, handlers);
   return { registered, calls };

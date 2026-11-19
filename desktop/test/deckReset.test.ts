@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { DECK_STORAGE_DAMAGED_MESSAGE } from '../src/shared/deckBridge.ts';
+import type { IpcMainInvokeEvent } from 'electron';
+import { DECK_STORAGE_DAMAGED_MESSAGE, deckBridgeErrorCode } from '../src/shared/deckBridge.ts';
+import { DECK_IPC } from '../src/shared/deckIpc.ts';
+import { registerDeckIpc, type DeckHandlers } from '../src/main/deck/deckIpcHandlers.ts';
 import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
-import { agentForUnpairing, RESET_DECK_CONFIRMATION, resetDeck, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
 
 const DEVICES = [
@@ -96,7 +99,66 @@ describe('Reset deck', () => {
     assert.deepEqual(revoked, []);
   });
 
-  it('gives the deck a message that points at Reset deck', () => {
-    assert.match(DECK_STORAGE_DAMAGED_MESSAGE, /Reset deck/);
+  it('gives the deck a message that says what happened and what to do', () => {
+    assert.match(DECK_STORAGE_DAMAGED_MESSAGE, /damaged/);
+    assert.match(DECK_STORAGE_DAMAGED_MESSAGE, /Reset the deck/);
+    assert.match(DECK_STORAGE_DAMAGED_MESSAGE, /recovery phrase/);
+  });
+});
+
+type Listener = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>;
+
+/** The deck page's askToReset over the real IPC table, answered by resetFromDeckPage with `reset` steps. */
+function deckPageReset(reset: DeckResetSteps) {
+  const after: string[] = [];
+  const registered = new Map<string, Listener>();
+  const handlers = {
+    isFromDeck: (event: IpcMainInvokeEvent) => (event as unknown as { deck: boolean }).deck,
+    deck: { askToReset: () => resetFromDeckPage(reset, { armPairing: () => void after.push('armPairing'), reloadDeck: () => void after.push('reloadDeck') }) },
+  } as unknown as DeckHandlers;
+  registerDeckIpc({ handle: (channel: string, listener: Listener) => void registered.set(channel, listener) } as never, handlers);
+  const ask = (fromDeck: boolean) => registered.get(DECK_IPC.deckAskToReset)!({ deck: fromDeck } as unknown as IpcMainInvokeEvent);
+  return { ask, after };
+}
+
+describe('Reset deck asked for by the deck page', () => {
+  it('resets after the person confirms the system dialog, then arms pairing and reloads the deck', async () => {
+    const dir = damagedDeckDir();
+    const { reset, calls, revoked } = steps(dir, { confirmed: true });
+    const page = deckPageReset(reset);
+    assert.equal(await page.ask(true), true);
+    assert.ok(calls.includes('confirm'), 'the system dialog was asked');
+    assert.equal(fs.existsSync(dir), false);
+    assert.deepEqual(revoked, ['deck-1']);
+    assert.deepEqual(page.after, ['armPairing', 'reloadDeck']);
+  });
+
+  it('changes nothing when the person cancels', async () => {
+    const dir = damagedDeckDir();
+    const { reset, calls, revoked } = steps(dir, { confirmed: false });
+    const page = deckPageReset(reset);
+    assert.equal(await page.ask(true), false);
+    assert.deepEqual(calls, ['confirm']);
+    assert.deepEqual(revoked, []);
+    assert.deepEqual(page.after, []);
+    assert.ok(fs.existsSync(path.join(dir, 'secrets.bin')));
+  });
+
+  it('refuses a call from anything but the deck page, without asking', async () => {
+    const dir = damagedDeckDir();
+    const { reset, calls } = steps(dir, { confirmed: true });
+    const page = deckPageReset(reset);
+    await assert.rejects(page.ask(false), /Only the AuthDeck deck window/);
+    assert.deepEqual(calls, []);
+    assert.ok(fs.existsSync(path.join(dir, 'secrets.bin')));
+  });
+
+  it('rejects with agent-not-running, asking and changing nothing, while the agent is down', async () => {
+    const dir = damagedDeckDir();
+    const { reset, calls } = steps(dir, { confirmed: true, agentRunning: false });
+    const page = deckPageReset({ ...reset, checkCanUnpair: () => checkAgentRunningForDeckPage(null) });
+    await assert.rejects(page.ask(true), (err: unknown) => deckBridgeErrorCode(err) === 'agent-not-running');
+    assert.deepEqual(calls, []);
+    assert.deepEqual(page.after, []);
   });
 });

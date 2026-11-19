@@ -64,6 +64,9 @@ const bridge: DeckBridge = {
   clipboard: {
     writeSecret: (text, clearAfterMs) => invoke(DECK_IPC.clipboardWriteSecret, text, clearAfterMs),
   },
+  deck: {
+    askToReset: () => invoke(DECK_IPC.deckAskToReset),
+  },
 };
 
 contextBridge.exposeInMainWorld(DECK_BRIDGE_GLOBAL, bridge);

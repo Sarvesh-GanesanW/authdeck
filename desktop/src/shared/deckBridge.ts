@@ -38,6 +38,7 @@ export interface DeckBridge {
   readonly lock: DeckLock;
   readonly window: DeckWindow;
   readonly clipboard: DeckClipboard;
+  readonly deck: DeckReset;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +267,22 @@ export function deckClipboardSecretProblem(text: unknown, clearAfterMs: unknown)
 }
 
 // ---------------------------------------------------------------------------
+// Reset
+// ---------------------------------------------------------------------------
+
+export interface DeckReset {
+  /**
+   * Asks the person, in a native dialog on the deck window, "Reset the deck?" (Reset / Cancel,
+   * Cancel the default); the page can never reset without that confirmation. On Reset the main
+   * process forgets the deck's storage on this computer (its 2FA vault, env set keys, settings and
+   * browser storage) and unpairs it, arms one pairing ticket, resolves true, and then reloads the
+   * deck window to a fresh start. Resolves false on Cancel, having changed nothing. Rejects with
+   * 'agent-not-running' while the agent isn't running (nothing is asked or changed then).
+   */
+  askToReset(): Promise<boolean>;
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -285,7 +302,7 @@ export type DeckBridgeErrorCode =
  * What the deck shows when a call rejects with 'storage-failed': the way out when its sealed
  * storage can't be read (the main process refuses everything rather than guess).
  */
-export const DECK_STORAGE_DAMAGED_MESSAGE = "This deck's storage on this computer is damaged. Reset it from AuthDeck Agent: the deck's row → Reset deck.";
+export const DECK_STORAGE_DAMAGED_MESSAGE = "This deck's storage on this computer is damaged, so its keys can't be read. Reset the deck to start again; restore your 2FA with your recovery phrase afterwards.";
 
 /** What a bridge call rejects with, after the trip through IPC (an Error with `code`). */
 export interface DeckBridgeError {

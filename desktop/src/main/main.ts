@@ -9,7 +9,6 @@ import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, r
 import { cliLayout, cliSystem } from './cliPathSystem';
 import { applyCommandRunner, commandRunner } from './commandRunner';
 import { ComputerDeck } from './deck/computerDeck';
-import { RESET_DECK_CONFIRMATION } from './deck/deckReset';
 import { DECK_SCHEME_PRIVILEGES } from './deck/scheme';
 import { PairingSync, type PairingControl } from './pairingSync';
 import { endGrantsOnLockAndSleep } from './powerEvents';
@@ -235,20 +234,8 @@ async function confirmUnpair(deviceId: string): Promise<void> {
 
 /** Reset deck, from the deck's row: confirms, resets, and says so if it couldn't. */
 async function confirmResetDeck(): Promise<void> {
-  const confirm = async () => {
-    const options = {
-      type: 'warning' as const,
-      message: RESET_DECK_CONFIRMATION.message,
-      detail: RESET_DECK_CONFIRMATION.detail,
-      buttons: [...RESET_DECK_CONFIRMATION.buttons],
-      defaultId: RESET_DECK_CONFIRMATION.cancelButton,
-      cancelId: RESET_DECK_CONFIRMATION.cancelButton,
-    };
-    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
-    return response === RESET_DECK_CONFIRMATION.resetButton;
-  };
   try {
-    await deck.reset(confirm);
+    await deck.reset(window);
   } catch (err) {
     const failure = { type: 'error' as const, message: 'Could not reset the deck', detail: `${(err as Error).message}\n\nTry again in a moment.` };
     if (window) await dialog.showMessageBox(window, failure);
