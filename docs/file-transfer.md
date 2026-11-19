@@ -323,7 +323,7 @@ What the numbers say:
   0.7–1.1 cores. At Wi-Fi speeds, a tenth of the throughput, expect about a tenth of the CPU.
 
 Not measured here: real Wi-Fi, phone CPU and battery, and Android's Conscrypt. Those come next,
-on the user's phone.
+on a real phone.
 
 ## Reliability tests
 
