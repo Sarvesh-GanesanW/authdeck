@@ -30,11 +30,11 @@ export const TRANSFER_CONNECTIONS = 4;
 const GIB = 1024 ** 3;
 
 /**
- * Downloads open at once across all computers (running, paused or waiting for a token); saved
- * offers past this wait in `queued`. With native's space check, which counts what the other open
- * downloads still owe, this keeps a paired computer from promising more bytes than the phone holds.
+ * Downloads running at once. Saved offers, and stopped downloads being resumed or tried again, wait
+ * in the queue past this. Only concurrency: storage is guarded by native's space check, which
+ * counts what every open download (running, paused or waiting) still owes.
  */
-export const MAX_OPEN_DOWNLOADS = 3;
+export const MAX_RUNNING_DOWNLOADS = 3;
 /** With auto-save on, a file bigger than this is asked about (the Incoming sheet), not saved silently. */
 export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
@@ -114,6 +114,8 @@ export interface TransferRow {
   failure?: FailureWords;
   savedUri?: string;
   savedName?: string;
+  /** Resume or Try again is waiting for a free download slot. */
+  queued?: boolean;
 }
 
 /** A file a computer offered this phone, waiting for Save or Decline. */
@@ -168,6 +170,9 @@ const owed = (row: TransferRow): number => Math.max(0, row.size - row.bytesDone)
 /** A download stopped because this phone has no room (an upload's `insufficient_space` is the computer's). */
 const isNoRoomHere = (code: TransferErrorCode, row: TransferRow): boolean => row.direction === 'download' && (code === 'insufficient_space' || code === 'disk_full');
 
+/** `provide` for a transfer native runs and waits on for a token, `resume` for a stopped one. */
+type ResumeHow = 'provide' | 'resume';
+
 function isRefusal(reply: FileMethods['file.offer']['result']): reply is Extract<FileMethods['file.offer']['result'], { refused: string }> {
   return 'refused' in reply;
 }
@@ -182,6 +187,8 @@ export class TransferController {
   private starting: Promise<void> | null = null;
   /** `file.pull`s asked and not yet handed to native: they hold a download slot. */
   private pulling = 0;
+  /** Stopped downloads waiting for a slot to resume, oldest first; their rows show `queued`. */
+  private resumeQueue: { transferId: string; how: ResumeHow }[] = [];
   /** What auto-save took from each computer lately, for AUTO_SAVE_MAX_WINDOW_BYTES. */
   private autoSaved: { agentId: string; at: number; size: number }[] = [];
   /** Bumped each time a computer is forgotten, so a pull or offer under way for it stops. */
@@ -222,7 +229,7 @@ export class TransferController {
     const waiting = this.view().rows.filter(
       (row) => row.agentId === computer.agentId && (row.state === 'waiting-token' || (row.state === 'paused' && !this.saved.pausedByPerson.includes(row.transferId))),
     );
-    for (const row of waiting) await this.refreshAndResume(row.transferId);
+    for (const row of waiting) await this.resumeWithinCap(row, 'resume');
     await this.startQueued();
   }
 
@@ -345,14 +352,21 @@ export class TransferController {
   }
 
   /**
-   * Pulls queued offers of the connected computer while fewer than MAX_OPEN_DOWNLOADS are open.
-   * The slot is taken before the first await, so saves that run together never pass the cap.
+   * Starts queued work of the connected computer while fewer than MAX_RUNNING_DOWNLOADS run:
+   * stopped downloads first (they are older), then saved offers. Each slot is taken before the
+   * first await, so saves and resumes that run together never pass the cap.
    */
   private async startQueued(): Promise<void> {
-    while (this.openDownloads() < MAX_OPEN_DOWNLOADS) {
+    while (this.runningDownloads() < MAX_RUNNING_DOWNLOADS) {
       const computer = this.deps.computer();
-      const next = computer && this.view().queued.find((o) => o.agentId === computer.agentId);
-      if (!computer || !next) return;
+      if (!computer) return;
+      const resume = this.takeQueuedResume(computer);
+      if (resume) {
+        await this.refreshAndResume(resume.transferId, resume.how);
+        continue;
+      }
+      const next = this.view().queued.find((o) => o.agentId === computer.agentId);
+      if (!next) return;
       this.update({ queued: this.view().queued.filter((o) => o.offerId !== next.offerId) });
       this.pulling++;
       try {
@@ -363,11 +377,44 @@ export class TransferController {
     }
   }
 
-  private openDownloads(): number {
-    return this.pulling + this.view().rows.filter(isOpenDownload).length;
+  /** The oldest queued resume of the connected computer whose row still waits; drops stale ones. */
+  private takeQueuedResume(computer: TransferComputer): { transferId: string; how: ResumeHow } | undefined {
+    const next = this.resumeQueue.find(({ transferId }) => this.row(transferId)?.agentId === computer.agentId);
+    if (!next) return undefined;
+    this.unqueueResume(next.transferId);
+    const row = this.row(next.transferId);
+    return row && row.state !== 'running' && row.state !== 'done' && row.state !== 'cancelled' ? next : this.takeQueuedResume(computer);
   }
 
-  /** Starts the next queued download after one ended; failures there are told to the person. */
+  private unqueueResume(transferId: string): void {
+    this.resumeQueue = this.resumeQueue.filter((entry) => entry.transferId !== transferId);
+    if (this.row(transferId)?.queued) this.patchRow(transferId, { queued: false });
+  }
+
+  /**
+   * Downloads moving now: the connected computer's running ones, ones being resumed, and pulls
+   * under way. Paused, waiting and offline computers' downloads leave their slot free.
+   */
+  private runningDownloads(): number {
+    const connected = this.deps.computer()?.agentId;
+    const moving = this.view().rows.filter((row) => row.direction === 'download' && ((row.state === 'running' && row.agentId === connected) || this.resuming.has(row.transferId)));
+    return this.pulling + moving.length;
+  }
+
+  /**
+   * Resumes a stopped transfer; a download waits in the queue (its row shows `queued`) while
+   * MAX_RUNNING_DOWNLOADS run. Uploads are not capped.
+   */
+  private async resumeWithinCap(row: TransferRow, how: ResumeHow): Promise<'ok' | 'gone' | 'later' | 'queued'> {
+    if (row.direction === 'download' && this.runningDownloads() >= MAX_RUNNING_DOWNLOADS) {
+      if (!this.resumeQueue.some((entry) => entry.transferId === row.transferId)) this.resumeQueue.push({ transferId: row.transferId, how });
+      this.patchRow(row.transferId, { queued: true });
+      return 'queued';
+    }
+    return this.refreshAndResume(row.transferId, how);
+  }
+
+  /** Starts the next queued download after a slot freed; failures there are told to the person. */
   private startNextQueued(): void {
     this.startQueued().catch((err: unknown) => this.deps.say({ tone: 'fail', title: "Couldn't start the next file", detail: errorText(err) }));
   }
@@ -449,12 +496,13 @@ export class TransferController {
     await this.persist({ ...this.saved, pausedByPerson: this.saved.pausedByPerson.filter((id) => id !== transferId) });
     const row = this.row(transferId);
     if (!row?.agentId || !this.requireComputer(row.agentId)) return;
-    await this.refreshAndResume(transferId);
+    await this.resumeWithinCap(row, 'resume');
   }
 
   /** Stops the transfer on the phone and tells the computer to drop its side. */
   async cancel(transferId: string): Promise<void> {
     const row = this.row(transferId);
+    this.unqueueResume(transferId);
     await this.deps.native.cancel(transferId);
     if (!row?.agentId) return;
     const computer = this.deps.computer();
@@ -473,8 +521,7 @@ export class TransferController {
   async retry(transferId: string): Promise<void> {
     const row = this.row(transferId);
     if (!row?.agentId || !this.requireComputer(row.agentId)) return;
-    const resumed = await this.refreshAndResume(transferId);
-    if (resumed === 'ok') this.patchRow(transferId, { failure: undefined, state: 'running' });
+    const resumed = await this.resumeWithinCap(row, 'resume');
     if (resumed === 'later') this.deps.say({ tone: 'fail', title: `Couldn't reach ${this.nameFor(row)}`, detail: 'Try again in a moment.' });
     if (resumed !== 'gone') return;
     const source = this.saved.owners[transferId]?.sourceUri;
@@ -488,6 +535,7 @@ export class TransferController {
 
   /** Drops a finished, failed or cancelled transfer from the list. */
   async remove(transferId: string): Promise<void> {
+    this.unqueueResume(transferId);
     await this.deps.native.forget(transferId);
     const { [transferId]: _dropped, ...owners } = this.saved.owners;
     await this.persist({ ...this.saved, owners, pausedByPerson: this.saved.pausedByPerson.filter((id) => id !== transferId) });
@@ -533,6 +581,7 @@ export class TransferController {
       cancels: this.saved.cancels.filter((c) => c.agentId !== agentId),
     });
     this.autoSaved = this.autoSaved.filter((taken) => taken.agentId !== agentId);
+    this.resumeQueue = this.resumeQueue.filter((entry) => !dropped.has(entry.transferId));
     const { rows, incoming, queued } = this.view();
     this.update({
       rows: rows.filter((row) => !dropped.has(row.transferId)),
@@ -548,18 +597,18 @@ export class TransferController {
     const { native } = this.deps;
     const subs = [
       native.addListener('onProgress', (e: ProgressEvent) => this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond, state: 'running' })),
-      native.addListener('onDone', (e: DoneEvent) => this.ended(() => this.finished(e))),
-      native.addListener('onFailed', (e: FailedEvent) => this.ended(() => this.failed(e.transferId, e.code))),
-      native.addListener('onCancelled', (e: TransferIdEvent) => this.ended(() => this.patchRow(e.transferId, { state: 'cancelled', bytesPerSecond: 0 }))),
-      native.addListener('onPaused', (e: PausedEvent) => this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0 })),
+      native.addListener('onDone', (e: DoneEvent) => this.slotFreed(() => this.finished(e))),
+      native.addListener('onFailed', (e: FailedEvent) => this.slotFreed(() => this.failed(e.transferId, e.code))),
+      native.addListener('onCancelled', (e: TransferIdEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'cancelled', bytesPerSecond: 0 }))),
+      native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0 }))),
       native.addListener('onNeedsToken', (e: TransferIdEvent) => void this.needsToken(e.transferId)),
       native.addListener('onShared', (e: { items: SharedItem[] }) => this.addShared(e.items)),
     ];
     this.unsubscribers.push(...subs.map((sub) => () => sub.remove()));
   }
 
-  /** A transfer ended: record it, then a queued download may take its slot. */
-  private ended(record: () => void): void {
+  /** A transfer ended or stopped: record it, then a queued download may take its slot. */
+  private slotFreed(record: () => void): void {
     record();
     this.startNextQueued();
   }
@@ -587,11 +636,13 @@ export class TransferController {
     return owed(row) + this.owedByOpenDownloads(row.transferId);
   }
 
+  /** Native waits for a fresh token: the transfer gives up its slot and asks again through the cap. */
   private async needsToken(transferId: string): Promise<void> {
     this.patchRow(transferId, { state: 'waiting-token', bytesPerSecond: 0 });
     const row = this.row(transferId);
-    if (!row?.agentId || this.deps.computer()?.agentId !== row.agentId) return; // resumed when that computer connects
-    await this.refreshAndResume(transferId, 'provide');
+    if (row?.agentId && this.deps.computer()?.agentId === row.agentId) await this.resumeWithinCap(row, 'provide');
+    // Otherwise it resumes when that computer connects; meanwhile its slot is free.
+    await this.startQueued();
   }
 
   /**
@@ -599,13 +650,15 @@ export class TransferController {
    * running and waiting on, `resume` for one that is paused or was loaded from disk. Returns 'gone'
    * when the computer no longer has the transfer.
    */
-  private async refreshAndResume(transferId: string, how: 'provide' | 'resume' = 'resume'): Promise<'ok' | 'gone' | 'later'> {
+  private async refreshAndResume(transferId: string, how: ResumeHow): Promise<'ok' | 'gone' | 'later'> {
     if (this.resuming.has(transferId)) return 'later';
     this.resuming.add(transferId);
     try {
       const ticket: FileTicket = await this.deps.link.request('file.token', { transferId });
       if (how === 'provide') await this.deps.native.provideToken(transferId, ticket.token);
       else await this.deps.native.resume(transferId, ticket.token);
+      // Running from here, so the slot stays taken until native says otherwise.
+      this.patchRow(transferId, { state: 'running', failure: undefined });
       return 'ok';
     } catch (err) {
       if (isGone(err)) {

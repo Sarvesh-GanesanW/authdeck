@@ -1,13 +1,14 @@
 /**
- * The download queue (at most MAX_OPEN_DOWNLOADS at once, the rest wait and can be cancelled), the
+ * The download queue (at most MAX_RUNNING_DOWNLOADS running at once, the rest wait and can be cancelled), the
  * phone running out of room, auto-save's limits, and forgetting a computer.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_MAX_WINDOW_BYTES, MAX_OPEN_DOWNLOADS } from '../../src/transfer/controller';
+import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_MAX_WINDOW_BYTES, MAX_RUNNING_DOWNLOADS } from '../../src/transfer/controller';
 import { aRecord } from './fakeNative';
-import { MAC, PIN, harness, id, settle, token } from './harness';
+import { rowView } from '../../src/screens/transfer/view';
+import { LinkError, MAC, PIN, harness, id, settle, token } from './harness';
 
 const MB = 1000 * 1000;
 const OTHER = 'agent-other';
@@ -31,7 +32,7 @@ describe('the download queue', () => {
     await h.controller.start();
     await offerMany(h, 5);
     await h.controller.saveAll();
-    assert.equal(started(h).length, MAX_OPEN_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
     assert.deepEqual(h.controller.view().queued.map((o) => o.offerId), [id(4), id(5)]);
     assert.equal(h.controller.view().incoming.length, 0);
 
@@ -44,18 +45,124 @@ describe('the download queue', () => {
     assert.equal(h.controller.view().queued.length, 0);
   });
 
-  it('counts paused downloads as open; a cancelled one frees its slot', async () => {
+  it('a download the person paused frees its slot; a cancelled one too', async () => {
     const h = harness();
     pullsAnswer(h);
     await h.controller.start();
-    await offerMany(h, 4);
+    await offerMany(h, 5);
     await h.controller.saveAll();
+    await h.controller.pause(started(h)[0]!);
     h.native.emit('onPaused', { transferId: started(h)[0], reason: 'person' });
     await settle();
-    assert.equal(started(h).length, 3);
-    h.native.emit('onCancelled', { transferId: started(h)[0] });
+    assert.equal(started(h).length, 4);
+    h.native.emit('onCancelled', { transferId: started(h)[1] });
+    await settle();
+    assert.equal(started(h).length, 5);
+  });
+
+  it('network and background pauses and token waits free the slot too', async () => {
+    const h = harness();
+    pullsAnswer(h);
+    h.link.on('file.token', () => {
+      throw new LinkError('busy', 'later');
+    });
+    await h.controller.start();
+    await offerMany(h, 6);
+    await h.controller.saveAll();
+    h.native.emit('onPaused', { transferId: started(h)[0], reason: 'network' });
+    await settle();
+    h.native.emit('onPaused', { transferId: started(h)[1], reason: 'background-limit' });
+    await settle();
+    h.native.emit('onNeedsToken', { transferId: started(h)[2] });
+    await settle();
+    assert.equal(started(h).length, 6);
+  });
+
+  it('Resume with three running waits in the queue, shown as waiting, then resumes when one ends', async () => {
+    const h = harness();
+    pullsAnswer(h);
+    h.link.on('file.token', (p) => ({ transferId: p.transferId, token: token(77), port: 47475, spkiSha256: PIN }));
+    await h.controller.start();
+    await offerMany(h, 4);
+    await h.controller.saveAll();
+    const [first] = started(h);
+    await h.controller.pause(first!);
+    h.native.emit('onPaused', { transferId: first, reason: 'person' });
+    await settle();
+    assert.equal(started(h).length, 4, 'the fourth took the paused one’s slot');
+
+    await h.controller.resume(first!);
+    const row = () => h.controller.view().rows.find((r) => r.transferId === first)!;
+    assert.equal(h.native.callsOf('resume').length, 0, 'no fourth running download');
+    assert.equal(row().queued, true);
+    assert.equal(rowView(row(), 'MacBook').status, 'Waiting to start');
+    assert.deepEqual(rowView(row(), 'MacBook').actions, ['cancel']);
+
+    h.native.emit('onDone', { transferId: started(h)[3], size: 10 * MB });
+    await settle();
+    await settle();
+    assert.deepEqual(h.native.callsOf('resume').map((c) => [c.transferId, c.token]), [[first, token(77)]]);
+    assert.equal(row().queued, false);
+    assert.equal(row().state, 'running');
+  });
+
+  it('Try again with three running waits in the queue too', async () => {
+    const h = harness();
+    pullsAnswer(h);
+    h.link.on('file.token', (p) => ({ transferId: p.transferId, token: token(78), port: 47475, spkiSha256: PIN }));
+    await h.controller.start();
+    await offerMany(h, 4);
+    await h.controller.saveAll();
+    const [first] = started(h);
+    h.native.emit('onFailed', { transferId: first, code: 'unreachable', message: 'x' });
     await settle();
     assert.equal(started(h).length, 4);
+
+    await h.controller.retry(first!);
+    assert.equal(h.native.callsOf('resume').length, 0);
+    assert.equal(h.controller.view().rows.find((r) => r.transferId === first)!.queued, true);
+    assert.deepEqual(h.notices, [], 'waiting is not a failure');
+
+    h.native.emit('onDone', { transferId: started(h)[1], size: 10 * MB });
+    await settle();
+    await settle();
+    const row = h.controller.view().rows.find((r) => r.transferId === first)!;
+    assert.equal(h.native.callsOf('resume').length, 1);
+    assert.equal(row.state, 'running');
+    assert.equal(row.failure, undefined);
+  });
+
+  it('Cancel on a waiting resume takes it out of the queue', async () => {
+    const h = harness();
+    pullsAnswer(h);
+    h.link.on('file.token', (p) => ({ transferId: p.transferId, token: token(79), port: 47475, spkiSha256: PIN }));
+    await h.controller.start();
+    await offerMany(h, 4);
+    await h.controller.saveAll();
+    const [first] = started(h);
+    h.native.emit('onPaused', { transferId: first, reason: 'person' });
+    await settle();
+    await h.controller.resume(first!);
+    await h.controller.cancel(first!);
+    assert.equal(h.controller.view().rows.find((r) => r.transferId === first)!.queued, false);
+    h.native.emit('onDone', { transferId: started(h)[1], size: 10 * MB });
+    await settle();
+    assert.equal(h.native.callsOf('resume').length, 0);
+  });
+
+  it('an offline computer’s downloads, paused or not, don’t block another computer’s Save', async () => {
+    const owners = { [id(60)]: { agentId: OTHER }, [id(61)]: { agentId: OTHER }, [id(62)]: { agentId: OTHER } };
+    const h = harness({ saved: { owners, pausedByPerson: [id(60)] } });
+    pullsAnswer(h);
+    h.native.records = [
+      aRecord({ transferId: id(60), direction: 'download', state: 'paused' }),
+      aRecord({ transferId: id(61), direction: 'download', state: 'paused' }),
+      aRecord({ transferId: id(62), direction: 'download', state: 'running' }),
+    ];
+    await h.controller.start();
+    await offerMany(h, 3);
+    await h.controller.saveAll();
+    assert.equal(started(h).length, 3);
   });
 
   it('Save on many at once (as the sheet taps them) still starts only three', async () => {
@@ -64,7 +171,7 @@ describe('the download queue', () => {
     await h.controller.start();
     await offerMany(h, 6);
     await Promise.all(h.controller.view().incoming.map((o) => h.controller.save(o.offerId)));
-    assert.equal(started(h).length, MAX_OPEN_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
     assert.equal(h.controller.view().queued.length, 3);
   });
 
@@ -87,7 +194,7 @@ describe('the download queue', () => {
     pullsAnswer(h);
     await h.controller.start();
     await offerMany(h, 5);
-    assert.equal(started(h).length, MAX_OPEN_DOWNLOADS);
+    assert.equal(started(h).length, MAX_RUNNING_DOWNLOADS);
     assert.equal(h.controller.view().queued.length, 2);
     assert.equal(h.controller.view().incoming.length, 0);
   });

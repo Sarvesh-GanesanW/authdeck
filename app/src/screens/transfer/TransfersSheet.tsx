@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { haptics } from '../../lib/haptics';
 import { useStore } from '../../state/store';
 import { transfers, useTransfers } from '../../transfer/app';
-import { type IncomingOffer, isFinished, MAX_OPEN_DOWNLOADS, type TransferRow } from '../../transfer/controller';
+import { type IncomingOffer, isFinished, MAX_RUNNING_DOWNLOADS, type TransferRow } from '../../transfer/controller';
 import { openReceivedFile } from '../../transfer/open';
 import { useLive } from '../../state/live';
 import { GhostButton } from '../../ui/controls';
@@ -73,7 +73,7 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
         </Section>
       ) : null}
       {queued.length > 0 ? (
-        <Section title="Waiting to start" footer={`${MAX_OPEN_DOWNLOADS} files come in at a time; these start as others finish.`}>
+        <Section title="Waiting to start" footer={`${MAX_RUNNING_DOWNLOADS} files come in at a time; these start as others finish.`}>
           <Group>
             {queued.map((offer) => (
               <QueuedRow key={offer.offerId} offer={offer} />

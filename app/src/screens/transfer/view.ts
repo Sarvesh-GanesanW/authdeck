@@ -43,6 +43,8 @@ export function rowView(row: TransferRow, computerName: string): RowView {
     timeLeft: null,
     problem: null,
   };
+  // Resume or Try again waits for one of the download slots.
+  if (row.queued) return { ...base, status: 'Waiting to start', actions: ['cancel'] };
   switch (row.state) {
     case 'running':
       return {

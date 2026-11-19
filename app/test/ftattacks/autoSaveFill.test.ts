@@ -9,7 +9,7 @@
  * sparse until written. So N offers of (free − reserve) bytes each all passed and together wrote N
  * times the free space. "Save all" on the incoming sheet did the same without auto-save.
  *
- * Now: at most MAX_OPEN_DOWNLOADS run at once (the rest queue), auto-save asks about a file over
+ * Now: at most MAX_RUNNING_DOWNLOADS run at once (the rest queue), auto-save asks about a file over
  * AUTO_SAVE_MAX_FILE_BYTES or past AUTO_SAVE_MAX_WINDOW_BYTES from one computer in
  * AUTO_SAVE_WINDOW_MS, and native counts what the open downloads still owe.
  *
@@ -20,7 +20,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_WINDOW_MS, MAX_OPEN_DOWNLOADS } from '../../src/transfer/controller';
+import { AUTO_SAVE_MAX_FILE_BYTES, AUTO_SAVE_WINDOW_MS, MAX_RUNNING_DOWNLOADS } from '../../src/transfer/controller';
 import { MAC, PIN, harness, id, settle, token } from '../transfer/harness';
 
 const GB = 1000 ** 3;
@@ -55,7 +55,7 @@ describe('auto-save from a hostile computer', () => {
 
     const started = h.native.callsOf('startDownload');
     console.log(`downloads started without a tap: ${started.length}, bytes promised together: ${promised(h) / GB} GB`);
-    assert.ok(started.length <= MAX_OPEN_DOWNLOADS);
+    assert.ok(started.length <= MAX_RUNNING_DOWNLOADS);
     assert.ok(promised(h) <= PHONE_FREE, `${promised(h) / GB} GB of downloads started at once on a phone with 25 GB free`);
     assert.ok(h.controller.view().incoming.length > 0, 'past the 10-minute budget the rest are asked about');
   });
