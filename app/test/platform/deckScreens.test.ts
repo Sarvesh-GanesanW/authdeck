@@ -154,7 +154,7 @@ describe('deck pairing with its own agent', () => {
       },
       save: () => 'x',
     };
-    await assert.rejects(pairWithThisComputer(bridge, steps), DeckPairError);
+    await assert.rejects(pairWithThisComputer(bridge, steps), (err: unknown) => err instanceof DeckPairError && !/QR code|PIN/.test(`${err.problem.title} ${err.problem.detail}`));
     assert.equal(pinTried, false);
     assert.equal(bridge.done, 1);
   });
@@ -172,5 +172,12 @@ describe('deck pairing with its own agent', () => {
       });
       await assert.rejects(pairWithThisComputer(bridge), (err: unknown) => err instanceof DeckPairError && err.problem === words);
     }
+  });
+
+  it('says plainly when the agent hands over a ticket without a link, and still closes pairing', async () => {
+    const bridge = ticketBridge();
+    Object.assign(bridge.agent, { pairingTicket: async () => ({ pin: '123456', closesAt: Date.now() + 60_000 }) });
+    await assert.rejects(pairWithThisComputer(bridge), (err: unknown) => err instanceof DeckPairError && !/trim|undefined/.test(err.message));
+    assert.equal(bridge.done, 1);
   });
 });

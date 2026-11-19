@@ -39,6 +39,7 @@ import {
   waitingForOwner,
   when,
 } from './view';
+import { THIS_DEVICE, THIS_DEVICE_START } from '../../platform/deviceNoun';
 
 export function EnvSetSheet() {
   const env = useEnv();
@@ -68,7 +69,7 @@ export function EnvSetSheet() {
       ) : (
         <EmptyNote icon="file-text" title="This set is no longer here">
           <Text variant="caption" tone="dim" center>
-            It was deleted from this phone, or the computer no longer lists it.
+            {`It was deleted from ${THIS_DEVICE}, or the computer no longer lists it.`}
           </Text>
         </EmptyNote>
       )}
@@ -180,24 +181,24 @@ function RemovedNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
   const cw = useColorway();
   const askDelete = () =>
     envSheets.confirm({
-      title: `Delete ${set.name} from this phone?`,
-      message: `The values this phone saw are deleted here. ${set.name} itself doesn't change for its members.`,
+      title: `Delete ${set.name} from ${THIS_DEVICE}?`,
+      message: `The values ${THIS_DEVICE} saw are deleted here. ${set.name} itself doesn't change for its members.`,
       confirmLabel: 'Delete',
       danger: true,
       action: async () => {
         await env.deleteRemovedSet(set.id);
         envSheets.closeSet();
-        showDone(`Deleted ${set.name} from this phone`);
+        showDone(`Deleted ${set.name} from ${THIS_DEVICE}`);
       },
     });
   return (
     <Alert title="You were removed">
       <View style={{ gap: 12 }}>
         <Text variant="caption" color={cw.dangerText} style={{ opacity: 0.85 }}>
-          {`${set.removedNote ?? `This phone was removed from ${set.name}.`} The values you saw stay readable here until you delete them.`}
+          {`${set.removedNote ?? `${THIS_DEVICE_START} was removed from ${set.name}.`} The values you saw stay readable here until you delete them.`}
         </Text>
         <View style={{ alignItems: 'flex-start' }}>
-          <GhostButton small danger icon="trash" label="Delete from this phone" onPress={askDelete} />
+          <GhostButton small danger icon="trash" label={`Delete from ${THIS_DEVICE}`} onPress={askDelete} />
         </View>
       </View>
     </Alert>
@@ -225,7 +226,7 @@ function OutsideNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
     <>
       {set.refusedNote ? <Alert title={REFUSED_TITLE}>{set.refusedNote}</Alert> : null}
       <Text tone="dim">
-        {`${set.name} is on ${set.computerName}, but this phone isn't one of its ${set.memberCount} members. If one of your other devices is in it, ask to join: a 6-digit code shows on both, and that device approves.`}
+        {`${set.name} is on ${set.computerName}, but ${THIS_DEVICE} isn't one of its ${set.memberCount} members. If one of your other devices is in it, ask to join: a 6-digit code shows on both, and that device approves.`}
       </Text>
       {name.field}
       {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -234,7 +235,7 @@ function OutsideNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
         <GhostButton icon="key" label="Use the owner's recovery phrase" onPress={() => envSheets.setBecomeOwner(true)} />
       </View>
       {set.computerOnline ? null : <Hint>{`${set.computerName} is offline. Asking to join goes through it, so connect it first.`}</Hint>}
-      <Hint>The recovery phrase is for a set whose owner's phone is lost: it makes this phone the owner.</Hint>
+      <Hint>{`The recovery phrase is for a set whose owner's phone is lost: it makes ${THIS_DEVICE} the owner.`}</Hint>
     </>
   );
 }
@@ -321,7 +322,7 @@ function Members({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
       ))}
       <Hint>
         {can.manageMembers
-          ? 'Members are devices, labelled by person. Only this phone can add or remove them.'
+          ? `Members are devices, labelled by person. Only ${THIS_DEVICE} can add or remove them.`
           : 'Members are devices, labelled by person. Only the owner adds or removes them.'}
       </Hint>
     </View>
@@ -335,7 +336,7 @@ function OwnerLost({ set }: { set: EnvSetView }) {
       <Text variant="label" tone="dim">
         Owner's phone lost?
       </Text>
-      <Hint>{`With ${set.ownerLabel ? `${personName(set.ownerLabel)}'s` : "the owner's"} recovery phrase, this phone can become the owner of ${set.name}.`}</Hint>
+      <Hint>{`With ${set.ownerLabel ? `${personName(set.ownerLabel)}'s` : "the owner's"} recovery phrase, ${THIS_DEVICE} can become the owner of ${set.name}.`}</Hint>
       <View style={{ alignItems: 'flex-start' }}>
         <GhostButton small icon="key" label="Become owner" onPress={() => envSheets.setBecomeOwner(true)} />
       </View>

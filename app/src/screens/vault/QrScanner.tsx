@@ -8,6 +8,7 @@ import { cameraStep } from './cameraStep';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
 
 import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
+import { deckBridge } from '../../platform/device';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
@@ -122,7 +123,7 @@ function PasteLink({ onCode }: { onCode: (text: string) => void }) {
   return (
     <View style={{ gap: 12 }}>
       <Field
-        label="Link from the QR code"
+        label={deckBridge ? 'Setup link' : 'Link from the QR code'}
         value={text}
         onChangeText={setText}
         onSubmitEditing={submit}
@@ -131,7 +132,7 @@ function PasteLink({ onCode }: { onCode: (text: string) => void }) {
         returnKeyType="done"
       />
       <View style={{ alignItems: 'flex-start' }}>
-        <GhostButton small icon="qr-code" label="Read the link" disabled={!text.trim()} onPress={submit} />
+        <GhostButton small icon={deckBridge ? 'clipboard' : 'qr-code'} label="Read the link" disabled={!text.trim()} onPress={submit} />
       </View>
     </View>
   );

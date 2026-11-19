@@ -24,7 +24,7 @@ const SETUP_STEPS: StepNumbers = { show: 2, check: 3, total: 3 };
 
 const POINTS: { icon: GlyphName; text: string }[] = [
   deckBridge
-    ? { icon: 'smartphone', text: 'Two-factor codes are made in this deck, on this computer. They work with no network.' }
+    ? { icon: 'laptop', text: 'Two-factor codes are made in this deck, on this computer. They work with no network.' }
     : { icon: 'smartphone', text: 'Two-factor codes are made on this device. They work with no network and no computer.' },
   deckBridge
     ? { icon: 'keyboard', text: 'Click a code key on the deck and only its digits are typed into the app you were in.' }
@@ -34,7 +34,9 @@ const POINTS: { icon: GlyphName; text: string }[] = [
     : { icon: 'lock', text: 'Your computer keeps an encrypted backup of the vault that only this device and your recovery phrase can open.' },
   vaultFeatures.multiDevice
     ? { icon: 'key', text: 'A 12-word recovery phrase brings everything back if every device is lost.' }
-    : { icon: 'key', text: 'A 12-word recovery phrase brings everything back on a new phone if this one is lost.' },
+    : deckBridge
+      ? { icon: 'key', text: 'A 12-word recovery phrase brings everything back on a phone or another computer if this one is lost.' }
+      : { icon: 'key', text: 'A 12-word recovery phrase brings everything back on a new phone if this one is lost.' },
 ];
 
 export function VaultIntro({ onClose }: SurfaceProps) {

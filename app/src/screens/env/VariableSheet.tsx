@@ -19,6 +19,7 @@ import { ButtonRow, FactTable } from './parts';
 import { envSheets, useEnvSheets, type VariableSheetMode } from './sheetState';
 import { useEnv } from './source';
 import { listWords, LOADS_CODE_LINE, nextVersion, pasteSummary, readByWords, VARIABLE_NAME_RULE } from './view';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 const CODE_FIELD = { fontFamily: fonts.plex.medium } as const;
 /** Gboard suggests (and learns) words unless the field is a password-type field. */
@@ -155,7 +156,7 @@ function OneVariable({ env, detail, editing }: { env: EnvApi; detail: EnvSetDeta
       <FactTable
         facts={[
           { label: 'Read by', value: readByWords(detail) },
-          { label: 'Saved as', value: `Version ${renamed ? 1 : nextVersion(variables, trimmed)}, signed by this phone` },
+          { label: 'Saved as', value: `Version ${renamed ? 1 : nextVersion(variables, trimmed)}, signed by ${THIS_DEVICE}` },
         ]}
       />
       <Text variant="caption" tone="dim">
@@ -211,7 +212,7 @@ function PasteLines({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
           {problem}
         </Notice>
       ))}
-      <Hint>{`Each one is signed by this phone as its own line. Commit ${set.file} on ${set.computerName} to share them.`}</Hint>
+      <Hint>{`Each one is signed by ${THIS_DEVICE} as its own line. Commit ${set.file} on ${set.computerName} to share them.`}</Hint>
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <PrimaryButton
         icon="check"

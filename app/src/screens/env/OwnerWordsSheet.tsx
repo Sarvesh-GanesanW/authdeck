@@ -16,6 +16,7 @@ import { envSheets, useEnvSheets } from './sheetState';
 import { useEnv } from './source';
 import { useSixWordCheck } from './steps';
 import { ownerWords } from './view';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 export function OwnerWordsSheet() {
   const env = useEnv();
@@ -110,7 +111,7 @@ function CheckSheet({ visible, request, onClose }: { visible: boolean; request: 
       {cancelled ? (
         <>
           <Notice tone="danger">{words.mismatch}</Notice>
-          <Text tone="dim">{`The request is cancelled, so this phone won't take ${request.setName} from it.`}</Text>
+          <Text tone="dim">{`The request is cancelled, so ${THIS_DEVICE} won't take ${request.setName} from it.`}</Text>
         </>
       ) : (
         <>

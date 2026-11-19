@@ -26,6 +26,10 @@ const AGENT_UNREACHABLE: DeckPairProblem = {
   title: "The deck couldn't reach the agent in AuthDeck Agent.",
   detail: 'Wait a moment, then try again. If it keeps happening, quit AuthDeck Agent and open it again.',
 };
+const AGENT_REFUSED: DeckPairProblem = {
+  title: "AuthDeck Agent didn't accept the deck's pairing.",
+  detail: 'Try again. If it keeps happening, quit AuthDeck Agent and open it again.',
+};
 const BAD_TICKET: DeckPairProblem = {
   title: "AuthDeck Agent gave the deck a pairing code it couldn't read.",
   detail: 'Close the deck and open it again from AuthDeck Agent, then try again.',
@@ -65,7 +69,8 @@ export async function pairWithThisComputer(bridge: DeckBridge, steps: DeckPairSt
     throw new DeckPairError(code === 'pairing-busy' ? PAIRING_BUSY : code === 'agent-not-running' ? AGENT_NOT_RUNNING : BAD_TICKET, { cause: err });
   }
   try {
-    const link = parsePairLink(ticket.pairUrl);
+    // The ticket crosses IPC: a malformed one is the agent's fault, said plainly, not as a JS error.
+    const link = typeof ticket?.pairUrl === 'string' ? parsePairLink(ticket.pairUrl) : null;
     if (!link) throw new DeckPairError(BAD_TICKET);
     let result: PairResult;
     try {
@@ -79,6 +84,8 @@ export async function pairWithThisComputer(bridge: DeckBridge, steps: DeckPairSt
     if (err instanceof DeckPairError) throw err;
     // The agent is in this app: Wi-Fi and firewall advice for a phone doesn't apply.
     if (err instanceof RequestError && (err.code === 'offline' || err.code === 'timeout')) throw new DeckPairError(AGENT_UNREACHABLE, { cause: err });
+    // A refusal's own words are written for a phone (scan the QR code, type the PIN).
+    if (isRefusal(err)) throw new DeckPairError(AGENT_REFUSED, { cause: err });
     const target = { name: 'AuthDeck Agent', platform: null, hosts: ['127.0.0.1'], port: 0, agentId: null, startedFrom: 'qr' as const };
     const words = describePairError(err, target);
     throw new DeckPairError({ title: words.title, detail: words.detail ?? 'Try again.' }, { cause: err });

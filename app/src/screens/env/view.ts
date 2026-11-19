@@ -18,6 +18,7 @@ import type {
   EnvVariableView,
 } from '../../auth/envContract';
 import { envFileProblemWords } from '../../envcore/types';
+import { THE_DEVICE, THIS_DEVICE, THIS_DEVICE_START } from '../../platform/deviceNoun';
 
 const DAY_MS = 86_400_000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -149,7 +150,7 @@ export function setRow(set: EnvSetView, now: number): SetRowView {
 }
 
 /** The heading over a refused set's sentence: this device checked the file and wouldn't take it. */
-export const REFUSED_TITLE = "This phone didn't take it";
+export const REFUSED_TITLE = `${THIS_DEVICE_START} didn't take it`;
 
 /**
  * The status under a join request this phone made: the refusal when the phone wouldn't take the
@@ -202,8 +203,8 @@ export function setAbilities(role: EnvSetView['role']): SetAbilities {
 /** The sheet's subtitle: "acme/api · .authdeck/acme-api.env", "tidepool/web · read-only on this phone". */
 export function setSubtitle(set: EnvSetView): string {
   const where = set.repo ?? set.computerName;
-  if (set.role === 'removed') return `${where} · read-only on this phone`;
-  if (set.role === 'outside') return `${where} · this phone isn't in it`;
+  if (set.role === 'removed') return `${where} · read-only on ${THIS_DEVICE}`;
+  if (set.role === 'outside') return `${where} · ${THIS_DEVICE} isn't in it`;
   return `${where} · ${set.file}`;
 }
 
@@ -221,7 +222,7 @@ export function variableMeta(variable: EnvVariableView, now: number, hidesInSeco
 
 /** A member row's line: "This phone", "Joined 12 Nov". */
 export function memberDetail(member: EnvMemberView): string {
-  return member.thisDevice ? 'This phone' : `Joined ${day(member.since)}`;
+  return member.thisDevice ? THIS_DEVICE_START : `Joined ${day(member.since)}`;
 }
 
 /** The grant banner: "Allowed on MacBook Pro until 11:58" and "Used by npm run dev and npm test." */
@@ -238,7 +239,7 @@ export function orderProblems(problems: EnvProblemView[]): EnvProblemView[] {
 /** Who reads a variable, for the edit sheet: "All 4 members of acme-api", "Only this phone". */
 export function readByWords(detail: EnvSetDetail): string {
   const count = detail.members.length || detail.set.memberCount;
-  if (count <= 1) return 'Only this phone';
+  if (count <= 1) return `Only ${THIS_DEVICE}`;
   return `All ${count} members of ${detail.set.name}`;
 }
 
@@ -357,7 +358,7 @@ export function requestTitle(request: Pick<EnvRequestView, 'kind' | 'computerNam
     case 'create':
       return `${computer} wants to create ${set}`;
     case 'join-keys':
-      return `${computer} wants this phone to join ${set}`;
+      return `${computer} wants ${THIS_DEVICE} to join ${set}`;
   }
 }
 
@@ -409,7 +410,7 @@ export function requestSheet(request: EnvRequestView): RequestSheetModel {
         { label: 'Folder', value: request.folder },
         { label: 'Sends', value: count },
       ];
-      model.notes.push(`This phone signs the change as yours. Teammates get it when ${computer} commits and pushes ${file}.`);
+      model.notes.push(`${THIS_DEVICE_START} signs the change as yours. Teammates get it when ${computer} commits and pushes ${file}.`);
       model.footnote = `Changes are answered one at a time, so there is no ${GRANT_MINUTES}-minute option.`;
       break;
     case 'create':
@@ -418,7 +419,7 @@ export function requestSheet(request: EnvRequestView): RequestSheetModel {
         { label: 'Folder', value: request.folder },
         { label: 'Holds', value: request.variableCount === 0 ? 'No variables yet' : count },
       ];
-      model.notes.push(`This phone becomes the owner of ${request.setName}: it signs who is in the set. ${computer} writes the encrypted file into the repo.`);
+      model.notes.push(`${THIS_DEVICE_START} becomes the owner of ${request.setName}: it signs who is in the set. ${computer} writes the encrypted file into the repo.`);
       break;
     case 'join-keys':
       model.facts = [
@@ -426,12 +427,12 @@ export function requestSheet(request: EnvRequestView): RequestSheetModel {
         { label: 'Folder', value: request.folder },
       ];
       model.notes.push(
-        `This phone makes its keys for ${request.setName} and ${computer} writes a join request into the repo. Commit and push it; the set's owner adds you after comparing the six key words this phone then shows.`,
+        `${THIS_DEVICE_START} makes its keys for ${request.setName} and ${computer} writes a join request into the repo. Commit and push it; the set's owner adds you after comparing the six key words ${THIS_DEVICE} then shows.`,
       );
       break;
   }
   if (request.olderOnComputer) {
-    model.notes.unshift(`${computer}'s file is older than this phone's copy. The values come from this phone's copy.`);
+    model.notes.unshift(`${computer}'s file is older than ${THIS_DEVICE}'s copy. The values come from ${THIS_DEVICE}'s copy.`);
   }
   if (request.problem) {
     const { title, text, hint } = request.problem;
@@ -462,7 +463,7 @@ export function answeredWords(request: Pick<EnvRequestView, 'kind' | 'computerNa
     case 'deny':
       return `Denied ${computer}'s request`;
     case 'approve':
-      return request.kind === 'push' ? `Signed the change to ${set}` : request.kind === 'create' ? `Created ${set}` : `Made this phone's keys for ${set}`;
+      return request.kind === 'push' ? `Signed the change to ${set}` : request.kind === 'create' ? `Created ${set}` : `Made ${THIS_DEVICE}'s keys for ${set}`;
   }
 }
 
@@ -618,9 +619,9 @@ export function ownerWords(ownerLabel: string): { label: string; check: string; 
 
 /** A push: the phone signs exactly the changes it shows, and stops if the set moved on first. */
 export const PUSH_SIGNS_SHOWN =
-  'These are exactly the changes this phone signs. If the set changes on the computer first, the phone stops and shows you the new changes.';
+  `These are exactly the changes ${THIS_DEVICE} signs. If the set changes on the computer first, ${THE_DEVICE} stops and shows you the new changes.`;
 export const PUSH_PENDING =
-  'This phone works out the changes name by name and shows them here. It signs exactly those changes; if the set changes on the computer first, it stops and shows you the new ones.';
+  `${THIS_DEVICE_START} works out the changes name by name and shows them here. It signs exactly those changes; if the set changes on the computer first, it stops and shows you the new ones.`;
 
 export const LOADS_CODE_LINE = 'Changes how programs start on every computer that runs this set.';
 

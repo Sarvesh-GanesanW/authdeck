@@ -160,6 +160,8 @@ function firstIndex<T>(items: readonly T[], matches: (item: T) => boolean): numb
 }
 
 function thisDeviceName(): string {
+  // In the computer deck, expo-device only knows the browser's guess ("Macintosh"); the bridge names the computer.
+  if (platformDevice.runtime === 'computer-deck') return platformDevice.identity.deviceName();
   return Device.deviceName ?? Device.modelName ?? 'This device';
 }
 
@@ -671,8 +673,10 @@ class VaultEngine {
       session.device.xSecret.fill(0);
       Object.values(session.vault.keys).forEach((key) => key.fill(0));
     }
-    // The computer deck's gate forgets its unlock too, so its secrets are withheld again.
-    platformDevice.owner.forgetUnlock().catch((err: unknown) => this.report(err));
+    // The computer deck's gate locks too, so its secrets are withheld again. A vault made or
+    // restored here turns the gate on only now: turned on while open, it would withhold the keys
+    // of the vault in use (no unlock passed in the main process yet).
+    void this.applyDeviceAppLock().then(() => platformDevice.owner.forgetUnlock().catch((err: unknown) => this.report(err)));
     this.publish();
   }
 
@@ -1377,7 +1381,6 @@ class VaultEngine {
     this.knownNames = this.session.vault.deviceNames;
     await saveEpochKeys(vaultId, this.session.vault.keys);
     this.touch();
-    await this.applyDeviceAppLock();
   }
 
   async createVault(name?: string): Promise<{ phrase: string[]; flow: string }> {

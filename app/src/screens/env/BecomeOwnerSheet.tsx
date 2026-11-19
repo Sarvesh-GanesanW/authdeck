@@ -15,6 +15,7 @@ import { usePhraseEntry } from '../authflows/phraseEntry';
 import { envSheets, useEnvSheets } from './sheetState';
 import { useEnv } from './source';
 import { takeOverRotate } from './view';
+import { THIS_DEVICE, THIS_DEVICE_START } from '../../platform/deviceNoun';
 
 export function BecomeOwnerSheet() {
   const env = useEnv();
@@ -44,7 +45,7 @@ function BecomeOwnerBody({ env, set }: { env: EnvApi; set: EnvSetView }) {
       envSheets.showRotate(takeOverRotate(set.name, removed, rotate));
     } catch (e) {
       haptics.error();
-      setError(plainError(e, `This phone couldn't become the owner of ${set.name}. Check the words, then try again.`));
+      setError(plainError(e, `${THIS_DEVICE_START} couldn't become the owner of ${set.name}. Check the words, then try again.`));
     } finally {
       setBusy(false);
     }
@@ -53,7 +54,7 @@ function BecomeOwnerBody({ env, set }: { env: EnvApi; set: EnvSetView }) {
   return (
     <>
       <Text tone="dim">
-        {`For a set whose owner's phone is lost. Type the owner's 12-word recovery phrase in order, or paste it. It signs a new member list that makes this phone the owner of ${set.name} and takes every other device out; they ask to join again, and the old owner's phone can't change who is in it.`}
+        {`For a set whose owner's phone is lost. Type the owner's 12-word recovery phrase in order, or paste it. It signs a new member list that makes ${THIS_DEVICE} the owner of ${set.name} and takes every other device out; they ask to join again, and the old owner's phone can't change who is in it.`}
       </Text>
       {entry.fields}
       {error ? <Notice tone="danger">{error}</Notice> : null}

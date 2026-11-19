@@ -17,6 +17,7 @@ import { EnvRow, FactTable } from './parts';
 import { envSheets, useEnvSheets } from './sheetState';
 import { useEnv } from './source';
 import { personName, plural } from './view';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 type Who = 'own' | 'teammate';
 
@@ -79,7 +80,7 @@ function AddMemberBody({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
           <FactTable
             facts={[
               { label: 'They can', value: `Read and change all ${plural(detail.variables.length, 'variable')}` },
-              { label: "They can't", value: 'Add or remove members. Only this phone can.' },
+              { label: "They can't", value: `Add or remove members. Only ${THIS_DEVICE} can.` },
             ]}
           />
           <GhostButton icon="share" label="Share these steps" onPress={() => void share()} />

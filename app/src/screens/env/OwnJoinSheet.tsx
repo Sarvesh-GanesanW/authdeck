@@ -14,6 +14,7 @@ import { showFailure } from '../vault/feedback';
 import { ButtonRow } from './parts';
 import { useEnv } from './source';
 import { minutesSeconds } from './view';
+import { THIS_DEVICE, THIS_DEVICE_START } from '../../platform/deviceNoun';
 
 export function OwnJoinSheet() {
   const env = useEnv();
@@ -52,11 +53,11 @@ function JoinBody({ join }: { join: EnvJoinState }) {
         </>
       );
     case 'done':
-      return <Notice tone="ok">{`This phone is a member of ${join.setName} now. It can read its variables and answer your computer's requests.`}</Notice>;
+      return <Notice tone="ok">{`${THIS_DEVICE_START} is a member of ${join.setName} now. It can read its variables and answer your computer's requests.`}</Notice>;
     case 'failed':
-      return <Notice tone="danger">{join.error ?? `This phone couldn't join ${join.setName}. Try again.`}</Notice>;
+      return <Notice tone="danger">{join.error ?? `${THIS_DEVICE_START} couldn't join ${join.setName}. Try again.`}</Notice>;
     case 'expired':
-      return <Text tone="dim">Nobody approved it in time, so this phone wasn't added. Ask again when your other device is at hand.</Text>;
+      return <Text tone="dim">{`Nobody approved it in time, so ${THIS_DEVICE} wasn't added. Ask again when your other device is at hand.`}</Text>;
   }
 }
 

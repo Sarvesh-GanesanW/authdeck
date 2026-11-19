@@ -21,6 +21,7 @@ import { usePhraseEntry } from './phraseEntry';
 import { vaultFeatures } from '../../vault/features';
 import { deviceUnlockWords } from '../../auth/engine/lockWords';
 import { CHECK_COUNT, describePositions, normalizeWord, pickCheckPositions, suggestWords } from './phrase';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 /** Where the phrase steps sit in the flow that shows them. */
 export interface StepNumbers {
@@ -87,9 +88,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
       <>
         {neverSet ? (
           <Text tone="dim">
-            Setting up this vault stopped before its recovery phrase was shown and checked, so nothing can bring it back if this phone is lost. AuthDeck
-            now makes the vault again with every account on this device, and gives you a new phrase to write down and check. The unfinished vault on the
-            computer is set aside and deleted after 30 days.
+            {`Setting up this vault stopped before its recovery phrase was shown and checked, so nothing can bring it back if ${THIS_DEVICE} is lost. AuthDeck now makes the vault again with every account on this device, and gives you a new phrase to write down and check. The unfinished vault on the computer is set aside and deleted after 30 days.`}
           </Text>
         ) : (
           <Text tone="dim">

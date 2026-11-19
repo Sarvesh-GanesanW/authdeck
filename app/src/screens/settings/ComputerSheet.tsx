@@ -66,7 +66,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
     <Sheet
       visible={visible}
       onClose={onClose}
-      title="Computers"
+      title={deckBridge ? 'This computer' : 'Computers'}
       subtitle={deckBridge ? 'This deck pairs only with AuthDeck Agent on this computer.' : 'Tap a computer to use its deck.'}
       maxWidth={620}
       // The computer deck pairs with the agent in its own app alone: there is no other computer to add.
