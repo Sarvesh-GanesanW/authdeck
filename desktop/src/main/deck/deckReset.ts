@@ -62,15 +62,13 @@ export async function resetDeck(steps: DeckResetSteps): Promise<boolean> {
 
 /** What follows a reset the deck page asked for. */
 export interface AfterDeckPageReset {
-  /** The person confirmed a fresh start: the reloaded deck may pair once. */
-  armPairing(): void;
-  /** Reloads the deck window to its fresh start, after the page has its answer; calls `reloaded` once the new page is in. */
-  reloadDeck(reloaded: () => void): void;
+  /** The deck window closed: the agent window shows its devices list, where the person opens a deck again. */
+  showAgentWindow(): void;
 }
 
 /**
  * Refuses the deck page's IPC with 'resetting' from the moment a reset from the deck page is
- * confirmed until its reload is in, so the old page (which keeps running until then) can't touch
+ * confirmed until the reset is done, so a call from the old page already on its way can't touch
  * the storage that is going, nor the fresh one.
  */
 export class DeckPageResetGate {
@@ -90,15 +88,15 @@ export class DeckPageResetGate {
 
   /** Throws the 'resetting' refusal while a reset runs. */
   check(): void {
-    if (this.resetting) throw new DeckError('resetting', 'AuthDeck Agent is resetting the deck. The deck reloads in a moment.');
+    if (this.resetting) throw new DeckError('resetting', 'AuthDeck Agent is resetting the deck. Open a deck again from the AuthDeck Agent window once it is done.');
   }
 }
 
 /**
  * Reset deck, asked for by the deck page (its storage is damaged): the same reset, behind the
- * same native confirmation, so the page alone can never reset. The window stays open (its page
- * waits for the answer) and is reloaded once the reset is done. From the confirmation on, `gate`
- * refuses the page's other calls until the reload is in; a reset that fails opens it again.
+ * same native confirmation, so the page alone can never reset. Once confirmed, the deck window
+ * closes (`steps.closeWindow`), as a reset from the row does, and the agent window shows. From the
+ * confirmation until the reset is done, `gate` refuses the page's other calls.
  */
 export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset, gate: DeckPageResetGate): Promise<boolean> {
   const gated: DeckResetSteps = {
@@ -111,12 +109,10 @@ export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckP
   };
   try {
     if (!(await resetDeck(gated))) return false;
-  } catch (err) {
+  } finally {
     gate.end();
-    throw err;
   }
-  after.armPairing();
-  after.reloadDeck(() => gate.end());
+  after.showAgentWindow();
   return true;
 }
 

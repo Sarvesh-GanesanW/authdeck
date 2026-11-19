@@ -118,7 +118,7 @@ function deckPageReset(reset: DeckResetSteps) {
   const handlers = {
     isFromDeck: (event: IpcMainInvokeEvent) => (event as unknown as { deck: boolean }).deck,
     resetGate: gate,
-    deck: { askToReset: () => resetFromDeckPage(reset, { armPairing: () => void after.push('armPairing'), reloadDeck: () => void after.push('reloadDeck') }, gate) },
+    deck: { askToReset: () => resetFromDeckPage(reset, { showAgentWindow: () => void after.push('showAgentWindow') }, gate) },
   } as unknown as DeckHandlers;
   registerDeckIpc({ handle: (channel: string, listener: Listener) => void registered.set(channel, listener) } as never, handlers);
   const ask = (fromDeck: boolean) => registered.get(DECK_IPC.deckAskToReset)!({ deck: fromDeck } as unknown as IpcMainInvokeEvent);
@@ -126,7 +126,7 @@ function deckPageReset(reset: DeckResetSteps) {
 }
 
 describe('Reset deck asked for by the deck page', () => {
-  it('resets after the person confirms the system dialog, then arms pairing and reloads the deck', async () => {
+  it('resets after the person confirms the system dialog, closing the deck and showing the agent window', async () => {
     const dir = damagedDeckDir();
     const { reset, calls, revoked } = steps(dir, { confirmed: true });
     const page = deckPageReset(reset);
@@ -134,7 +134,8 @@ describe('Reset deck asked for by the deck page', () => {
     assert.ok(calls.includes('confirm'), 'the system dialog was asked');
     assert.equal(fs.existsSync(dir), false);
     assert.deepEqual(revoked, ['deck-1']);
-    assert.deepEqual(page.after, ['armPairing', 'reloadDeck']);
+    assert.ok(calls.includes('closeWindow'), 'the deck window closed');
+    assert.deepEqual(page.after, ['showAgentWindow']);
   });
 
   it('changes nothing when the person cancels', async () => {

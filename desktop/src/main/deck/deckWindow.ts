@@ -104,33 +104,7 @@ export class DeckWindow {
     this.webContents?.send(channel, ...args);
   }
 
-  /**
-   * Loads the deck page again from the start (after a reset), and calls `reloaded` once the new
-   * page has replaced the old one (the main frame navigated), or the reload failed or the window
-   * went. Without a window, calls it at once.
-   */
-  reload(reloaded: () => void): void {
-    const contents = this.webContents;
-    if (!contents) return reloaded();
-    let called = false;
-    const once = () => {
-      if (called) return;
-      called = true;
-      contents.off('did-navigate', once);
-      contents.off('did-fail-load', failed);
-      contents.off('destroyed', once);
-      reloaded();
-    };
-    const failed = (_event: unknown, _code: number, _description: string, _url: string, isMainFrame: boolean) => {
-      if (isMainFrame) once();
-    };
-    contents.on('did-navigate', once);
-    contents.on('did-fail-load', failed);
-    contents.on('destroyed', once);
-    contents.reload();
-  }
-
-  /** The app is quitting: closes for real. */
+  /** Closes for real: the app is quitting, or the deck stopped being paired. Opening makes a new window. */
   destroy(): void {
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = null;

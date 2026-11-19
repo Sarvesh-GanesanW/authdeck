@@ -73,10 +73,13 @@ export class FakeDeckBridge implements DeckBridge {
   pairAgainAnswers: boolean[] = [];
   pairAgainCalls = 0;
   pairingDoneCalls = 0;
+  /** Every pairingTicket call, armed or not. */
+  ticketCalls = 0;
 
   readonly agent = {
     address: async () => fail('agent-not-running', 'Not in these tests.'),
     pairingTicket: async (): Promise<DeckPairingTicket> => {
+      this.ticketCalls++;
       if (!this.armed) return fail('not-armed', 'No one asked to pair the deck.');
       this.armed = false;
       return this.ticket ?? fail('agent-not-running', 'Not in these tests.');

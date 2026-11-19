@@ -45,8 +45,10 @@ run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
 No phone? Choose “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the
 window. That opens the computer deck, a window with your keys that pairs with the agent when you
-open it. Once you unpair it, it pairs again only after you confirm "Pair this deck with AuthDeck
-Agent again?".
+open it. When you unpair it (or reset it, or remove it from a phone), the deck window closes and
+this window shows your devices, where you choose "Open a deck here" or "Pair another device". The
+deck never pairs by itself: asked any other way, it pairs only after you confirm "Pair this deck
+with AuthDeck Agent?".
 Keys you click there act on the app you were in before. It can also hold your 2FA codes and answer
 env set requests. [The computer deck](computer-deck.md) explains how, and what it costs in safety.
 

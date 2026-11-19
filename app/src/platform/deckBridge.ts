@@ -79,10 +79,10 @@ export interface DeckAgentBridge {
    */
   pairingTicket(): Promise<DeckPairingTicket>;
   /**
-   * Asks the person, in a native dialog on the deck window, "Pair this deck with AuthDeck Agent
-   * again?" (Pair again / Cancel, Cancel the default). Resolves true and arms one ticket on
-   * "Pair again"; resolves false on Cancel, which also ends any arming left from before. A second
-   * call while the dialog is open joins it; it shows no second dialog.
+   * Asks the person, in a native dialog on the deck window, "Pair this deck with AuthDeck
+   * Agent?" (Pair / Cancel, Cancel the default); the same words first time or again. Resolves
+   * true and arms one ticket on Pair; resolves false on Cancel, which also ends any arming left
+   * from before. A second call while the dialog is open joins it; it shows no second dialog.
    */
   askToPairAgain(): Promise<boolean>;
   /** Tells the main process the ticket is used up (paired or failed); it closes pairing at once. */
@@ -276,9 +276,9 @@ export interface DeckReset {
    * Asks the person, in a native dialog on the deck window, "Reset the deck?" (Reset / Cancel,
    * Cancel the default); the page can never reset without that confirmation. On Reset the main
    * process forgets the deck's storage on this computer (its 2FA vault, env set keys, settings and
-   * browser storage) and unpairs it, arms one pairing ticket, resolves true, and then reloads the
-   * deck window to a fresh start. From the confirmation until the reload, every other call
-   * rejects with 'resetting'. Resolves false on Cancel, having changed nothing. Rejects with
+   * browser storage) and unpairs it, and closes the deck window, showing the AuthDeck Agent window
+   * instead, where the person opens a deck again. From the confirmation until the reset is done,
+   * every other call rejects with 'resetting'. Resolves false on Cancel, having changed nothing. Rejects with
    * 'agent-not-running' while the agent isn't running (nothing is asked or changed then). A
    * second call while the dialog is open joins it; it shows no second dialog.
    */
@@ -309,7 +309,7 @@ export type DeckBridgeErrorCode =
    * is in a format this version doesn't know. Nothing that needs it works until the deck is reset.
    */
   | 'storage-damaged'
-  /** A reset the deck page asked for is running; every call is refused until the page reloads. */
+  /** A reset the deck page asked for is running; every call is refused until it is done. */
   | 'resetting';
 
 /**

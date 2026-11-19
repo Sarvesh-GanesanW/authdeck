@@ -82,7 +82,7 @@ export class DeckPairingTickets {
       throw new DeckError('pairing-busy', 'The agent window is showing its pairing code for another device. Pair that device first, or close its pairing view, then try again.');
     }
     if (!this.takeArming()) {
-      throw new DeckError('not-armed', 'Pairing the deck needs your go-ahead. Choose Pair again, or Open Deck in the AuthDeck Agent menu.');
+      throw new DeckError('not-armed', 'Pairing the deck needs your go-ahead. Choose Pair in the deck, or "Open a deck here" in the AuthDeck Agent window.');
     }
     this.done();
     const window = agent.openPairing();

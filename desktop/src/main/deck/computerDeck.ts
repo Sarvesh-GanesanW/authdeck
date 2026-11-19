@@ -15,7 +15,7 @@ import { DeckRecordFile } from './deckRecord.ts';
 import { DeckWindow } from './deckWindow.ts';
 import { DeckError, KeyStoreUnavailableError } from './errors.ts';
 import { SCRYPT_COST } from './passcode.ts';
-import { DeckPairingRequests, DeckUnpairedMark } from './deckPairingRequests.ts';
+import { type DeckMenuOpening, DeckPairingRequests, DeckUnpairedMark, PAIR_DECK_CONFIRMATION } from './deckPairingRequests.ts';
 import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
 import { DeckPrivateFiles } from './privateFiles.ts';
 import { secretProtection } from './protection.ts';
@@ -43,7 +43,7 @@ export interface DeckSystem {
   touchId: TouchId;
   notify: (title: string, body: string, onClick: () => void) => void;
   clipboard: TextClipboard;
-  /** Asks "Pair this deck with AuthDeck Agent again?" in a dialog on `parent`; true on Pair again. */
+  /** Asks "Pair this deck with AuthDeck Agent?" in a dialog on `parent` (Cancel the default); true on Pair. */
   confirmPairAgain: (parent: BrowserWindow | null) => Promise<boolean>;
   /** Clears the deck window's browser storage. */
   clearBrowserStorage: () => Promise<void>;
@@ -65,21 +65,18 @@ async function confirmResetDialog(parent: BrowserWindow | null): Promise<boolean
   return response === RESET_DECK_CONFIRMATION.resetButton;
 }
 
-const PAIR_AGAIN_BUTTONS = ['Pair again', 'Cancel'];
-const PAIR_AGAIN_BUTTON = 0;
-const PAIR_AGAIN_CANCEL = 1;
-
 async function confirmPairAgainDialog(parent: BrowserWindow | null): Promise<boolean> {
   const options: MessageBoxOptions = {
     type: 'question',
-    message: 'Pair this deck with AuthDeck Agent again?',
-    buttons: PAIR_AGAIN_BUTTONS,
-    defaultId: PAIR_AGAIN_CANCEL,
-    cancelId: PAIR_AGAIN_CANCEL,
+    message: PAIR_DECK_CONFIRMATION.message,
+    detail: PAIR_DECK_CONFIRMATION.detail,
+    buttons: [...PAIR_DECK_CONFIRMATION.buttons],
+    defaultId: PAIR_DECK_CONFIRMATION.cancelButton,
+    cancelId: PAIR_DECK_CONFIRMATION.cancelButton,
     noLink: true,
   };
   const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  return response === PAIR_AGAIN_BUTTON;
+  return response === PAIR_DECK_CONFIRMATION.pairButton;
 }
 
 export interface ComputerDeckOptions {
@@ -94,6 +91,8 @@ export interface ComputerDeckOptions {
   isQuitting: () => boolean;
   onShownOrHidden: () => void;
   backgroundColor: () => string;
+  /** A reset from the deck page closed the deck: the agent window shows its devices list. */
+  showAgentWindow: () => void;
   system?: DeckSystem;
 }
 
@@ -227,19 +226,18 @@ export class ComputerDeck {
     return resetDeck(this.resetSteps(parent, () => this.window.destroy()));
   }
 
-  /** Reset deck asked for by the deck page: the same reset and confirmation, on the deck window. */
+  /**
+   * Reset deck asked for by the deck page: the same reset and confirmation, on the deck window,
+   * which closes once confirmed, as from the row; the agent window then shows.
+   */
   private resetFromDeckPage(): Promise<boolean> {
-    const steps = this.resetSteps(this.window.browserWindow, () => undefined);
+    const steps = this.resetSteps(this.window.browserWindow, () => this.window.destroy());
     return resetFromDeckPage(
       {
         ...steps,
         checkCanUnpair: () => checkAgentRunningForDeckPage(this.options.agentHost.running),
       },
-      {
-        armPairing: () => this.tickets.arm(),
-        // After this turn, so the page gets its answer before it reloads.
-        reloadDeck: (reloaded) => setTimeout(() => this.window.reload(reloaded), 0),
-      },
+      { showAgentWindow: this.options.showAgentWindow },
       this.resetGate,
     );
   }
@@ -260,9 +258,9 @@ export class ComputerDeck {
     };
   }
 
-  /** Open Deck in the tray menu: arms a ticket only for a deck this computer never unpaired. */
-  openedFromMenu(): void {
-    this.pairingRequests.openedFromMenu();
+  /** Open Deck in the tray menu: arms a ticket only for a deck this computer never unpaired; says which window to show. */
+  openedFromMenu(): DeckMenuOpening {
+    return this.pairingRequests.openedFromMenu();
   }
 
   /** "Open a deck here" in the agent window: a person asking outright, so it arms even after an unpairing. */

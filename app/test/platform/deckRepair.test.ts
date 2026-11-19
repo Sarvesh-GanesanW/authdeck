@@ -14,7 +14,8 @@ Platform.OS = 'web';
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { pairByLink, pairByPin } = require('../../src/screens/pair/pairing') as typeof import('../../src/screens/pair/pairing');
 const { renewDeviceLinkKey } = require('../../src/net/linkIdentity') as typeof import('../../src/net/linkIdentity');
-const { DeckPairingFlow } = require('../../src/screens/computerDeck/deckPairingFlow') as typeof import('../../src/screens/computerDeck/deckPairingFlow');
+const { DeckPairingFlow, failureButtonLabel } = require('../../src/screens/computerDeck/deckPairingFlow') as typeof import('../../src/screens/computerDeck/deckPairingFlow');
+const { AGENT_NOT_RUNNING, PAIRING_NOT_ASKED } = require('../../src/screens/computerDeck/deckPairing') as typeof import('../../src/screens/computerDeck/deckPairing');
 const { openSession } = require('../../src/net/client') as typeof import('../../src/net/client');
 const { linkKeyFromSecret } = require('../../src/link/keys') as typeof import('../../src/link/keys');
 const { fromBase64Url, toBase64Url } = require('../../src/vault/bytes') as typeof import('../../src/vault/bytes');
@@ -106,13 +107,71 @@ describe('the computer deck pairing again after an unpairing', () => {
     await assert.rejects(openSession('127.0.0.1', agent.port, oldKey, agent.linkKey.public), 'the old key is refused');
   });
 
-  it('asks again on Try again after an unpairing, since a ticket is single use', async () => {
+  it('asks again on Try again after a failure, since a ticket is single use', async () => {
     bridge.pairAgainAnswers = [true];
     bridge.ticket = null;
     const { flow } = flowFor(true);
+    await flow.pairAgain();
+    assert.equal(flow.current.kind, 'failed', 'the armed ticket met an agent that is not running');
     const callsBefore = bridge.pairAgainCalls;
+    bridge.pairAgainAnswers = [true];
     await flow.tryAgain();
     assert.equal(bridge.pairAgainCalls, callsBefore + 1);
     assert.equal(flow.current.kind, 'failed');
+  });
+});
+
+describe('the computer deck refused a pairing code (not-armed)', () => {
+  /** First use with nothing armed: the deck page opened without a person's Open Deck. */
+  async function refused() {
+    bridge.armed = false;
+    bridge.pairAgainAnswers = [];
+    const { flow } = flowFor(false);
+    await flow.start();
+    assert.equal(flow.current.kind, 'failed');
+    return flow;
+  }
+
+  it('offers Pair, not a Try again that could only fail again', async () => {
+    const flow = await refused();
+    const stage = flow.current;
+    assert.ok(stage.kind === 'failed');
+    assert.equal(stage.problem, PAIRING_NOT_ASKED);
+    assert.equal(failureButtonLabel(stage.problem), 'Pair');
+    assert.equal(failureButtonLabel(AGENT_NOT_RUNNING), 'Try again');
+  });
+
+  it('pairs when the person confirms the dialog', async () => {
+    const flow = await refused();
+    armTicket();
+    bridge.pairAgainAnswers = [true];
+    const asksBefore = bridge.pairAgainCalls;
+    await flow.tryAgain();
+    assert.equal(bridge.pairAgainCalls, asksBefore + 1);
+    assert.equal(flow.current.kind, 'paired');
+    assert.equal(deckDevice().form, 'computer');
+  });
+
+  it('stays put with the same words, asking for no second ticket, when the person cancels', async () => {
+    const flow = await refused();
+    const before = flow.current;
+    const ticketsBefore = bridge.ticketCalls;
+    bridge.pairAgainAnswers = [false];
+    await flow.tryAgain();
+    assert.deepEqual(flow.current, before);
+    assert.equal(bridge.ticketCalls, ticketsBefore, 'no ticket was asked for');
+  });
+
+  it('never asks for a ticket on Try again without the dialog, whatever failed', async () => {
+    for (const answer of [false, true]) {
+      const flow = await refused();
+      bridge.ticket = null;
+      const ticketsBefore = bridge.ticketCalls;
+      const asksBefore = bridge.pairAgainCalls;
+      bridge.pairAgainAnswers = [answer];
+      await flow.tryAgain();
+      assert.equal(bridge.pairAgainCalls, asksBefore + 1, 'the dialog came first');
+      assert.equal(bridge.ticketCalls, ticketsBefore + (answer ? 1 : 0), 'a ticket only after a confirmation');
+    }
   });
 });

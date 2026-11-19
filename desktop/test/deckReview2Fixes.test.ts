@@ -128,9 +128,9 @@ describe("review 2: the deck page's IPC while it resets", () => {
     const dir = path.join(tempHome(), 'deck');
     fs.mkdirSync(dir, { recursive: true });
     const gate = new DeckPageResetGate();
-    let reloaded: (() => void) | null = null;
     const answered: unknown[] = [];
     const confirm = deferred();
+    const retired = deferred();
     const steps: DeckResetSteps = {
       confirm: async () => {
         await confirm.promise;
@@ -139,6 +139,7 @@ describe("review 2: the deck page's IPC while it resets", () => {
       checkCanUnpair: () => undefined,
       closeWindow: () => undefined,
       retireStorage: async () => {
+        await retired.promise;
         if (options.failRm) throw new Error('disk busy');
       },
       deckDir: dir,
@@ -151,28 +152,30 @@ describe("review 2: the deck page's IPC while it resets", () => {
       isFromDeck: () => true,
       resetGate: gate,
       secrets: { get: async () => (answered.push('get'), 'value') },
-      deck: { askToReset: () => resetFromDeckPage(steps, { armPairing: () => undefined, reloadDeck: (done) => (reloaded = done) }, gate) },
+      deck: { askToReset: () => resetFromDeckPage(steps, { showAgentWindow: () => undefined }, gate) },
     } as unknown as DeckHandlers;
     registerDeckIpc({ handle: (channel: string, listener: never) => void registered.set(channel, listener) } as never, handlers);
     const call = (channel: string, ...args: unknown[]) => registered.get(channel)!({} as IpcMainInvokeEvent, ...args);
-    return { call, confirmed: () => confirm.resolve(), reload: () => reloaded?.(), answered };
+    return { call, confirmed: () => confirm.resolve(), retired: () => retired.resolve(), answered };
   }
 
-  it("refuses every call with 'resetting' from the confirmation until the reload is in", async () => {
+  it("refuses every call with 'resetting' from the confirmation until the reset is done", async () => {
     const page = setUp();
     const reset = page.call(DECK_IPC.deckAskToReset);
     assert.equal(await page.call(DECK_IPC.secretsGet, 'authdeck_link_v1'), 'value', 'open while the dialog is up');
     page.confirmed();
-    assert.equal(await reset, true);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(await codeOf(page.call(DECK_IPC.secretsGet, 'authdeck_link_v1')), 'resetting');
     assert.equal(await codeOf(page.call(DECK_IPC.deckAskToReset)), 'resetting');
-    page.reload();
-    assert.equal(await page.call(DECK_IPC.secretsGet, 'authdeck_link_v1'), 'value', 'the reloaded page is answered');
+    page.retired();
+    assert.equal(await reset, true);
+    assert.equal(await page.call(DECK_IPC.secretsGet, 'authdeck_link_v1'), 'value', 'a deck opened again is answered');
   });
 
   it('opens again when the reset fails, so the deck can try again', async () => {
     const page = setUp({ failRm: true });
     page.confirmed();
+    page.retired();
     await assert.rejects(page.call(DECK_IPC.deckAskToReset), /disk busy/);
     assert.equal(await page.call(DECK_IPC.secretsGet, 'authdeck_link_v1'), 'value');
   });

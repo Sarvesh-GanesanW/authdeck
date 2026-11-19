@@ -29,6 +29,16 @@ export class DeckUnpairedMark {
   }
 }
 
+/** The question before the deck pairs from its own page, first time or again (a native dialog in the app). */
+export const PAIR_DECK_CONFIRMATION = {
+  message: 'Pair this deck with AuthDeck Agent?',
+  detail: 'The deck on this computer connects to AuthDeck Agent here. Nothing leaves this computer.',
+  buttons: ['Pair', 'Cancel'],
+  pairButton: 0,
+  /** Cancel is the default and what Escape picks. */
+  cancelButton: 1,
+} as const;
+
 /** The part of DeckPairingTickets a person's request arms. */
 export interface ArmableTickets {
   arm(): void;
@@ -40,15 +50,18 @@ export interface DeckPairingRequestDeps {
   unpaired: DeckUnpairedMark;
   /** A device paired as the computer deck is in the agent's config. */
   isPaired: () => boolean;
-  /** "Pair this deck with AuthDeck Agent again?" in a native dialog; true on Pair again. */
+  /** "Pair this deck with AuthDeck Agent?" in a native dialog; true on Pair. */
   confirmPairAgain: () => Promise<boolean>;
 }
 
+/** Which window Open Deck in the tray menu shows. */
+export type DeckMenuOpening = 'deck' | 'agent-window';
+
 /**
  * Who may arm the deck's one pairing ticket, and when. Open Deck in the menu arms it only for a
- * deck this computer never unpaired; after an unpairing it just shows the deck, which offers Pair
- * again. "Open a deck here" in the agent window and a confirmed Pair again are a
- * person asking outright: they arm it and forget the unpairing.
+ * deck this computer never unpaired; after an unpairing it shows the agent window instead, where
+ * the person chooses "Open a deck here" or another device. "Open a deck here" and a confirmed Pair
+ * in the deck are a person asking outright: they arm it and forget the unpairing.
  */
 export class DeckPairingRequests {
   /** Asks in the dialog, or joins the dialog already open. */
@@ -64,10 +77,15 @@ export class DeckPairingRequests {
     });
   }
 
-  /** Open Deck in the tray menu. */
-  openedFromMenu(): void {
-    if (this.deps.isPaired() || this.deps.unpaired.isSet()) return;
+  /**
+   * Open Deck in the tray menu. A deck this computer unpaired can't pair from there, so the agent
+   * window shows instead of a deck window that could only fail.
+   */
+  openedFromMenu(): DeckMenuOpening {
+    if (this.deps.isPaired()) return 'deck';
+    if (this.deps.unpaired.isSet()) return 'agent-window';
     this.deps.tickets.arm();
+    return 'deck';
   }
 
   /** "Open a deck here" (or "Open deck") in the agent window. */

@@ -2,7 +2,7 @@
  * The whole deck when its sealed storage in AuthDeck Agent is damaged: nothing else can work, so
  * it says so and offers Try again and Reset deck. Try again reads the record once more and leaves
  * this screen when it opens now. Reset deck: AuthDeck Agent asks in a system dialog first; on yes
- * it forgets the deck's storage and reloads the window fresh, on no the deck stays here.
+ * it forgets the deck's storage and closes the deck (AuthDeck Agent's window shows), on no the deck stays here.
  */
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -48,7 +48,7 @@ export function DeckStorageDamaged({ bridge }: { bridge: DeckBridge }) {
     setAsking(true);
     setError(null);
     try {
-      // On yes, AuthDeck Agent resets the deck and reloads this window; there is nothing to do here.
+      // On yes, AuthDeck Agent resets the deck and closes this window; there is nothing to do here.
       await askDeckReset(bridge);
     } catch (err) {
       haptics.error();

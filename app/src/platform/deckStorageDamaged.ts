@@ -33,7 +33,7 @@ export async function retryDeckStorage(bridge: DeckBridge): Promise<void> {
 
 /**
  * Asks AuthDeck Agent to reset the deck, in its system dialog. True when the person confirmed:
- * the main process then resets the deck and reloads its window, so the caller has nothing to do.
+ * the main process then resets the deck and closes its window, so the caller has nothing to do.
  */
 export function askDeckReset(bridge: DeckBridge): Promise<boolean> {
   return bridge.deck.askToReset();

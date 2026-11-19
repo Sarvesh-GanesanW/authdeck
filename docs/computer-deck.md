@@ -37,29 +37,41 @@ What it doesn't do:
    button reads **Open deck**.
 3. The deck pairs with the agent. There's nothing to type: opening the deck is what asks AuthDeck
    Agent to pair it. The agent's device list then shows the deck with a computer icon. Unpairing
-   it there works as for any device.
+   it there works as for any device (see below).
 4. The deck starts with the same four pages a new phone gets.
 
 Closing the deck window hides it; the deck keeps running while AuthDeck Agent does.
 
 The deck pairs only when you asked for it. If the deck asks to pair at any other time, AuthDeck
-Agent hands it nothing, and the deck says: "AuthDeck Agent didn't hand the deck a pairing code,
-because no one asked it to pair. Open the deck from AuthDeck Agent's menu or from the AuthDeck
-Agent window, then try again." with a **Try again** button. (The menu item is "Open Deck" on macOS
-and "Open deck" elsewhere.)
+Agent hands it nothing, and the deck says: "AuthDeck Agent didn't hand the deck a pairing code.
+Pair it here, or use "Open a deck here" in the AuthDeck Agent window." with a **Pair** button.
+Pair shows a system dialog from AuthDeck Agent, "Pair this deck with AuthDeck Agent?" ("The deck
+on this computer connects to AuthDeck Agent here. Nothing leaves this computer.", with **Pair**
+and **Cancel**, Cancel the default), and the deck pairs only if you choose Pair there. On Cancel
+the deck stays as it was. Any other failure offers **Try again**, which asks in the same dialog
+first: the deck can't tell whether a pairing it may use is still waiting, so it never tries
+without your go-ahead. (The menu item is "Open Deck" on macOS and "Open deck" elsewhere.)
 
 ### Unpairing and pairing again
 
-Once you unpair the deck in the agent window, it stays unpaired. It never pairs again by itself,
-even if you open it again from the menu, also after AuthDeck Agent restarts: the agent keeps a
-note that this computer unpaired the deck (`<AUTHDECK_HOME>/deck/unpaired`). Open Deck then only
-shows the deck, which says "This computer unpaired the deck." with a **Pair again** button. Pair
-again first shows a system dialog from AuthDeck Agent, "Pair this deck with AuthDeck Agent
-again?", and the deck pairs only if you confirm there. Cancel is the dialog's default, and a
-Cancel leaves nothing armed. Asking again while that dialog is open doesn't open a second one.
+When the deck stops being paired, however that happens (**Unpair** on its row in the agent window,
+removing it from a phone's device list, or **Reset deck** from its row or from the deck), the deck
+window closes and the agent window comes forward on its device list. From there you choose:
+**Open a deck here** pairs the deck again, or **Pair another device** pairs a phone or tablet. The
+pairing view doesn't open by itself because the deck left; it shows only when no device is paired
+at all, as it always does.
 
-**Open a deck here** in the agent window is you asking outright, so it lets the deck
-pair even after an unpairing, as a confirmed Pair again does. Either one clears the note.
+Once you unpair the deck in the agent window, it stays unpaired. It never pairs again by itself,
+also after AuthDeck Agent restarts: the agent keeps a note that this computer unpaired the deck
+(`<AUTHDECK_HOME>/deck/unpaired`). Open Deck in the menu then shows the agent window instead of a
+deck that couldn't pair. Should a deck page still find itself unpaired (say, it was open when
+the agent restarted), it says "This computer unpaired the deck." with a **Pair again** button,
+which asks in the same system dialog, "Pair this deck with AuthDeck Agent?"; the deck pairs only
+if you confirm there. Cancel is the dialog's default, and a Cancel leaves nothing armed. Asking
+again while that dialog is open doesn't open a second one.
+
+**Open a deck here** in the agent window is you asking outright, so it lets the deck pair even
+after an unpairing, as a confirmed Pair or Pair again does. Each of them clears the note.
 
 Each time the deck pairs, it makes a new link key (the key the agent knows it by). So a copy of the
 old key, taken before you unpaired the deck, is useless afterwards.
@@ -275,7 +287,7 @@ AuthDeck Agent (Electron main process)
 - **Pairing.** The main process opens the agent's pairing and hands the deck the pairing ticket
   over IPC: the pair URL the QR code would carry, and the PIN. It hands one over only when a
   person asked to pair (Open Deck while the deck isn't paired and this computer didn't unpair it,
-  Open a deck here, or a confirmed "Pair this deck with AuthDeck Agent again?" dialog);
+  Open a deck here, or a confirmed "Pair this deck with AuthDeck Agent?" dialog);
   otherwise it refuses with `not-armed`. Cancel in that dialog ends any arming left from before. Before it pairs, the deck makes a new link key. The deck pairs by the URL (which
   proves the computer's key and carries a 32-byte one-time secret) and falls back to the PIN only
   if that fails for a reason other than a refusal. Both are the normal pairing flows. The URL comes
@@ -301,8 +313,9 @@ AuthDeck Agent (Electron main process)
   unpairs it. Your 2FA codes come back with the recovery phrase. Before it deletes anything, the
   reset retires the storage in use: later calls are refused, writes still queued are dropped, and
   it waits for a write already on its way to disk, so nothing from before the reset lands after
-  it. Reset from the deck page also refuses every call from the page with `resetting`, from your
-  confirmation until the reloaded page is in.
+  it. Either way the deck window closes once you confirm and the agent window shows its device
+  list, where **Open a deck here** starts the deck fresh. Reset from the deck page also refuses
+  every call from the page with `resetting`, from your confirmation until the reset is done.
 - **Files.** `<AUTHDECK_HOME>/deck/files/`, folder 0700 and files 0600, atomic writes with fsync.
   The vault's local copy and env set copies live here; neither holds anything readable without
   the keys.
@@ -322,12 +335,14 @@ AuthDeck Agent (Electron main process)
 
 | Element | Where | Handled by |
 | --- | --- | --- |
-| Open Deck (tray menu) | `desktop/src/main/tray.ts` | `showDeck('menu')`: arms a ticket only if the deck isn't paired and `deck/unpaired` isn't there (`DeckPairingRequests.openedFromMenu`); creates or shows the deck window |
-| Open a deck here (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck('agent-window')`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
-| Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: writes `deck/unpaired` first, then revokes |
+| Open Deck (tray menu) | `desktop/src/main/tray.ts` | `DeckRouting.openFromMenu` (`desktop/src/main/deckRouting.ts`): with `deck/unpaired` there and the deck not paired, shows the agent window's device list and makes no deck window; otherwise arms a ticket if the deck isn't paired (`DeckPairingRequests.openedFromMenu`) and creates or shows the deck window |
+| Open a deck here (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `DeckRouting.openFromAgentWindow`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
+| Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: writes `deck/unpaired` first, then revokes; the revoke closes the deck (next row) |
+| The deck stops being paired (Unpair, a phone's device list, Reset deck) | main process | the agent's `device.revoked` event for a device saved as `computer`, in `DeckRouting.agentChanged`: destroys the deck window, clears the pairing view request, shows and focuses the agent window |
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
 | Pairing when the deck opens | deck pairing view | `deck:agent.pairingTicket` (refused with `not-armed` unless a person asked), a new link key, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |
-| Pair again (after an unpairing) | deck pairing view | `deck:agent.askToPairAgain` (native dialog, one at a time); on yes it arms and clears `deck/unpaired`, then the pairing above; Cancel disarms |
+| Pair (no pairing code) and Try again (other failures) | deck pairing view | `deck:agent.askToPairAgain` (native dialog "Pair this deck with AuthDeck Agent?", one at a time); on yes it arms and clears `deck/unpaired`, then the pairing above; Cancel disarms and the failure stays, with no ticket asked for (`DeckPairingFlow.tryAgain`) |
+| Pair again (after an unpairing) | deck pairing view | the same dialog and pairing |
 | Deck keys | deck | agent `run`; focus return first for shortcut and text steps |
 | 2FA key | deck | vault unlock, then `run` text with `secret: true`; where focus can't return (`FocusInfo.supported` false, or the agent answers `unsupported`), `deck:clipboard.writeSecret` with a 30-second clear |
 | Unlock with Touch ID or passcode | vault and env sheets | `deck:lock.confirm` |
@@ -342,10 +357,10 @@ AuthDeck Agent (Electron main process)
 | Env request | deck | `deck:window.requestAttention`: brings the window forward without taking focus (`showInactive`), and posts a notification naming the set and computer, whose click shows and focuses the deck; main writes the notification's text, so no command line reaches it |
 | Env request answers | deck and phone | Allow, Allow for 15 minutes and the other approvals off for 1 second (`APPROVE_WAIT_MS`); focus on a neutral element; Deny first in tab order (`requestButtons`, laid out by `answerLayout`) |
 | Join approvals from your own device (vault, env set) | deck and phone | `ApproveDialog`, `EnvJoinApproveSheet`: Answer and Approve off for `APPROVE_WAIT_MS` each time they appear, focus on a neutral element (`ui/requestGuard.tsx`) |
-| Damaged storage screen, Reset deck | deck (whole window) | any `deck:secrets.*`, `deck:files.*` or `deck:lock.*` call rejecting with `storage-damaged`; Reset deck calls `deck:deck.askToReset` (system dialog, one at a time), then main retires the old storage, resets, and reloads the window, refusing the page's calls with `resetting` until the reload is in |
+| Damaged storage screen, Reset deck | deck (whole window) | any `deck:secrets.*`, `deck:files.*` or `deck:lock.*` call rejecting with `storage-damaged`; Reset deck calls `deck:deck.askToReset` (system dialog, one at a time), then main closes the deck window, retires the old storage, resets, and shows the agent window's device list, refusing the page's calls with `resetting` until the reset is done |
 | Try again (damaged storage screen) | deck (whole window) | `deck:secrets.get('authdeck_link_v1')`, which reads the whole record; resolves: the screen goes |
 | A passing storage failure | where the action happened | a call rejecting with `storage-failed`: its message (the cause, such as a full disk) as an ordinary error |
-| Reset deck (agent window) | the deck's device row | the same reset, after the same dialog |
+| Reset deck (agent window) | the deck's device row | the same reset, after the same dialog; the deck window closes and the agent window stays on its device list |
 | Deck backup export and import | deck settings | the deck session's downloads, through a save dialog; Electron's open dialog |
 
 ## How we checked it
@@ -375,3 +390,6 @@ On 2026-11-19, on macOS 27.2 with Electron 45.3.3 and Expo SDK 58, from source, 
   deck interacts with focus return.
 - `authdeck env run` answered by the deck, end to end.
 - Key sounds in the deck (the files load; playback wasn't heard).
+- The deck window closing and the agent window coming forward when the deck is unpaired, reset
+  or removed from a phone, and Open Deck showing the agent window after an unpairing: checked
+  with stand-in windows (`desktop/test/deckRouting.test.ts`), not yet in the running app.

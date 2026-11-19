@@ -31,7 +31,7 @@ export const DECK_NO_LOCK = 'Set a passcode for the deck in Settings to use app 
 export const DECK_PASSCODE_NEEDED = 'Enter the deck passcode to unlock.';
 const UNLOCK_CANCELLED = 'Unlock was cancelled.';
 const LOCK_FAILED = "AuthDeck couldn't check it's you on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
-export const DECK_RESETTING = 'AuthDeck Agent is resetting the deck. It reloads in a moment.';
+export const DECK_RESETTING = 'AuthDeck Agent is resetting the deck. It closes in a moment.';
 
 /** The main process's own words after the `[deck:<code>]` mark: for 'storage-failed' they name the cause. */
 function bridgeDetail(err: unknown): string {

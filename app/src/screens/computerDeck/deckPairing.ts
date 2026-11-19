@@ -4,8 +4,8 @@
  * agent's key, so it goes first; the PIN only when the link failed for a reason other than a
  * refusal. Pairing closes on the agent's side once the ticket is used, either way.
  *
- * The main process hands a ticket over only when a person asked to pair (Open Deck, "Use this
- * computer as a deck", or a confirmed askToPairAgain), so a deck that was unpaired never pairs
+ * The main process hands a ticket over only when a person asked to pair (Open Deck, "Open a deck
+ * here", or a confirmed askToPairAgain), so a deck that was unpaired never pairs
  * again by itself. Each pairing uses a link key made for it, so a key copied before an unpairing
  * is dead afterwards.
  */
@@ -28,10 +28,10 @@ export const AGENT_NOT_RUNNING: DeckPairProblem = {
   title: "AuthDeck Agent's agent isn't running yet.",
   detail: 'Wait a moment, then try again. If it keeps happening, quit AuthDeck Agent and open it again.',
 };
-/** No one asked AuthDeck Agent to pair a deck, so it gave no ticket. */
+/** No one asked AuthDeck Agent to pair a deck, so it gave no ticket; Pair asks in its dialog. */
 export const PAIRING_NOT_ASKED: DeckPairProblem = {
-  title: "AuthDeck Agent didn't hand the deck a pairing code, because no one asked it to pair.",
-  detail: "Open the deck from AuthDeck Agent's menu or from the AuthDeck Agent window, then try again.",
+  title: "AuthDeck Agent didn't hand the deck a pairing code.",
+  detail: 'Pair it here, or use "Open a deck here" in the AuthDeck Agent window.',
 };
 const AGENT_UNREACHABLE: DeckPairProblem = {
   title: "The deck couldn't reach the agent in AuthDeck Agent.",
