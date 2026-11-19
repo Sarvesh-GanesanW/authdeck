@@ -1,7 +1,7 @@
-// The app side of the computer deck's first security review: secret surfaces close when the
-// vault locks, a capture block the window couldn't apply is never treated as one, request sheets
-// can't be approved by a stray click or key, notifications never carry the command, and setup
-// refuses up front where there is no keyring.
+// The app side of the computer deck's first security review: secret surfaces close (a recovery
+// phrase is covered) when the vault locks, a capture block the window couldn't apply is never
+// treated as one, request sheets can't be approved by a stray click or key, notifications never
+// carry the command, and setup refuses up front where there is no keyring.
 import '../native';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
@@ -17,11 +17,13 @@ import { SecureCapture, windowCaptureApi } from '../../src/ui/secureCapture';
 
 describe('locking the vault closes what shows a secret', () => {
   beforeEach(() => {
-    useAuthUi.setState({ surface: null, returnTo: null });
+    useAuthUi.setState({ surface: null, returnTo: null, phrase: null });
     envSheets.closeAll();
   });
 
-  for (const surface of ['intro', 'recovery-setup', 'restore', 'add-account'] as const) {
+  // A phrase on screen is covered rather than closed (test/phraseCover.test.ts); without one, the
+  // phrase change is still taking the current words, so it closes like restore.
+  for (const surface of ['recovery-setup', 'restore', 'add-account'] as const) {
     it(`closes ${surface}`, () => {
       useAuthUi.getState().open(surface);
       announceVaultLocked();
@@ -34,6 +36,12 @@ describe('locking the vault closes what shows a secret', () => {
     useAuthUi.getState().open('add-account');
     announceVaultLocked();
     assert.equal(useAuthUi.getState().surface, 'vault');
+  });
+
+  it('keeps the intro open: it shows no secret until its phrase, which a lock covers', () => {
+    useAuthUi.getState().open('intro');
+    announceVaultLocked();
+    assert.equal(useAuthUi.getState().surface, 'intro');
   });
 
   it('leaves surfaces without a secret open', () => {

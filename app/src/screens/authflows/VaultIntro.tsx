@@ -42,11 +42,10 @@ const POINTS: { icon: GlyphName; text: string }[] = [
 export function VaultIntro({ onClose }: SurfaceProps) {
   const vault = useVault();
   const open = useAuthUi((s) => s.open);
-  const [made, setMade] = useState<{ phrase: string[]; flow: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refusal = useSetupRefusal();
-  const steps = usePhraseSteps({ made, steps: SETUP_STEPS, onClose, onDone: () => open('vault') });
+  const steps = usePhraseSteps({ steps: SETUP_STEPS, onClose, onDone: () => open('vault') });
 
   /** In the computer deck, setup first passes its checks (keyring, the notice, a passcode). */
   const afterSetupChecks = async (go: () => void | Promise<void>) => {
@@ -67,7 +66,7 @@ export function VaultIntro({ onClose }: SurfaceProps) {
     try {
       const created = await vault.createVault();
       haptics.success();
-      setMade(created);
+      useAuthUi.getState().showPhrase(created.flow);
     } catch (e) {
       haptics.error();
       setError(plainError(e, "Couldn't make the vault. Check that the computer is online, then try again."));

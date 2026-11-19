@@ -17,11 +17,12 @@ import { mockActions, useMockVault } from './mock';
 export const isMockVault = device.runtime === 'browser';
 
 const useSnapshot = isMockVault ? useMockVault : useEngineVault;
-const actions: VaultActions = isMockVault ? mockActions : engineActions;
+/** The vault's actions, for code outside components (the authenticator's surface store). */
+export const vaultActions: VaultActions = isMockVault ? mockActions : engineActions;
 
 export function useVault(): VaultApi {
   const state = useSnapshot();
-  return { ...state, ...actions };
+  return { ...state, ...vaultActions };
 }
 
 /** A code that re-renders each second while the vault is open. */

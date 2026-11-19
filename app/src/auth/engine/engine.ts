@@ -194,7 +194,8 @@ type FlowState =
   | { kind: 'plain' }
   | { kind: 'solo-phrase'; vaultId: string; change: PendingRestore | null; stored: boolean }
   | { kind: 'replace'; vaultId: string; newVaultId: string; lines: string[] | null; record: VaultReplacement | null };
-type RecoveryFlow = FlowState & { token: string };
+/** The phrase is kept with its flow so the screen can show it again after a lock and an unlock (recoveryPhrase). */
+type RecoveryFlow = FlowState & { token: string; phrase: string[] };
 /** Kinds a device may write while it can't open the current key: each builds a new key on the newest one it holds. */
 const READ_ONLY_KINDS: ReadonlySet<string> = new Set(['device.remove', 'key.rotate', 'recovery.set']);
 const READ_ONLY_REFUSED =
@@ -1410,14 +1411,21 @@ class VaultEngine {
     recoverySet.newKey.fill(0);
     await this.adopt(created.vaultId, device, { [device.deviceId]: [serializeEntry(created.entry), serializeEntry(recoverySet.entry)] }, {}, null);
     this.syncSoon();
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'plain' }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'plain' }, words) };
   }
 
   /** A new recovery flow; whatever an earlier one held in memory and never stored is dropped. */
-  private startFlow(flow: FlowState): string {
+  private startFlow(flow: FlowState, phrase: string[]): string {
     const token = toBase64Url(random(16));
-    this.flow = { token, ...flow };
+    this.flow = { token, phrase, ...flow };
     return token;
+  }
+
+  /** The words of the open flow `token` while the vault is open; null while it is locked. */
+  recoveryPhrase(token: string): string[] | null {
+    if (this.flow?.token !== token) throw new Error(STALE_FLOW);
+    return this.session ? [...this.flow.phrase] : null;
   }
 
   /** The phrase surface closed: its unchecked phrase change or new vault is dropped (stored ones go on). */
@@ -1599,7 +1607,8 @@ class VaultEngine {
       },
     ]);
     await this.setPrefs({ recoverySavedAt: null });
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'plain' }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'plain' }, words) };
   }
 
   /** Signs a solo vault's new phrase with the current one, on a fresh read of the folder; nothing is stored or sent yet. */
@@ -1624,7 +1633,8 @@ class VaultEngine {
     // Held in memory only: if the flow closes before the words are checked, nothing was stored or
     // sent and the old phrase stays. The old phrase works until the change applies, so the saved date stays.
     const change: PendingRestore = { recoveryId: recovery.deviceId, deviceId: this.prefs.deviceId!, seq: entry.seq, lines: [serializeEntry(entry)], superseded: false };
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'solo-phrase', vaultId, change, stored: false }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'solo-phrase', vaultId, change, stored: false }, words) };
   }
 
   /**
@@ -1653,7 +1663,7 @@ class VaultEngine {
       time: now(),
       replay: (id, logs) => replayVault(id, logs, { cache: this.verified }),
     });
-    return { phrase: built.phrase, flow: this.startFlow({ kind: 'replace', vaultId: this.prefs.vaultId!, newVaultId: built.vaultId, lines: built.lines, record: null }) };
+    return { phrase: built.phrase, flow: this.startFlow({ kind: 'replace', vaultId: this.prefs.vaultId!, newVaultId: built.vaultId, lines: built.lines, record: null }, built.phrase) };
   }
 
   /**
@@ -2318,6 +2328,7 @@ export const engineActions: VaultActions = {
   newRecoveryPhrase: (current) => engine.newRecoveryPhrase(current),
   replaceVaultWithoutPhrase: () => engine.replaceVaultWithoutPhrase(),
   endRecoveryFlow: (flow) => engine.endRecoveryFlow(flow),
+  recoveryPhrase: (flow) => engine.recoveryPhrase(flow),
   unlock: () => engine.unlock(),
   unlockWithPhrase: (words) => engine.unlockWithPhrase(words),
   requireUnlock: (reason) => engine.requireUnlock(reason),

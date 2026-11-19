@@ -284,6 +284,11 @@ export interface VaultActions {
   /** The phrase surface closed: drops what that flow holds in memory and never stored. */
   endRecoveryFlow(flow: string): void;
   /**
+   * The words of the open flow `flow`, for the phrase screen to show them again after the vault
+   * locked and was unlocked: null while the vault is locked. Throws for a flow that has ended.
+   */
+  recoveryPhrase(flow: string): string[] | null;
+  /**
    * Makes a new recovery phrase; the old one stops working. A solo vault needs the current
    * phrase's words (`current`), and the change goes out once the new words are checked
    * (confirmRecoverySaved).
