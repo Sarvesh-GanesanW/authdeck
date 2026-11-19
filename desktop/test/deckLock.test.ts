@@ -156,4 +156,80 @@ describe('deck app lock', () => {
     assert.deepEqual(await lock.setEnabled(false), { ok: true });
     assert.equal(await lock.isLocked(), false);
   });
+
+  it('asks Touch ID before a first passcode where Touch ID guards the deck', async () => {
+    const touchId = fakeTouchId({ available: true });
+    const { lock } = makeLock({ touchId });
+    assert.deepEqual(await lock.setPasscode({ current: null, next: PASSCODE }), { ok: true });
+    assert.deepEqual(touchId.prompts, ['set a passcode for AuthDeck']);
+    assert.equal((await lock.state()).passcodeSet, true);
+  });
+
+  it('sets no first passcode when that Touch ID check is cancelled', async () => {
+    const { lock } = makeLock({ touchId: fakeTouchId({ available: true, passes: false }) });
+    assert.deepEqual(await lock.setPasscode({ current: null, next: PASSCODE }), { ok: false, failure: 'cancelled' });
+    assert.equal((await lock.state()).passcodeSet, false);
+  });
+
+  it('asks no Touch ID for a first passcode where there is none, nor to change a passcode', async () => {
+    const without = fakeTouchId({ available: false });
+    await makeLock({ touchId: without }).lock.setPasscode({ current: null, next: PASSCODE });
+    assert.deepEqual(without.prompts, []);
+
+    const touchId = fakeTouchId({ available: true });
+    const { lock } = makeLock({ touchId });
+    await lock.setPasscode({ current: null, next: PASSCODE });
+    assert.deepEqual(await lock.setPasscode({ current: PASSCODE, next: 'another one' }), { ok: true });
+    assert.equal(touchId.prompts.length, 1, 'only the first passcode asked');
+  });
+});
+
+describe('deck app lock: a relock during a check', () => {
+  it('stays locked when Touch ID passes after the computer locked', async () => {
+    let pass: () => void = () => undefined;
+    let prompted: () => void = () => undefined;
+    const promptStarted = new Promise<void>((resolve) => (prompted = resolve));
+    const touchId: TouchId = {
+      canPrompt: () => true,
+      prompt: () =>
+        new Promise<void>((resolve) => {
+          pass = resolve;
+          prompted();
+        }),
+    };
+    const { lock } = makeLock({ touchId });
+    await lock.setEnabled(true);
+    lock.relock();
+    const confirming = lock.confirm({ reason: 'x' });
+    await promptStarted;
+    lock.relockFromSystem();
+    pass();
+    assert.deepEqual(await confirming, { ok: false, failure: 'cancelled' });
+    assert.equal(await lock.isLocked(), true);
+  });
+
+  it('stays locked when the right passcode finishes checking after a relock, and a new check unlocks', async () => {
+    const file = path.join(tempHome(), 'deck', 'lock.bin');
+    const sealed = new SealedJsonFile<LockRecord>(file, fakeSealer, emptyLockRecord, parseLockRecord);
+    let onWrite: () => void = () => undefined;
+    // Relocks while the check runs: right after it counted the try, before scrypt answers.
+    const document = {
+      read: () => sealed.read(),
+      update: <R>(change: (record: LockRecord) => R) => sealed.update(change).finally(() => onWrite()),
+    };
+    const lock = new DeckLock({ file: document, touchId: fakeTouchId(), cost: TEST_COST, now: () => 1_000_000 });
+    await lock.setPasscode({ current: null, next: PASSCODE });
+    await lock.setEnabled(true);
+    lock.relock();
+
+    onWrite = () => {
+      onWrite = () => undefined;
+      lock.relock();
+    };
+    assert.deepEqual(await lock.confirm({ reason: 'x', passcode: PASSCODE }), { ok: false, failure: 'cancelled' });
+    assert.equal(await lock.isLocked(), true);
+
+    assert.deepEqual(await lock.confirm({ reason: 'x', passcode: PASSCODE }), { ok: true });
+    assert.equal(await lock.isLocked(), false);
+  });
 });

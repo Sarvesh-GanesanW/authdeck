@@ -5,8 +5,8 @@ import { describe, it } from 'node:test';
 import { deckBridgeErrorCode, MAX_DECK_SECRET_BYTES, type DeckSecretProtection } from '../src/shared/deckBridge.ts';
 import { DeckPrivateFiles } from '../src/main/deck/privateFiles.ts';
 import { secretProtection } from '../src/main/deck/protection.ts';
-import { SealedJsonFile } from '../src/main/deck/sealedFile.ts';
-import { DeckSecretStore, emptySecrets, parseSecrets, type SecretMap } from '../src/main/deck/secretStore.ts';
+import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
+import { DeckSecretStore } from '../src/main/deck/secretStore.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
 
 const isPosix = process.platform !== 'win32';
@@ -25,12 +25,17 @@ async function rejectsWith(promise: Promise<unknown>, code: string): Promise<Err
   assert.fail(`expected a rejection with ${code}`);
 }
 
+/** The secrets view of the deck's sealed record at `file`, as the app opens it. */
+function recordSecrets(file: string) {
+  return new DeckRecordFile({ record: file, legacyLock: path.join(path.dirname(file), 'lock.bin') }, fakeSealer).secrets;
+}
+
 function secretStore(options: { protection?: DeckSecretProtection; locked?: boolean } = {}) {
   const home = tempHome();
   const file = path.join(home, 'deck', 'secrets.bin');
   const state = { locked: options.locked ?? false };
   const store = new DeckSecretStore({
-    file: new SealedJsonFile<SecretMap>(file, fakeSealer, emptySecrets, parseSecrets),
+    file: recordSecrets(file),
     protection: async () => options.protection ?? 'keychain',
     isLocked: async () => state.locked,
   });
@@ -50,7 +55,7 @@ describe('deck secrets', () => {
       assert.equal(mode(file), 0o600);
       assert.equal(mode(path.dirname(file)), 0o700);
     }
-    const reopened = new DeckSecretStore({ file: new SealedJsonFile<SecretMap>(file, fakeSealer, emptySecrets, parseSecrets), protection: async () => 'keychain', isLocked: async () => false });
+    const reopened = new DeckSecretStore({ file: recordSecrets(file), protection: async () => 'keychain', isLocked: async () => false });
     assert.equal(await reopened.get('authdeck_link_v1'), 'link-secret-value');
     await reopened.delete('authdeck_link_v1');
     assert.equal(await reopened.get('authdeck_link_v1'), null);
@@ -101,7 +106,7 @@ describe('deck secrets', () => {
     const { file } = secretStore();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, 'not sealed by us');
-    const store = new DeckSecretStore({ file: new SealedJsonFile<SecretMap>(file, fakeSealer, emptySecrets, parseSecrets), protection: async () => 'keychain', isLocked: async () => false });
+    const store = new DeckSecretStore({ file: recordSecrets(file), protection: async () => 'keychain', isLocked: async () => false });
     await rejectsWith(store.get('authdeck_link_v1'), 'storage-failed');
     await rejectsWith(store.set('authdeck_link_v1', 'x'), 'storage-failed');
     assert.equal(fs.readFileSync(file, 'utf8'), 'not sealed by us');

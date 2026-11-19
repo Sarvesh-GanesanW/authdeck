@@ -1,13 +1,9 @@
 import { isDeckSecretName, isLockedDeckSecret, MAX_DECK_SECRET_BYTES, UNLOCKED_DECK_SECRETS, type DeckSecretProtection } from '../../shared/deckBridge.ts';
 import { DeckError, storageFailed } from './errors.ts';
-import type { SealedJsonFile } from './sealedFile.ts';
+import type { JsonDocument } from './deckRecord.ts';
 
 /** The secrets document: expo-secure-store names to values. */
 export type SecretMap = Record<string, string>;
-
-export function emptySecrets(): SecretMap {
-  return {};
-}
 
 export function parseSecrets(value: unknown): SecretMap {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('The deck secrets file is not a set of names and values');
@@ -17,7 +13,8 @@ export function parseSecrets(value: unknown): SecretMap {
 }
 
 export interface SecretStoreDeps {
-  file: SealedJsonFile<SecretMap>;
+  /** The secrets part of the deck's sealed record (DeckRecordFile.secrets). */
+  file: JsonDocument<SecretMap>;
   protection: () => Promise<DeckSecretProtection>;
   /** True while app lock is on and no unlock has passed. */
   isLocked: () => Promise<boolean>;

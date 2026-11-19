@@ -12,7 +12,7 @@ export const SCRYPT_COST: ScryptCost = { N: 2 ** 17, r: 8, p: 1 };
 const SALT_BYTES = 16;
 const HASH_BYTES = 32;
 
-/** A passcode as kept in the lock file: never the passcode, only its salted scrypt hash and cost. */
+/** A passcode as kept in the lock record: never the passcode, only its salted scrypt hash and cost. */
 export interface PasscodeHash extends ScryptCost {
   salt: string;
   hash: string;

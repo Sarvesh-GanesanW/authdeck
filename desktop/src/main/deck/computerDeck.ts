@@ -8,17 +8,18 @@ import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
-import { DeckLock, emptyLockRecord, parseLockRecord, type TouchId } from './deckLock.ts';
+import { DeckLock, type TouchId } from './deckLock.ts';
+import { DeckRecordFile } from './deckRecord.ts';
 import { DeckWindow } from './deckWindow.ts';
 import { DeckError } from './errors.ts';
 import { SCRYPT_COST } from './passcode.ts';
 import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
 import { DeckPrivateFiles } from './privateFiles.ts';
 import { secretProtection } from './protection.ts';
-import { SealedJsonFile, type Sealer } from './sealedFile.ts';
-import { DeckSecretStore, emptySecrets, parseSecrets } from './secretStore.ts';
+import type { Sealer } from './sealedFile.ts';
+import { DeckSecretStore } from './secretStore.ts';
 
-/** The deck's folder in AUTHDECK_HOME: secrets.bin and lock.bin (sealed) and files/ (private). */
+/** The deck's folder in AUTHDECK_HOME: secrets.bin (sealed: secrets and app lock) and files/ (private). */
 export const DECK_DIR_NAME = 'deck';
 
 /** The running agent and its config, as AgentHost keeps them. */
@@ -134,9 +135,10 @@ export class ComputerDeck {
     const system = options.system ?? electronSystem(options.platform);
     this.system = system;
     const dir = path.join(options.home, DECK_DIR_NAME);
-    this.lock = new DeckLock({ file: new SealedJsonFile(path.join(dir, 'lock.bin'), system.sealer, emptyLockRecord, parseLockRecord), touchId: system.touchId, cost: SCRYPT_COST });
+    const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, system.sealer);
+    this.lock = new DeckLock({ file: record.lock, touchId: system.touchId, cost: SCRYPT_COST });
     this.secrets = new DeckSecretStore({
-      file: new SealedJsonFile(path.join(dir, 'secrets.bin'), system.sealer, emptySecrets, parseSecrets),
+      file: record.secrets,
       protection: system.protection,
       isLocked: () => this.lock.isLocked(),
     });

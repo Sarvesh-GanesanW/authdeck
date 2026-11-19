@@ -1,9 +1,13 @@
 import { MAX_DECK_PASSCODE_LENGTH, MIN_DECK_PASSCODE_LENGTH, type DeckLockResult, type DeckLockState } from '../../shared/deckBridge.ts';
 import { DeckError, storageFailed } from './errors.ts';
 import { hashPasscode, passcodeMatches, passcodePauseMs, type PasscodeHash, type ScryptCost } from './passcode.ts';
-import type { SealedJsonFile } from './sealedFile.ts';
+import type { JsonDocument } from './deckRecord.ts';
 
-/** What the lock file keeps (sealed like the secrets, so editing it can't turn the lock off). */
+/**
+ * App lock's state. It lives inside the deck's sealed secrets record (DeckRecordFile), so it can't
+ * be edited, deleted or put back apart from the secrets it guards. Putting back an older copy of
+ * the whole record (secrets and lock together) does bring back its lock state: a known limit.
+ */
 export interface LockRecord {
   enabled: boolean;
   passcode: PasscodeHash | null;
@@ -20,8 +24,10 @@ export function parseLockRecord(value: unknown): LockRecord {
   const record = value as Partial<LockRecord> | null;
   const passcode = record?.passcode;
   const passcodeOk = passcode === null || (typeof passcode === 'object' && typeof passcode?.salt === 'string' && typeof passcode.hash === 'string' && Number.isInteger(passcode.N));
-  if (typeof record?.enabled !== 'boolean' || !passcodeOk || !Number.isInteger(record.failures) || !(record.blockedUntil === null || typeof record.blockedUntil === 'number')) {
-    throw new Error('The deck lock file is not one this version of AuthDeck Agent wrote');
+  const failuresOk = Number.isInteger(record?.failures) && record!.failures! >= 0;
+  const blockedOk = record?.blockedUntil === null || Number.isFinite(record?.blockedUntil);
+  if (typeof record?.enabled !== 'boolean' || !passcodeOk || !failuresOk || !blockedOk) {
+    throw new Error('The deck lock record is not one this version of AuthDeck Agent wrote');
   }
   return record as LockRecord;
 }
@@ -34,23 +40,28 @@ export interface TouchId {
 }
 
 export interface DeckLockDeps {
-  file: SealedJsonFile<LockRecord>;
+  /** The lock part of the deck's sealed record (DeckRecordFile.lock). */
+  file: JsonDocument<LockRecord>;
   touchId: TouchId;
   cost: ScryptCost;
   now?: () => number;
 }
 
 const DEFAULT_REASON = 'unlock AuthDeck';
+const FIRST_PASSCODE_REASON = 'set a passcode for AuthDeck';
 const MAX_REASON_LENGTH = 200;
 
 /**
  * App lock, enforced here rather than in the deck's screens: while it is on and no unlock passed,
  * isLocked() is true and the secret store withholds LOCKED secrets. The unlock lives in memory
  * only, so a restart, relock() or the computer locking or sleeping (relockFromSystem) ends it.
- * Checks run one at a time, so parallel guesses can't slip past the pause.
+ * Checks run one at a time, so parallel guesses can't slip past the pause. Each relock starts a
+ * new generation, and a check that began in an older one never unlocks when it finishes.
  */
 export class DeckLock {
   private unlocked = false;
+  /** Bumped by every relock; an unlock counts only in the generation its check started in. */
+  private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
@@ -83,13 +94,13 @@ export class DeckLock {
       const { reason, passcode } = readConfirmInput(input);
       if (passcode !== undefined) return this.checkPasscode(passcode);
       if (!this.deps.touchId.canPrompt()) return { ok: false, failure: 'unavailable' };
+      const generation = this.generation;
       try {
         await this.deps.touchId.prompt(reason);
       } catch {
         return { ok: false, failure: 'cancelled' };
       }
-      this.unlocked = true;
-      return { ok: true };
+      return this.unlockIn(generation);
     });
   }
 
@@ -101,8 +112,16 @@ export class DeckLock {
         if (current === null) return { ok: false, failure: 'wrong-passcode' };
         const checked = await this.checkPasscode(current);
         if (!checked.ok) return checked;
-      } else if (record.enabled && !this.unlocked) {
-        throw new DeckError('locked', 'Unlock the deck before you set a passcode.');
+      } else {
+        if (record.enabled && !this.unlocked) throw new DeckError('locked', 'Unlock the deck before you set a passcode.');
+        // Where Touch ID guards the deck, a first passcode would become a second way in: the owner confirms it.
+        if (this.deps.touchId.canPrompt()) {
+          try {
+            await this.deps.touchId.prompt(FIRST_PASSCODE_REASON);
+          } catch {
+            return { ok: false, failure: 'cancelled' };
+          }
+        }
       }
       const passcode = await hashPasscode(next, this.deps.cost);
       await this.write((latest) => {
@@ -135,16 +154,29 @@ export class DeckLock {
 
   /** The deck asked (Lock now, or the vault's auto-lock). */
   relock(): void {
-    this.unlocked = false;
+    this.lockNow();
   }
 
   /** The computer locked or went to sleep. */
   relockFromSystem(): void {
+    this.lockNow();
+  }
+
+  private lockNow(): void {
     this.unlocked = false;
+    this.generation += 1;
+  }
+
+  /** A check passed: unlocks unless a relock came while it ran, which wins. */
+  private unlockIn(generation: number): DeckLockResult {
+    if (generation !== this.generation) return { ok: false, failure: 'cancelled' };
+    this.unlocked = true;
+    return { ok: true };
   }
 
   /** Counts the try before checking it, so killing the app mid-check never saves a guess. */
   private async checkPasscode(passcode: string): Promise<DeckLockResult> {
+    const generation = this.generation;
     const record = await this.record();
     if (record.passcode === null) return { ok: false, failure: 'unavailable' };
     const now = this.now();
@@ -164,8 +196,7 @@ export class DeckLock {
       latest.failures = 0;
       latest.blockedUntil = null;
     });
-    this.unlocked = true;
-    return { ok: true };
+    return this.unlockIn(generation);
   }
 
   private async record(): Promise<LockRecord> {
