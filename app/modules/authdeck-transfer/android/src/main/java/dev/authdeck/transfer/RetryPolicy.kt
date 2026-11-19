@@ -34,6 +34,13 @@ sealed interface FailureVerdict {
   /** Wait per [RetryPolicy] and try again. */
   data object Retry : FailureVerdict
 
+  /**
+   * The agent is at its connection limit for this device: wait per [RetryPolicy] and try again
+   * without spending an attempt. The phone's connection count is set by JavaScript and the
+   * agent's limit can change, so being over it is not a failure of this request.
+   */
+  data object Busy : FailureVerdict
+
   /** The token ended: get a new one through JavaScript (`onNeedsToken`), then retry. */
   data object NeedsToken : FailureVerdict
 
@@ -49,7 +56,9 @@ private const val HTTP_FORBIDDEN = 403
 private const val HTTP_NOT_FOUND = 404
 private const val HTTP_CONFLICT = 409
 private const val HTTP_INSUFFICIENT_STORAGE = 507
+private const val HTTP_SERVICE_UNAVAILABLE = 503
 private const val HTTP_SERVER_ERROR = 500
+private const val TOO_MANY_CONNECTIONS = "too_many_connections"
 private val HTTP_REDIRECTS = 300..399
 
 fun verdictFor(refusal: AgentRefusal): FailureVerdict = when {
@@ -60,6 +69,7 @@ fun verdictFor(refusal: AgentRefusal): FailureVerdict = when {
   refusal.status == HTTP_INSUFFICIENT_STORAGE -> FailureVerdict.Fatal(
     if (refusal.code == "disk_full") TransferErrorCode.DISK_FULL else TransferErrorCode.INSUFFICIENT_SPACE,
   )
+  refusal.status == HTTP_SERVICE_UNAVAILABLE && refusal.code == TOO_MANY_CONNECTIONS -> FailureVerdict.Busy
   refusal.status >= HTTP_SERVER_ERROR -> FailureVerdict.Retry
   // The agent never redirects; one is unexpected, like the 4xx below, and is not followed.
   refusal.status in HTTP_REDIRECTS -> FailureVerdict.Fatal(TransferErrorCode.INTERNAL)

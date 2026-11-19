@@ -261,10 +261,13 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
 
   /// Runs `attempt` with the current token until it succeeds, per the protocol's error table:
   /// backoff on network failures, 5xx and `chunk_busy`; a fresh token after a 401; a
-  /// `TransferFailure` for anything a retry can't fix. `onRetry` runs before each backoff.
+  /// `TransferFailure` for anything a retry can't fix. A 503 `too_many_connections` backs off
+  /// too but spends no attempt. `onRetry` runs before each backoff.
   func withRetries<T>(onRetry: () -> Void = {}, _ attempt: (String) throws -> T) throws -> T {
+    var failedAttempts = 0
+    var connectionWaits = 0
     var lastFailure: Error?
-    for attemptNumber in 1...policy.maxAttempts {
+    while true {
       let token = try control.currentToken()
       do {
         return try attempt(token)
@@ -274,6 +277,13 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
         case .renewToken:
           control.tokenRefused(token)
           lastFailure = refusal
+          failedAttempts += 1
+          if failedAttempts >= policy.maxAttempts { throw exhausted(lastFailure) }
+          continue
+        case .waitForConnection:
+          connectionWaits += 1
+          onRetry()
+          try waitForConnection(connectionWaits)
           continue
         case .retry: lastFailure = refusal
         case .resend(let indices): throw ResendChunks(indices: indices)
@@ -283,10 +293,18 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
         try control.check()
         lastFailure = network
       }
+      failedAttempts += 1
       onRetry()
-      if attemptNumber < policy.maxAttempts { try control.sleep(policy.delay(after: attemptNumber)) }
+      if failedAttempts >= policy.maxAttempts { throw exhausted(lastFailure) }
+      try control.sleep(policy.delay(after: failedAttempts))
     }
-    throw exhausted(lastFailure)
+  }
+
+  /// The backoff before asking again for a connection the agent had no room for. It has no
+  /// attempt limit, so it ends here for a lost network as well as in `sleep` for a pause or cancel.
+  private func waitForConnection(_ waitNumber: Int) throws {
+    if !isNetworkAvailable() { throw JobStopped(reason: .network) }
+    try control.sleep(policy.delay(after: waitNumber))
   }
 
   private func exhausted(_ lastFailure: Error?) -> Error {

@@ -29,6 +29,63 @@ final class RetryPolicyTests: XCTestCase {
     XCTAssertEqual(action(for: refusal(507, "disk_full")), .fail(.diskFull))
     XCTAssertEqual(action(for: refusal(500, "internal")), .retry)
     XCTAssertEqual(action(for: refusal(503, "http_503")), .retry)
+    XCTAssertEqual(action(for: refusal(503, "too_many_connections")), .waitForConnection)
+    XCTAssertEqual(action(for: refusal(500, "too_many_connections")), .retry)
+  }
+
+  /// A session nothing is sent through: `withRetries` runs the closures it is given.
+  private func session(control: JobControl = JobControl(token: "ft1_x") {}, isNetworkAvailable: @escaping () -> Bool = { true }) throws -> AgentSession {
+    let endpoint = AgentEndpoint(host: "127.0.0.1", port: 47789, pin: try XCTUnwrap(SpkiPin(hex: String(repeating: "ab", count: 32))),
+                                 transferId: String(repeating: "a", count: 32), connections: 1)
+    return AgentSession(endpoint: endpoint, control: control, policy: RetryPolicy(firstDelay: 0.001, maxDelay: 0.004),
+                        isNetworkAvailable: isNetworkAvailable)
+  }
+
+  func testTooManyConnectionsWaitsWithoutSpendingAttempts() throws {
+    let agent = try session()
+    defer { agent.close() }
+    var calls = 0
+    var retries = 0
+    let reply = try agent.withRetries(onRetry: { retries += 1 }) { _ -> String in
+      calls += 1
+      if calls <= 20 { throw refusal(503, "too_many_connections") }
+      return "ok"
+    }
+    XCTAssertEqual(reply, "ok")
+    XCTAssertEqual(calls, 21)
+    XCTAssertEqual(retries, 20, "each wait restarts the chunk's progress")
+  }
+
+  func testOrdinary503sStillRunOutOfAttempts() throws {
+    let agent = try session()
+    defer { agent.close() }
+    var calls = 0
+    XCTAssertThrowsError(try agent.withRetries { _ -> String in
+      calls += 1
+      throw refusal(503, "http_503")
+    }) { XCTAssertEqual(($0 as? TransferFailure)?.code, .tooManyRetries) }
+    XCTAssertEqual(calls, 10)
+  }
+
+  func testAWaitForAConnectionEndsOnAPause() throws {
+    let control = JobControl(token: "ft1_x") {}
+    let agent = try session(control: control)
+    defer { agent.close() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { control.stop(.person) }
+    XCTAssertThrowsError(try agent.withRetries { _ -> String in throw refusal(503, "too_many_connections") }) {
+      XCTAssertEqual(($0 as? JobStopped)?.reason, .person)
+    }
+  }
+
+  func testAWaitForAConnectionEndsWhenTheNetworkIsGone() throws {
+    let agent = try session(isNetworkAvailable: { false })
+    defer { agent.close() }
+    var calls = 0
+    XCTAssertThrowsError(try agent.withRetries { _ -> String in
+      calls += 1
+      throw refusal(503, "too_many_connections")
+    }) { XCTAssertEqual(($0 as? JobStopped)?.reason, .network) }
+    XCTAssertEqual(calls, 1)
   }
 
   func testClientBugsStopInsteadOfRetrying() {

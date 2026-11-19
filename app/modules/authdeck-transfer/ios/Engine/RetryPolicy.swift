@@ -17,6 +17,10 @@ struct RetryPolicy: Equatable {
 enum RefusalAction: Equatable {
   /// Back off and send the same request again (5xx, `chunk_busy`).
   case retry
+  /// 503 `too_many_connections`: the agent is at its connection limit for this device. Back off
+  /// and send again without spending an attempt: the phone's connection count is set by
+  /// JavaScript and the agent's limit can change, so being over it is not this request failing.
+  case waitForConnection
   /// The token was refused: get a fresh one, then send again.
   case renewToken
   /// `chunks_missing` / `chunk_mismatch` from finish: send those chunks again.
@@ -37,6 +41,7 @@ func action(for refusal: AgentRefusal) -> RefusalAction {
   case (409, "part_replaced"): return .fail(.transferUnknown)
   case (507, "insufficient_space"): return .fail(.insufficientSpace)
   case (507, "disk_full"): return .fail(.diskFull)
+  case (503, "too_many_connections"): return .waitForConnection
   case (500..., _): return .retry
   // The agent never redirects; one is unexpected, like the 4xx below, and is not followed.
   case (300..<400, _): return .fail(.internal)

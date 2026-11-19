@@ -38,6 +38,8 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   @Volatile var revokeTokenAfterRequests = Int.MAX_VALUE
   @Volatile var sourceChanged = false
   @Volatile var alwaysUnavailable = false
+  /** This many requests, after the token check, are refused as over the agent's per-device connection limit. */
+  val tooManyConnectionsReplies = AtomicInteger()
   /** Every request is answered with a 302 to the status route, which a follower would then fetch. */
   @Volatile var redirectEverything = false
   /** Every request is refused with a 400 whose body has this many bytes; 0 for the normal JSON. */
@@ -67,6 +69,7 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
     val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
     if (token !in validTokens) return refuse(401, "token_unknown")
     if (alwaysUnavailable) return refuse(503, "busy")
+    if (tooManyConnectionsReplies.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) return refuse(503, "too_many_connections")
     if (redirectEverything && !request.path!!.endsWith("/redirected")) {
       return MockResponse().setResponseCode(302).setHeader("Location", "/ft/v1/transfers/$transferId/redirected")
     }

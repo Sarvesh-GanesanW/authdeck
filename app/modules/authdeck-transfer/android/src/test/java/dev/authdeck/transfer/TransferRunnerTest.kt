@@ -175,6 +175,33 @@ class TransferRunnerTest {
     assertEquals(10, agent.requests.get())
   }
 
+  @Test fun `503 too_many_connections waits without spending attempts`() {
+    val agent = agent()
+    agent.tooManyConnectionsReplies.set(20)
+    runner(transfer(agent, Direction.UPLOAD)).upload(ByteArraySource(content))
+    assertArrayEquals(content, agent.bytes)
+    assertEquals("all 20 refusals were answered with a wait", 0, agent.tooManyConnectionsReplies.get())
+  }
+
+  @Test fun `pausing stops a wait for a free connection`() {
+    val agent = agent()
+    agent.tooManyConnectionsReplies.set(Int.MAX_VALUE)
+    val stop = StopSignal()
+    val runner = TransferRunner(
+      transfer(agent, Direction.UPLOAD),
+      AgentApi(pinnedClient(agent.address, 4), agent.address, agent.transferId),
+      TokenGate(FakeAgent.FIRST_TOKEN) {}, stop, RecordingHooks(), RetryPolicy(firstDelayMs = 60_000, maxDelayMs = 60_000),
+    )
+    Thread {
+      Thread.sleep(200)
+      stop.stop(StopReason.Paused(PauseReason.NETWORK))
+    }.start()
+    val started = System.nanoTime()
+    val stopped = runCatching { runner.upload(ByteArraySource(content)) }.exceptionOrNull()
+    assertEquals(StopReason.Paused(PauseReason.NETWORK), (stopped as RunStopped).reason)
+    assertTrue("stopped within 5 s", System.nanoTime() - started < 5_000_000_000L)
+  }
+
   @Test fun `an unreachable agent fails as unreachable`() {
     val agent = agent()
     val port = agent.address.port

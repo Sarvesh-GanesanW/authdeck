@@ -85,6 +85,8 @@ class RetryPolicyTest {
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.INSUFFICIENT_SPACE), verdict(507, "insufficient_space"))
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.DISK_FULL), verdict(507, "disk_full"))
     assertEquals(FailureVerdict.Retry, verdict(503, "http_503"))
+    assertEquals(FailureVerdict.Busy, verdict(503, "too_many_connections"))
+    assertEquals(FailureVerdict.Retry, verdict(500, "too_many_connections"))
   }
 
   @Test fun `a redirect is an unexpected status and ends the transfer`() {

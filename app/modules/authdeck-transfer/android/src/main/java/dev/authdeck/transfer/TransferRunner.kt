@@ -198,10 +198,12 @@ class TransferRunner(
 
   /**
    * Runs [call] with the current token until it succeeds or retrying cannot help: network
-   * failures and 5xx back off per [policy]; a 401 waits for a new token; the rest end the run.
+   * failures and 5xx back off per [policy]; a 503 `too_many_connections` backs off too but spends
+   * no attempt; a 401 waits for a new token; the rest end the run.
    */
   private fun <T> withRetries(what: String, call: (token: String) -> T): T {
     var failures = 0
+    var busyWaits = 0
     while (true) {
       stop.throwIfStopped()
       if (aborted.get()) throw SiblingFailed()
@@ -218,6 +220,10 @@ class TransferRunner(
           failures++
           if (!policy.hasAttemptsLeft(failures)) throw exhausted(what, error)
           stop.sleep(policy.delayAfter(failures))
+        }
+        FailureVerdict.Busy -> {
+          busyWaits++
+          stop.sleep(policy.delayAfter(busyWaits))
         }
         FailureVerdict.NeedsToken -> {
           failures++
