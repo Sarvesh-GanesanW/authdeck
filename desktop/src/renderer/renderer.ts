@@ -132,7 +132,6 @@ function pairView(state: ViewState): Child[] {
       raised(copy),
       raised(button([icon('refresh'), pairing ? 'New PIN' : 'Open pairing'], { focusKey: 'new-pin', onClick: () => api.openPairing() })),
     ]),
-    ...(state.devices.some(isComputerDeck) ? [] : [h('div', { class: 'address-row' }, [h('p', {}, ['No phone or tablet?']), deckButton(state)])]),
   ]);
   const qr = pairing?.qr ?? { size: 29, path: '' };
   return [h('div', { class: 'pair well c2' }, [qrCode(state.computerName, qr.size, qr.path), text])];
@@ -146,9 +145,9 @@ function repairNote(state: ViewState): Child[] {
 }
 
 /** "Use this computer as a deck" until the deck is paired, then "Open deck". */
-function deckButton(state: ViewState): HTMLElement {
+function deckButton(state: ViewState, compact = false): HTMLElement {
   const label = state.devices.some(isComputerDeck) ? 'Open deck' : 'Use this computer as a deck';
-  return raised(button([icon('computer'), label], { focusKey: 'open-deck', onClick: () => api.openDeck() }), 'add');
+  return raised(button([icon('computer', compact ? 20 : 24), label], { class: compact ? 'compact' : '', focusKey: 'open-deck', onClick: () => api.openDeck() }), compact ? '' : 'add');
 }
 
 function deviceIcon(device: DeviceView): IconName {
@@ -334,7 +333,10 @@ function footer(state: ViewState): Child[] {
   );
   const children: Child[] = [toggle, h('span', { attrs: { id: 'start-at-sign-in' } }, ['Start when I sign in'])];
   if (showsPairing(state)) {
-    children.push(h('span', { class: 'note' }, [`Closing this window keeps the agent running in ${backgroundPlace(state.platform)}.`]));
+    const note = `Closing this window keeps the agent running in ${backgroundPlace(state.platform)}.`;
+    children.push(h('span', { class: 'note', attrs: { title: note } }, [note]));
+    // No phone or tablet: the computer itself can be the deck.
+    if (state.agent.state === 'running') children.push(deckButton(state, true));
     return children;
   }
   const runner = state.commandRunner;
