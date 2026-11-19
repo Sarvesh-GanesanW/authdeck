@@ -51,10 +51,15 @@ and "Open deck" elsewhere.)
 ### Unpairing and pairing again
 
 Once you unpair the deck in the agent window, it stays unpaired. It never pairs again by itself,
-even if you open it again from the menu. It says "This computer unpaired the deck." with a
-**Pair again** button. Pair again first shows a system dialog from AuthDeck Agent, "Pair this deck with
-AuthDeck Agent again?", and the deck pairs only if you confirm there. Cancel is the dialog's
-default.
+even if you open it again from the menu, also after AuthDeck Agent restarts: the agent keeps a
+note that this computer unpaired the deck (`<AUTHDECK_HOME>/deck/unpaired`). Open Deck then only
+shows the deck, which says "This computer unpaired the deck." with a **Pair again** button. Pair
+again first shows a system dialog from AuthDeck Agent, "Pair this deck with AuthDeck Agent
+again?", and the deck pairs only if you confirm there. Cancel is the dialog's default, and a
+Cancel leaves nothing armed. Asking again while that dialog is open doesn't open a second one.
+
+**Use this computer as a deck** in the agent window is you asking outright, so it lets the deck
+pair even after an unpairing, as a confirmed Pair again does. Either one clears the note.
 
 Each time the deck pairs, it makes a new link key (the key the agent knows it by). So a copy of the
 old key, taken before you unpaired the deck, is useless afterwards.
@@ -134,7 +139,11 @@ the computer locks or sleeps, as it does today.
 A request can pop up under a click or a key press you meant for something else, so it can't be
 approved by accident, in the deck or on a phone. For the first second after a request shows its
 answers, every answer but Deny is dimmed and can't be pressed; then they simply become active.
-Focus starts on the request itself, not a button, so Enter or Space presses nothing.
+Focus starts on the request itself, not a button, so Enter or Space presses nothing. Tab reaches
+Deny first, then Allow once, then Allow for 15 minutes (or Deny, then the one approval), though
+the buttons sit where they always have. A join request from one of your own devices, for the
+vault or for a set, works the same way: Answer and Approve wait a second each time they appear,
+and focus starts on the request.
 
 In the set file, the deck's member line has no device kind (`form=-`), so agents and apps from 0.4
 read the file unchanged.
@@ -151,7 +160,9 @@ read the file unchanged.
 
 With app lock on, AuthDeck Agent itself refuses to hand the deck any secret except its link key
 until you unlock, so a locked deck can't show or type a code. The unlock ends when the computer
-sleeps, and on macOS and Windows when the screen locks. On Linux, Electron doesn't report a
+sleeps, and on macOS and Windows when the screen locks. A lock that comes while an unlock is
+still waiting its turn (a passcode behind another check, or app lock being turned on) wins: that
+unlock doesn't count. On Linux, Electron doesn't report a
 locked screen, so only sleep ends it there.
 
 The deck locks after 5 minutes without use (no click, key or scroll in the deck), after 1 minute
@@ -263,9 +274,9 @@ AuthDeck Agent (Electron main process)
   notes](agent.md#the-computer-deck).
 - **Pairing.** The main process opens the agent's pairing and hands the deck the pairing ticket
   over IPC: the pair URL the QR code would carry, and the PIN. It hands one over only when a
-  person asked to pair (Open Deck while the deck isn't paired, Use this computer as a deck, or a
-  confirmed "Pair this deck with AuthDeck Agent again?" dialog); otherwise it refuses with
-  `not-armed`. Before it pairs, the deck makes a new link key. The deck pairs by the URL (which
+  person asked to pair (Open Deck while the deck isn't paired and this computer didn't unpair it,
+  Use this computer as a deck, or a confirmed "Pair this deck with AuthDeck Agent again?" dialog);
+  otherwise it refuses with `not-armed`. Cancel in that dialog ends any arming left from before. Before it pairs, the deck makes a new link key. The deck pairs by the URL (which
   proves the computer's key and carries a 32-byte one-time secret) and falls back to the PIN only
   if that fails for a reason other than a refusal. Both are the normal pairing flows. The URL comes
   first because PIN pairing pauses for up to an hour after wrong guesses from anyone on the
@@ -277,11 +288,21 @@ AuthDeck Agent (Electron main process)
   so the app's existing names work unchanged. App lock's state (on or off, the passcode's
   hash, wrong tries, the pause) is in the same sealed record, so it can't be deleted or put back
   apart from the secrets it guards. Putting back a whole older copy of the file brings back its
-  older state; that is a known limit (see "App lock"). A damaged record fails closed: the deck
-  can't read any key, so it shows a screen that says its storage is damaged, with a **Reset deck**
-  button. The deck's row in the agent window has a **Reset deck** button too. Both ask in a system
-  dialog first; resetting forgets the deck's 2FA vault, env set keys and settings on this computer
-  and unpairs it. Your 2FA codes come back with the recovery phrase.
+  older state; that is a known limit (see "App lock"). A damaged record (it exists but can't be
+  unsealed or parsed, or is in a format this version doesn't know) fails closed with
+  `storage-damaged`: the deck can't read any key, so it shows a screen that says its storage is
+  damaged, with **Try again** and **Reset deck**. Try again reads the record once more and leaves
+  the screen if it opens now (say, after you put back a copy). A passing failure, such as a full
+  disk, a permission or I/O error, or a keyring that can't be reached, is `storage-failed`
+  instead: the deck says so where it happened ("This computer's disk is full. Free some space,
+  then try again.") and never shows the damaged screen. The deck's row in the agent window has a
+  **Reset deck** button too. Both ask in a system dialog first (a second ask while it's open joins
+  it); resetting forgets the deck's 2FA vault, env set keys and settings on this computer and
+  unpairs it. Your 2FA codes come back with the recovery phrase. Before it deletes anything, the
+  reset retires the storage in use: later calls are refused, writes still queued are dropped, and
+  it waits for a write already on its way to disk, so nothing from before the reset lands after
+  it. Reset from the deck page also refuses every call from the page with `resetting`, from your
+  confirmation until the reloaded page is in.
 - **Files.** `<AUTHDECK_HOME>/deck/files/`, folder 0700 and files 0600, atomic writes with fsync.
   The vault's local copy and env set copies live here; neither holds anything readable without
   the keys.
@@ -301,11 +322,12 @@ AuthDeck Agent (Electron main process)
 
 | Element | Where | Handled by |
 | --- | --- | --- |
-| Open Deck (tray menu) | `desktop/src/main/tray.ts` | `showDeck()`: creates or shows the deck window |
-| Use this computer as a deck (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck()` |
+| Open Deck (tray menu) | `desktop/src/main/tray.ts` | `showDeck('menu')`: arms a ticket only if the deck isn't paired and `deck/unpaired` isn't there (`DeckPairingRequests.openedFromMenu`); creates or shows the deck window |
+| Use this computer as a deck (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `showDeck('agent-window')`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
+| Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: writes `deck/unpaired` first, then revokes |
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
 | Pairing when the deck opens | deck pairing view | `deck:agent.pairingTicket` (refused with `not-armed` unless a person asked), a new link key, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |
-| Pair again (after an unpairing) | deck pairing view | `deck:agent.askToPairAgain` (native dialog); only on yes, the pairing above |
+| Pair again (after an unpairing) | deck pairing view | `deck:agent.askToPairAgain` (native dialog, one at a time); on yes it arms and clears `deck/unpaired`, then the pairing above; Cancel disarms |
 | Deck keys | deck | agent `run`; focus return first for shortcut and text steps |
 | 2FA key | deck | vault unlock, then `run` text with `secret: true`; where focus can't return (`FocusInfo.supported` false, or the agent answers `unsupported`), `deck:clipboard.writeSecret` with a 30-second clear |
 | Unlock with Touch ID or passcode | vault and env sheets | `deck:lock.confirm` |
@@ -318,8 +340,11 @@ AuthDeck Agent (Electron main process)
 | Secret surfaces close on lock | deck and phone | the vault engine's `lock()` announces it (`auth/vaultLocked.ts`); restore, add account and env set sheets close; a recovery phrase is covered until an unlock |
 | No keyring refusal | deck vault and env setup | `deck:secrets.protection` (`safeStorage.getSelectedStorageBackend()`) |
 | Env request | deck | `deck:window.requestAttention`: brings the window forward without taking focus (`showInactive`), and posts a notification naming the set and computer, whose click shows and focuses the deck; main writes the notification's text, so no command line reaches it |
-| Env request answers | deck and phone | Allow, Allow for 15 minutes and the other approvals off for 1 second (`APPROVE_WAIT_MS`); focus on a neutral element |
-| Damaged storage screen, Reset deck | deck (whole window) | any `deck:secrets.*` or `deck:files.*` call rejecting with `storage-failed`; Reset deck calls `deck:deck.askToReset` (system dialog), then main resets and reloads the window |
+| Env request answers | deck and phone | Allow, Allow for 15 minutes and the other approvals off for 1 second (`APPROVE_WAIT_MS`); focus on a neutral element; Deny first in tab order (`requestButtons`, laid out by `answerLayout`) |
+| Join approvals from your own device (vault, env set) | deck and phone | `ApproveDialog`, `EnvJoinApproveSheet`: Answer and Approve off for `APPROVE_WAIT_MS` each time they appear, focus on a neutral element (`ui/requestGuard.tsx`) |
+| Damaged storage screen, Reset deck | deck (whole window) | any `deck:secrets.*`, `deck:files.*` or `deck:lock.*` call rejecting with `storage-damaged`; Reset deck calls `deck:deck.askToReset` (system dialog, one at a time), then main retires the old storage, resets, and reloads the window, refusing the page's calls with `resetting` until the reload is in |
+| Try again (damaged storage screen) | deck (whole window) | `deck:secrets.get('authdeck_link_v1')`, which reads the whole record; resolves: the screen goes |
+| A passing storage failure | where the action happened | a call rejecting with `storage-failed`: its message (the cause, such as a full disk) as an ordinary error |
 | Reset deck (agent window) | the deck's device row | the same reset, after the same dialog |
 | Deck backup export and import | deck settings | the deck session's downloads, through a save dialog; Electron's open dialog |
 
