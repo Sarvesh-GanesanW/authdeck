@@ -20,12 +20,12 @@ import { aJoin, aRequest } from './fixtures';
 const problem = { id: 'p', kind: 'file' as const, severity: 'error' as const, title: "A line isn't signed by a member", text: 'Line 14 (DATABASE_URL)…', hint: 'Revert that commit.' };
 
 describe('request answers', () => {
-  it('offers Allow for 15 minutes first for run and pull, then Allow once and Deny', () => {
+  it('offers Deny first for run and pull, then Allow once, then Allow for 15 minutes (the main answer)', () => {
     for (const kind of ['run', 'pull'] as const) {
       assert.deepEqual(requestButtons({ kind, problem: null }), [
-        { answer: 'grant', label: 'Allow for 15 minutes', primary: true },
-        { answer: 'once', label: 'Allow once', primary: false },
         { answer: 'deny', label: 'Deny', primary: false },
+        { answer: 'once', label: 'Allow once', primary: false },
+        { answer: 'grant', label: 'Allow for 15 minutes', primary: true },
       ]);
     }
   });

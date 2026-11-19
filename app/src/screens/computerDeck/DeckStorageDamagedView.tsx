@@ -1,29 +1,48 @@
 /**
  * The whole deck when its sealed storage in AuthDeck Agent is damaged: nothing else can work, so
- * it says so and offers Reset deck. AuthDeck Agent asks in a system dialog first; on yes it
- * forgets the deck's storage and reloads the window fresh, on no the deck stays here.
+ * it says so and offers Try again and Reset deck. Try again reads the record once more and leaves
+ * this screen when it opens now. Reset deck: AuthDeck Agent asks in a system dialog first; on yes
+ * it forgets the deck's storage and reloads the window fresh, on no the deck stays here.
  */
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { haptics } from '../../lib/haptics';
-import { type DeckBridge, DECK_STORAGE_DAMAGED_MESSAGE } from '../../platform/deckBridge';
-import { askDeckReset } from '../../platform/deckStorageDamaged';
-import { PrimaryButton } from '../../ui/controls';
+import { type DeckBridge, DECK_STORAGE_DAMAGED_MESSAGE, deckBridgeErrorCode } from '../../platform/deckBridge';
+import { askDeckReset, retryDeckStorage } from '../../platform/deckStorageDamaged';
+import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Notice } from '../authflows/parts';
 import { BrandMark } from '../pair/ComputerTile';
 
 const ASK_FAILED = "AuthDeck Agent couldn't ask to reset the deck. Use Reset deck on the deck's row in the AuthDeck Agent window instead.";
+const STILL_DAMAGED = "The deck's storage still can't be opened. Reset the deck, or put back a copy of its storage and try again.";
+const RETRY_FAILED = "AuthDeck Agent couldn't read the deck's storage just now. Try again in a moment.";
 
 export function DeckStorageDamaged({ bridge }: { bridge: DeckBridge }) {
   const cw = useColorway();
   const screen = useScreen();
   const insets = useSafeAreaInsets();
   const [asking, setAsking] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const retry = async () => {
+    setRetrying(true);
+    setError(null);
+    try {
+      // When the record opens now, this screen goes away (App reads the flag it clears).
+      await retryDeckStorage(bridge);
+    } catch (err) {
+      haptics.error();
+      console.warn('deck storage retry:', err instanceof Error ? err.message : String(err));
+      setError(deckBridgeErrorCode(err) === 'storage-damaged' ? STILL_DAMAGED : RETRY_FAILED);
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const reset = async () => {
     setAsking(true);
@@ -65,7 +84,8 @@ export function DeckStorageDamaged({ bridge }: { bridge: DeckBridge }) {
         </Text>
         {error ? <Notice tone="danger">{error}</Notice> : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <PrimaryButton label="Reset deck" icon="reload" busy={asking} disabled={asking} onPress={() => void reset()} />
+          <PrimaryButton label="Try again" busy={retrying} disabled={retrying || asking} onPress={() => void retry()} />
+          <GhostButton label="Reset deck" icon="reload" disabled={asking || retrying} onPress={() => void reset()} />
         </View>
       </View>
     </ScrollView>

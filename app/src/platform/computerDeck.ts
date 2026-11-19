@@ -6,8 +6,9 @@
  *
  * Names and paths are checked here as the main process checks them, so a mistake fails with a
  * plain message before it crosses IPC. Bridge failures arrive as `[deck:<code>] ...` messages;
- * the ones a person can act on (locked, no keyring) become a StorageRefusal in plain words, and
- * the rest keep their cause for the log while the engine shows its own message.
+ * the ones a person can act on (locked, no keyring, a passing storage failure such as a full
+ * disk, a reset under way) become a StorageRefusal in plain words, and the rest keep their cause
+ * for the log while the engine shows its own message.
  */
 import type { DevicePlatform, OwnerCheck, PrivateFiles, SecretStore } from './adapters';
 import {
@@ -30,10 +31,18 @@ export const DECK_NO_LOCK = 'Set a passcode for the deck in Settings to use app 
 export const DECK_PASSCODE_NEEDED = 'Enter the deck passcode to unlock.';
 const UNLOCK_CANCELLED = 'Unlock was cancelled.';
 const LOCK_FAILED = "AuthDeck couldn't check it's you on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
+export const DECK_RESETTING = 'AuthDeck Agent is resetting the deck. It reloads in a moment.';
+
+/** The main process's own words after the `[deck:<code>]` mark: for 'storage-failed' they name the cause. */
+function bridgeDetail(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/^\[deck:[a-z-]+\]\s*/, '');
+}
 
 /**
  * A bridge failure as the engine should see it: plain words where the person can act, else the
- * original. Damaged storage also puts the deck on its reset screen (deckStorageDamaged.ts).
+ * original. Only damaged storage puts the deck on its reset screen (deckStorageDamaged.ts); a
+ * passing failure is said where it happened, in the main process's words.
  */
 function translated(err: unknown): unknown {
   if (noteDeckStorageFailure(err)) return new StorageRefusal(DECK_STORAGE_DAMAGED_MESSAGE, { cause: err });
@@ -42,6 +51,10 @@ function translated(err: unknown): unknown {
       return new StorageRefusal(DECK_LOCKED, { cause: err });
     case 'no-keyring':
       return new StorageRefusal(DECK_NO_KEYRING, { cause: err });
+    case 'storage-failed':
+      return new StorageRefusal(bridgeDetail(err), { cause: err });
+    case 'resetting':
+      return new StorageRefusal(DECK_RESETTING, { cause: err });
     default:
       return err;
   }
@@ -199,6 +212,8 @@ async function lockCall<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (err) {
+    // The lock lives in the sealed record: a damaged one shows the reset screen here too.
+    noteDeckStorageFailure(err);
     console.warn('deck lock:', err instanceof Error ? err.message : String(err));
     throw new Error(LOCK_FAILED, { cause: err });
   }

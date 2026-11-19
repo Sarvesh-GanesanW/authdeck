@@ -53,14 +53,14 @@ export class FakeDeckBridge implements DeckBridge {
   storageDamaged = false;
 
   private checkSecret(name: string): void {
-    if (this.storageDamaged) fail('storage-failed', 'The sealed record could not be opened.');
+    if (this.storageDamaged) fail('storage-damaged', 'The sealed record could not be opened.');
     if (!isDeckSecretName(name)) fail('bad-name', 'That secret name is not allowed.');
     if (this.protection === 'none' && !UNLOCKED_DECK_SECRETS.includes(name)) fail('no-keyring', 'This computer has no keyring.');
     if (this.lockState.enabled && !this.lockState.unlocked && isLockedDeckSecret(name)) fail('locked', 'The deck is locked.');
   }
 
   private checkPath(path: string, allowRoot = false): void {
-    if (this.storageDamaged) fail('storage-failed', 'The deck folder could not be read.');
+    if (this.storageDamaged) fail('storage-damaged', 'The deck folder could not be read.');
     const problem = deckFilePathProblem(path, { allowRoot });
     if (problem) fail('bad-path', problem);
   }

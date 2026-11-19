@@ -13,8 +13,8 @@
  */
 import { device } from '../../platform/device';
 import { passDeckSetupGate, useSetupRefusal } from '../computerDeck/setupGate';
-import { Platform, View } from 'react-native';
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { useEffect, useState } from 'react';
 
 import type { EnvChangeView, EnvRequestAnswer, EnvRequestView } from '../../auth/envContract';
 import { ENV_REVEAL_MS } from '../../auth/envContract';
@@ -25,6 +25,7 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { SecureSheet } from '../../ui/SecureSheet';
 import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
+import { NeutralFocusTarget, useNeutralFocus, useWaited } from '../../ui/requestGuard';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Notice, plainError, useSecondsLeft } from '../authflows/parts';
@@ -35,6 +36,7 @@ import { type PersonNameStep, usePersonNameStep } from './steps';
 import {
   answerEnabled,
   answeredWords,
+  answerLayout,
   APPROVE_WAIT_MS,
   endedWords,
   lockedRequestText,
@@ -140,40 +142,12 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
   const inline = screen.height < SHORT_WINDOW;
   return (
     <SheetKind visible onClose={dismiss} title={view.title} subtitle={view.subtitle} maxWidth={560} footer={inline ? undefined : view.footer}>
-      <View ref={neutral} focusable={Platform.OS === 'web'} accessibilityLabel={view.title} style={NEUTRAL_FOCUS_STYLE} />
+      <NeutralFocusTarget target={neutral} label={view.title} />
       {view.body}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {inline ? view.footer : null}
     </SheetKind>
   );
-}
-
-/** The neutral focus target carries the request's title: nothing to press, and nothing drawn. */
-const NEUTRAL_FOCUS_STYLE = { position: 'absolute', width: 1, height: 1, opacity: 0 } as const;
-
-/** False while `active` has been true for less than `ms`; true after. Starts over each time `active` turns on. */
-function useWaited(active: boolean, ms: number): boolean {
-  const [waited, setWaited] = useState(false);
-  useEffect(() => {
-    setWaited(false);
-    if (!active) return;
-    const timer = setTimeout(() => setWaited(true), ms);
-    return () => clearTimeout(timer);
-  }, [active, ms]);
-  return waited;
-}
-
-/**
- * On the web (the computer deck and the browser), moves keyboard focus onto a neutral element
- * when the answers appear, so Enter or Space can't reach an answer, or a key behind the sheet.
- */
-function useNeutralFocus(active: boolean) {
-  const ref = useRef<ComponentRef<typeof View>>(null);
-  useEffect(() => {
-    if (!active || Platform.OS !== 'web') return;
-    ref.current?.focus?.();
-  }, [active]);
-  return ref;
 }
 
 interface SheetView {
@@ -235,7 +209,9 @@ function askView(
 
 /**
  * run and pull: the main answer on its own row, Allow once and Deny under it. The others: Deny,
- * then the main answer, side by side. Deny alone when the file failed its check.
+ * then the main answer, side by side. Deny alone when the file failed its check. In every case
+ * Deny comes first in DOM and tab order (requestButtons); the stacked layout draws them in the
+ * old places with reversed flex directions.
  */
 function AnswerButtons({
   buttons,
@@ -272,16 +248,16 @@ function AnswerButtons({
         onPress={() => onAnswer(button.answer)}
       />
     );
-  const [first, ...rest] = buttons;
-  if (first?.primary && rest.length > 0) {
+  const layout = answerLayout(buttons);
+  if (layout.kind === 'stacked') {
     return (
-      <View style={{ gap: 12 }}>
-        {draw(first)}
-        <ButtonRow>{rest.map(draw)}</ButtonRow>
+      <View style={{ gap: 12, flexDirection: 'column-reverse' }}>
+        <ButtonRow reversed>{layout.others.map(draw)}</ButtonRow>
+        {draw(layout.main)}
       </View>
     );
   }
-  return <ButtonRow>{buttons.map(draw)}</ButtonRow>;
+  return <ButtonRow>{layout.buttons.map(draw)}</ButtonRow>;
 }
 
 function lockedView(

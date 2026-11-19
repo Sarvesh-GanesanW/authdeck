@@ -328,7 +328,9 @@ export interface RequestSheetModel {
   notes: string[];
   /** Under the answers. */
   footnote: string | null;
-  /** In the order they're laid out; the primary one is drawn on its own row for run and pull. */
+  /**
+   * In tab and DOM order, Deny first (requestButtons); answerLayout says where each is drawn.
+   */
   buttons: RequestButton[];
 }
 
@@ -351,11 +353,28 @@ export function answerEnabled(answer: EnvRequestAnswer, state: { busy: boolean; 
   return state.waited && state.approveReady;
 }
 
-/** The answers a request offers: release kinds three, the others two, and only Deny when the file failed. */
+/**
+ * The answers a request offers, in tab and DOM order: release kinds three, the others two, and
+ * only Deny when the file failed. Deny always comes first, so Tab from the sheet reaches the
+ * safe answer before any approval; the approvals follow from the narrowest to the widest.
+ */
 export function requestButtons(request: Pick<EnvRequestView, 'kind' | 'problem'>): RequestButton[] {
   if (request.problem) return [DENY];
-  if (request.kind === 'run' || request.kind === 'pull') return [ALLOW_GRANT, ALLOW_ONCE, DENY];
+  if (request.kind === 'run' || request.kind === 'pull') return [DENY, ALLOW_ONCE, ALLOW_GRANT];
   return [DENY, { answer: 'approve', label: APPROVE_LABEL[request.kind], primary: true }];
+}
+
+/**
+ * Where the answers are drawn, keeping their DOM order. 'stacked' (run and pull): the primary
+ * answer on its own row above the others, which sit side by side with Deny on the right; the
+ * sheet gets there with reversed flex directions, so Deny stays first for Tab and screen readers.
+ * 'row': side by side in order (Deny, then the approval).
+ */
+export function answerLayout(buttons: RequestButton[]): { kind: 'stacked'; main: RequestButton; others: RequestButton[] } | { kind: 'row'; buttons: RequestButton[] } {
+  const main = buttons.find((button) => button.primary);
+  const others = buttons.filter((button) => button !== main);
+  if (main && others.length > 1) return { kind: 'stacked', main, others };
+  return { kind: 'row', buttons };
 }
 
 /** "MacBook Pro wants acme-api's .env". */

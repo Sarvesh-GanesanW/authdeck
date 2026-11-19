@@ -3,6 +3,9 @@
  * name and pick their six key words as they read them out, then Approve or Decline (which
  * deletes the request file). One of the person's own devices asks live: Answer, compare the 6-digit code on both screens, then Approve,
  * before the request runs out. Approving signs a new member list, so the vault must be open.
+ *
+ * It pops up on its own, so as on the request sheets, Answer and Approve stay off for
+ * APPROVE_WAIT_MS each time they appear, and focus starts on the request, not a button.
  */
 import { device } from '../../platform/device';
 import { View } from 'react-native';
@@ -13,6 +16,7 @@ import { deviceUnlockWords } from '../../auth/engine/lockWords';
 import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
+import { NeutralFocusTarget, useNeutralFocus, useWaited } from '../../ui/requestGuard';
 import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
 import { useScreen } from '../../ui/theme';
 import { Text } from '../../ui/Text';
@@ -21,7 +25,7 @@ import { showDone } from '../vault/feedback';
 import { ButtonRow, EnvRow, SixWords } from './parts';
 import { useEnv } from './source';
 import { usePersonNameStep, useSixWordCheck } from './steps';
-import { joinSheet, minutesSeconds, personName, WORDS_DECLINED } from './view';
+import { APPROVE_WAIT_MS, joinSheet, minutesSeconds, personName, WORDS_DECLINED } from './view';
 
 /** The owner's own six words, read out so the teammate checks this side too. */
 const READ_OUT = 'Read these to them';
@@ -42,6 +46,11 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
   const locked = request.needsUnlock;
   const name = usePersonNameStep(env, busy === null);
   const check = useSixWordCheck(ownDevice ? null : request.keyWords, request.label, request.id);
+  // Which answer is up: each new one waits APPROVE_WAIT_MS and takes focus off the buttons.
+  const phase = locked ? 'locked' : ownDevice && !answered ? 'answer' : 'approve';
+  const asking = !ended && !locked;
+  const waited = useWaited(asking, APPROVE_WAIT_MS, phase);
+  const neutral = useNeutralFocus(asking, phase);
 
   const run = async (step: Exclude<Busy, null>, action: () => Promise<void>, fallback: string): Promise<boolean> => {
     setBusy(step);
@@ -142,9 +151,9 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
   const main = locked ? (
     <PrimaryButton icon="unlock" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={unlock} />
   ) : ownDevice && !answered ? (
-    <PrimaryButton label={model.approveLabel} busy={busy === 'answer'} disabled={busy !== null || !name.ready} onPress={answer} />
+    <PrimaryButton label={model.approveLabel} busy={busy === 'answer'} disabled={busy !== null || !name.ready || !waited} onPress={answer} />
   ) : (
-    <PrimaryButton icon="check" label={model.approveLabel} busy={busy === 'approve'} disabled={busy !== null || !check.matched || !name.ready} onPress={() => void approve()} />
+    <PrimaryButton icon="check" label={model.approveLabel} busy={busy === 'approve'} disabled={busy !== null || !check.matched || !name.ready || !waited} onPress={() => void approve()} />
   );
   const screen = useScreen();
   const footer = ended || declined ? (
@@ -158,8 +167,10 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
 
   // In a short window a fixed footer leaves no room for the words, so the buttons scroll after them.
   const inline = screen.height < SHORT_WINDOW;
+  const title = ended ? `${who}'s request ended` : model.title;
   return (
-    <Sheet visible onClose={close} title={ended ? `${who}'s request ended` : model.title} subtitle={model.subtitle} maxWidth={560} footer={inline ? undefined : footer}>
+    <Sheet visible onClose={close} title={title} subtitle={model.subtitle} maxWidth={560} footer={inline ? undefined : footer}>
+      <NeutralFocusTarget target={neutral} label={title} />
       {body}
       {inline ? footer : null}
     </Sheet>
