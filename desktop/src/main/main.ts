@@ -1,5 +1,4 @@
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
-import fs from 'node:fs';
 import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
@@ -15,10 +14,11 @@ import { DECK_SCHEME_PRIVILEGES } from './deck/scheme';
 import { DeckRouting } from './deckRouting';
 import { PairingSync, type PairingControl } from './pairingSync';
 import { settingsMenuItems } from './settingsMenu';
-import { FileSending, type SendingUi } from './fileSending';
+import { diskFiles, FileSending, type SendingUi } from './fileSending';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden } from './startAtSignIn';
 import { Throttle } from './throttle';
+import { notificationOptions } from './notificationText';
 import { registerTransferIpc } from './transferIpc';
 import { AgentTray } from './tray';
 
@@ -422,15 +422,10 @@ const sending = new FileSending({
   cancelId: (rowId) => host.transferCancelId(rowId),
   saved: (rowId) => host.savedFile(rowId),
   ui: sendingUi,
-  files: {
-    realpath: (file) => fs.promises.realpath(file),
-    isWritableFolder: async (folder) => {
-      const stats = await fs.promises.stat(folder).catch(() => null);
-      if (!stats?.isDirectory()) return false;
-      return fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false);
-    },
-  },
+  files: diskFiles,
   changed: () => publishState(),
+  agentHome: () => home,
+  log: (line) => console.error(line),
 });
 
 /** The small menu a drop or Send files… opens when several devices can receive. */
@@ -455,7 +450,7 @@ function chooseReceiverFromMenu(receivers: ReceiverView[], fileCount: number): P
 /** A finished transfer's notification; a received file's opens its folder when clicked. */
 function showTransferNotice(notice: TransferNotice): void {
   if (!Notification.isSupported()) return;
-  const shown = new Notification({ title: notice.title, body: notice.body });
+  const shown = new Notification(notificationOptions(notice));
   const rowId = notice.showRowId;
   if (rowId) shown.on('click', () => void sending.showReceived(rowId));
   shown.show();

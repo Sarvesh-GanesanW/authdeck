@@ -13,6 +13,7 @@ import { GrantTracker, envActivityItem, type DesktopEndReason } from '../shared/
 import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, ReceiveDirView, ReceiverView } from '../shared/state';
 import { TransferBook, shortFolder, type DeviceNames, type TransferNotice, type TransferRowView } from '../shared/transfers';
 import { envControl, withEnvEvents } from './envBridge';
+import { notificationOptions } from './notificationText';
 import { qrImage } from './qr';
 
 const ACTIVITY_LIMIT = 50;
@@ -25,7 +26,7 @@ function vaultRetiredText(info: { deviceName: string | null; keptUntil: number }
 
 function notifyVaultRetired(info: { deviceName: string | null; keptUntil: number }): void {
   if (!Notification.isSupported()) return;
-  new Notification({ title: 'AuthDeck', body: vaultRetiredText(info) }).show();
+  new Notification(notificationOptions({ title: 'AuthDeck', body: vaultRetiredText(info) })).show();
 }
 
 /** Runs the agent in this process and keeps what the window and tray show about it. */

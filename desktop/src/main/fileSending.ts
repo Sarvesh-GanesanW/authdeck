@@ -3,6 +3,7 @@
  * do: Cancel, Show in Finder, and Save received files to. Electron's dialogs, menus and shell come
  * in as `ui`, so tests run it with stubs and nothing shows on screen.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import type { ReceiverView } from '../shared/state.ts';
 
@@ -28,7 +29,28 @@ export interface SendingFiles {
   realpath(file: string): Promise<string>;
   /** True for an existing folder this process can create files in. */
   isWritableFolder(folder: string): Promise<boolean>;
+  /** True for a regular file (not a folder, device, socket or pipe); false when it is gone. */
+  isRegularFile(file: string): Promise<boolean>;
 }
+
+/** SendingFiles on this computer's disk. */
+export const diskFiles: SendingFiles = {
+  realpath: (file) => fs.promises.realpath(file),
+  isWritableFolder: async (folder) => {
+    const stats = await fs.promises.stat(folder).catch(() => null);
+    if (!stats?.isDirectory()) return false;
+    return fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false);
+  },
+  isRegularFile: async (file) => (await fs.promises.stat(file).catch(() => null))?.isFile() ?? false,
+};
+
+/** Why a path is not sent: the agent's own folder (keys, pairings), or not a regular file. */
+type SendRefusal = 'agent-home' | 'not-a-file';
+
+const REFUSAL_WORDS: Record<SendRefusal, string> = {
+  'agent-home': "is one of AuthDeck Agent's own files, which never leave this computer.",
+  'not-a-file': 'is not a file AuthDeck can send. Pick a file, not a folder.',
+};
 
 export interface FileSendingDeps {
   agent(): SendingAgent | null;
@@ -42,6 +64,10 @@ export interface FileSendingDeps {
   files: SendingFiles;
   /** The receive folder changed: publish the new state. */
   changed(): void;
+  /** The running agent's home (its keys, pairings and settings): nothing in it is ever sent. */
+  agentHome(): string;
+  /** Where a refused path is noted (the console), without the path. */
+  log(line: string): void;
 }
 
 /** True when `file` is inside `folder` (both already resolved). */
@@ -65,19 +91,58 @@ export class FileSending {
     if (paths.length === 0) return;
     const agent = this.deps.agent();
     if (!agent) return this.deps.ui.showError('File transfer is not running', 'AuthDeck Agent has not started. Try again in a moment.');
-    const receiver = await this.receiverFor(paths.length, deviceId);
-    if (!receiver) return;
+    const { sendable, failures } = await this.sendablePaths(paths);
+    let receiver: ReceiverView | null = null;
+    if (sendable.length > 0) {
+      receiver = await this.receiverFor(sendable.length, deviceId);
+      if (!receiver) return;
+      failures.push(...(await this.offerAll(agent, receiver, sendable)));
+    }
+    if (failures.length === 0) return;
+    const what = failures.length === 1 ? 'a file' : `${failures.length} files`;
+    await this.deps.ui.showError(`Could not send ${what}${receiver ? ` to ${receiver.deviceName}` : ''}`, failures.join('\n'));
+  }
+
+  /** Offers each file to `receiver`; returns the agent's reason for each it refused. */
+  private async offerAll(agent: SendingAgent, receiver: ReceiverView, files: string[]): Promise<string[]> {
     const failures: string[] = [];
-    for (const file of paths) {
+    for (const file of files) {
       try {
         await agent.offerToDevice(receiver.deviceId, file);
       } catch (err) {
         failures.push((err as Error).message);
       }
     }
-    if (failures.length === 0) return;
-    const what = failures.length === 1 ? 'a file' : `${failures.length} files`;
-    await this.deps.ui.showError(`Could not send ${what} to ${receiver.deviceName}`, failures.join('\n'));
+    return failures;
+  }
+
+  /**
+   * The paths that may be sent, resolved, and why each other one may not. The window is sandboxed,
+   * but a renderer running its own code could still name any path here; the agent checks again.
+   */
+  private async sendablePaths(paths: string[]): Promise<{ sendable: string[]; failures: string[] }> {
+    const sendable: string[] = [];
+    const failures: string[] = [];
+    const home = await this.deps.files.realpath(this.deps.agentHome()).catch(() => this.deps.agentHome());
+    for (const file of paths) {
+      const real = await this.deps.files.realpath(file).catch(() => null);
+      const refusal = real === null ? 'not-a-file' : await this.refusalFor(real, home);
+      if (refusal) failures.push(this.refused(file, refusal));
+      // The resolved path, so a link swapped after this check still can't point elsewhere.
+      else if (real !== null) sendable.push(real);
+    }
+    return { sendable, failures };
+  }
+
+  /** Notes a refusal without the path, and returns what the person is told. */
+  private refused(file: string, refusal: SendRefusal): string {
+    this.deps.log(`File transfer: refused a path to send (${refusal}).`);
+    return `${path.basename(file)} ${REFUSAL_WORDS[refusal]}`;
+  }
+
+  private async refusalFor(real: string, home: string): Promise<SendRefusal | null> {
+    if (real === home || isInsideFolder(real, home)) return 'agent-home';
+    return (await this.deps.files.isRegularFile(real)) ? null : 'not-a-file';
   }
 
   /** Send Files…: the open dialog, then send. */

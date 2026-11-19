@@ -7,16 +7,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { FileSending, isInsideFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
+import { diskFiles, FileSending, isInsideFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
 import type { ReceiverView } from '../src/shared/state.ts';
 
 const pixel: ReceiverView = { deviceId: 'pixel', deviceName: 'Pixel 8', connected: true };
 const ipad: ReceiverView = { deviceId: 'ipad', deviceName: 'iPad mini', connected: false };
 
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-desktop-ft-'));
+const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-desktop-ft-')));
 after(() => fs.rmSync(temp, { recursive: true, force: true }));
 
-function setUp(options: { receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelId?: string | null } = {}) {
+// Real files to send: FileSending refuses paths that aren't regular files.
+const picked = path.join(temp, 'a');
+const one = path.join(picked, 'one.txt');
+const two = path.join(picked, 'two.txt');
+const album = path.join(picked, 'album');
+const agentHome = path.join(temp, 'agent-home');
+fs.mkdirSync(album, { recursive: true });
+fs.mkdirSync(agentHome);
+fs.writeFileSync(one, '1');
+fs.writeFileSync(two, '2');
+fs.writeFileSync(path.join(agentHome, 'transfer-tls-key.pem'), 'key');
+
+function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelId?: string | null } = {}) {
   const calls: unknown[][] = [];
   const deps: FileSendingDeps = {
     agent: () =>
@@ -51,11 +63,10 @@ function setUp(options: { receivers?: ReceiverView[]; pick?: ReceiverView | null
       showError: async (message, detail) => void calls.push(['error', message, detail]),
       showItemInFolder: (file) => void calls.push(['show', file]),
     },
-    files: {
-      realpath: (file) => fs.promises.realpath(file),
-      isWritableFolder: async (folder) => fs.existsSync(folder) && fs.statSync(folder).isDirectory(),
-    },
+    files: { ...diskFiles, isWritableFolder: async (folder) => fs.existsSync(folder) && fs.statSync(folder).isDirectory() },
     changed: () => void calls.push(['changed']),
+    agentHome: () => agentHome,
+    log: (line) => void options.logs?.push(line),
   };
   return { sending: new FileSending(deps), calls };
 }
@@ -63,47 +74,75 @@ function setUp(options: { receivers?: ReceiverView[]; pick?: ReceiverView | null
 describe('sending files', () => {
   it('a drop goes straight to the only device that can receive', async () => {
     const { sending, calls } = setUp();
-    await sending.send(['/a/one.txt', '/a/two.txt']);
-    assert.deepEqual(calls, [['offer', 'pixel', '/a/one.txt'], ['offer', 'pixel', '/a/two.txt']]);
+    await sending.send([one, two]);
+    assert.deepEqual(calls, [['offer', 'pixel', one], ['offer', 'pixel', two]]);
   });
 
   it('with two devices, a menu asks which one first; dismissing it sends nothing', async () => {
     const chosen = setUp({ receivers: [pixel, ipad], pick: ipad });
-    await chosen.sending.send(['/a/one.txt', '/a/two.txt']);
-    assert.deepEqual(chosen.calls, [['menu', ['Pixel 8', 'iPad mini'], 2], ['offer', 'ipad', '/a/one.txt'], ['offer', 'ipad', '/a/two.txt']]);
+    await chosen.sending.send([one, two]);
+    assert.deepEqual(chosen.calls, [['menu', ['Pixel 8', 'iPad mini'], 2], ['offer', 'ipad', one], ['offer', 'ipad', two]]);
     const dismissed = setUp({ receivers: [pixel, ipad], pick: null });
-    await dismissed.sending.send(['/a/one.txt']);
+    await dismissed.sending.send([one]);
     assert.deepEqual(dismissed.calls, [['menu', ['Pixel 8', 'iPad mini'], 1]]);
   });
 
   it('with no device, says how to get one; an offline one still gets the files (they wait for it)', async () => {
     const none = setUp({ receivers: [] });
-    await none.sending.send(['/a/one.txt']);
+    await none.sending.send([one]);
     assert.deepEqual(none.calls, [['error', 'No phone or tablet can receive files', 'Pair a phone or tablet, or open AuthDeck on one so it connects, then try again.']]);
     const offline = setUp({ receivers: [ipad] });
-    await offline.sending.send(['/a/one.txt']);
-    assert.deepEqual(offline.calls, [['offer', 'ipad', '/a/one.txt']]);
+    await offline.sending.send([one]);
+    assert.deepEqual(offline.calls, [['offer', 'ipad', one]]);
   });
 
   it('Send files… opens the dialog and sends what was picked; the tray names the device, so no menu', async () => {
-    const { sending, calls } = setUp({ receivers: [pixel, ipad], files: ['/a/one.txt'] });
+    const { sending, calls } = setUp({ receivers: [pixel, ipad], files: [one] });
     await sending.pickAndSend('ipad');
-    assert.deepEqual(calls, [['offer', 'ipad', '/a/one.txt']]);
+    assert.deepEqual(calls, [['offer', 'ipad', one]]);
     const cancelled = setUp({ files: [] });
     await cancelled.sending.pickAndSend();
     assert.deepEqual(cancelled.calls, []);
   });
 
   it('lists the files the agent refused, and still sends the rest', async () => {
-    const { sending, calls } = setUp({ refuse: ['/a/album'] });
-    await sending.send(['/a/album', '/a/two.txt']);
-    assert.deepEqual(calls.at(-1), ['error', 'Could not send a file to Pixel 8', 'album is not a file that can be read. Pick a file, not a folder.']);
-    assert.ok(calls.some((call) => call[0] === 'offer' && call[2] === '/a/two.txt'));
+    const { sending, calls } = setUp({ refuse: [one] });
+    await sending.send([one, two]);
+    assert.deepEqual(calls.at(-1), ['error', 'Could not send a file to Pixel 8', 'one.txt is not a file that can be read. Pick a file, not a folder.']);
+    assert.ok(calls.some((call) => call[0] === 'offer' && call[2] === two));
+  });
+
+  it('never offers a folder, a missing path or a device, says which, and logs no path', async () => {
+    const logs: string[] = [];
+    const { sending, calls } = setUp({ logs });
+    await sending.send([album, path.join(picked, 'gone.txt'), '/dev/null', two]);
+    assert.deepEqual(calls, [
+      ['offer', 'pixel', two],
+      ['error', 'Could not send 3 files to Pixel 8', ['album', 'gone.txt', 'null'].map((name) => `${name} is not a file AuthDeck can send. Pick a file, not a folder.`).join('\n')],
+    ]);
+    assert.equal(logs.length, 3);
+    assert.ok(logs.every((line) => !line.includes(temp) && !line.includes('/dev')));
+  });
+
+  it("never offers the agent's own files, even through a link from elsewhere", async () => {
+    const link = path.join(picked, 'holiday.jpg');
+    fs.symlinkSync(path.join(agentHome, 'transfer-tls-key.pem'), link);
+    const { sending, calls } = setUp();
+    await sending.send([path.join(agentHome, 'transfer-tls-key.pem'), link, agentHome]);
+    assert.deepEqual(calls, [['error', 'Could not send 3 files', ['transfer-tls-key.pem', 'holiday.jpg', 'agent-home'].map((name) => `${name} is one of AuthDeck Agent's own files, which never leave this computer.`).join('\n')]]);
+  });
+
+  it('offers the resolved path of a link to an ordinary file', async () => {
+    const link = path.join(picked, 'shortcut.txt');
+    fs.symlinkSync(one, link);
+    const { sending, calls } = setUp();
+    await sending.send([link]);
+    assert.deepEqual(calls, [['offer', 'pixel', one]]);
   });
 
   it('says so when the agent is not running', async () => {
     const { sending, calls } = setUp({ agent: false });
-    await sending.send(['/a/one.txt']);
+    await sending.send([one]);
     assert.equal(calls[0]![0], 'error');
   });
 });

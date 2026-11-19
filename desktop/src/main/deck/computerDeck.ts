@@ -17,6 +17,7 @@ import { DeckError, KeyStoreUnavailableError } from './errors.ts';
 import { SCRYPT_COST } from './passcode.ts';
 import { type DeckMenuOpening, DeckPairingRequests, DeckUnpairedMark, PAIR_DECK_CONFIRMATION } from './deckPairingRequests.ts';
 import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
+import { notificationOptions } from '../notificationText.ts';
 import { DeckPrivateFiles } from './privateFiles.ts';
 import { secretProtection } from './protection.ts';
 import type { Sealer } from './sealedFile.ts';
@@ -134,7 +135,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
     },
     notify: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
-      const notification = new Notification({ title, body });
+      const notification = new Notification(notificationOptions({ title, body }));
       live.add(notification);
       notification.on('click', () => {
         live.delete(notification);
