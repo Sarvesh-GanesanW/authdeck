@@ -10,7 +10,18 @@ import { ConnectionLimits, MAX_SOCKETS, MAX_SOCKETS_PER_DEVICE, MAX_UNPROVEN_PER
 import { candidateName, InvalidNameError, placeWithoutOverwrite, sanitizeName } from '../../src/transfer/names';
 import { ProgressReporter, type TransferProgress } from '../../src/transfer/progress';
 import { markReceived, quarantineValue } from '../../src/transfer/quarantine';
-import { chunkLength, doneBytes, isValidChunkSize, partFileFor, preallocatePart, TransferStore, type UploadRecord } from '../../src/transfer/records';
+import {
+  chunkLength,
+  doneBytes,
+  isValidChunkSize,
+  PARTIAL_DIR,
+  partFileFor,
+  preallocatePart,
+  reopenPart,
+  TransferStore,
+  UnsafePartialDirError,
+  type UploadRecord,
+} from '../../src/transfer/records';
 import { checkSpace, FREE_SPACE_RESERVE, promisedBytes } from '../../src/transfer/space';
 import { TOKEN_IDLE_MS, TOKEN_LIFETIME_MS, TOKEN_PREFIX, TokenStore } from '../../src/transfer/tokens';
 import { tempDir } from './helpers';
@@ -33,6 +44,7 @@ function upload(overrides: Partial<UploadRecord> = {}): UploadRecord {
     activeAt: 1,
     receiveDir: '/recv',
     partFile: '/recv/.authdeck-partial/x.part',
+    partIdentity: { dev: '1', ino: '2' },
     ...overrides,
   };
 }
@@ -55,6 +67,19 @@ describe('names', () => {
     assert.equal(sanitizeName('CON.txt'), '_CON.txt');
     assert.equal(sanitizeName('lpt1'), '_lpt1');
     assert.equal(sanitizeName('trailing. '), 'trailing');
+  });
+
+  it('C1 controls and line or paragraph separators are replaced too', () => {
+    assert.equal(sanitizeName('a\u0085b.txt'), 'a_b.txt');
+    assert.equal(sanitizeName('a\u009bb.txt'), 'a_b.txt');
+    assert.equal(sanitizeName('line\u2028two\u2029.txt'), 'line_two_.txt');
+  });
+
+  it('a Windows device name with spaces or dots before the extension is still caught', () => {
+    assert.equal(sanitizeName('CON .txt'), '_CON .txt');
+    assert.equal(sanitizeName('NUL .tar.gz'), '_NUL .tar.gz');
+    assert.equal(sanitizeName('aux. .log'), '_aux. .log');
+    assert.equal(sanitizeName('console.txt'), 'console.txt');
   });
 
   it('long names are cut on a character boundary under 240 bytes', () => {
@@ -194,11 +219,54 @@ describe('records', () => {
     await store.add(record);
     assert.equal(fs.statSync(path.join(home, 'transfers', `${record.id}.json`)).mode & 0o777, 0o600);
     const part = partFileFor(tempDir(), record.id);
-    await preallocatePart(part, 5 * MIB);
+    await (await preallocatePart(part, 5 * MIB)).handle.close();
     assert.equal(fs.statSync(part).size, 5 * MIB);
     assert.equal(fs.statSync(part).mode & 0o777, 0o600);
     assert.equal(fs.statSync(path.dirname(part)).mode & 0o777, 0o700);
     await assert.rejects(preallocatePart(part, 1), { code: 'EEXIST' });
+  });
+});
+
+describe('the partial folder and .part', () => {
+  it('a link at .authdeck-partial is refused, and nothing is written through it', async (t) => {
+    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+    const receiveDir = tempDir();
+    const elsewhere = tempDir();
+    fs.symlinkSync(elsewhere, path.join(receiveDir, PARTIAL_DIR));
+    await assert.rejects(preallocatePart(partFileFor(receiveDir, 'a'.repeat(32)), MIB), UnsafePartialDirError);
+    assert.deepEqual(fs.readdirSync(elsewhere), []);
+  });
+
+  it('a partial folder others can write in is refused where the volume keeps permissions', async (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX modes');
+    const receiveDir = tempDir();
+    const folder = path.join(receiveDir, PARTIAL_DIR);
+    fs.mkdirSync(folder);
+    fs.chmodSync(folder, 0o777);
+    const part = partFileFor(receiveDir, 'b'.repeat(32));
+    await assert.rejects(preallocatePart(part, MIB), /Delete that folder/);
+    assert.equal(fs.existsSync(part), false, 'the refused .part is removed');
+    fs.chmodSync(folder, 0o700);
+    await (await preallocatePart(part, MIB)).handle.close();
+  });
+
+  it('after a restart, a .part swapped for a link or another file is refused', async (t) => {
+    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+    const receiveDir = tempDir();
+    const part = partFileFor(receiveDir, 'c'.repeat(32));
+    const created = await preallocatePart(part, MIB);
+    await created.handle.close();
+    await (await reopenPart(part, created.identity)).close();
+
+    const victim = path.join(tempDir(), 'victim');
+    fs.writeFileSync(victim, 'secret');
+    fs.rmSync(part);
+    fs.symlinkSync(victim, part);
+    await assert.rejects(reopenPart(part, created.identity), { code: 'ELOOP' });
+
+    fs.rmSync(part);
+    fs.writeFileSync(part, Buffer.alloc(MIB));
+    await assert.rejects(reopenPart(part, created.identity), UnsafePartialDirError);
   });
 });
 
@@ -337,17 +405,18 @@ describe('connection limits', () => {
     assert.equal(limits.claim(`k${MAX_SOCKETS_PER_DEVICE}`, 'tablet'), true);
   });
 
-  it('the port holds at most 32; strangers make room for newcomers, devices do not', () => {
+  it('the port holds at most MAX_SOCKETS; strangers make room for newcomers, devices do not', () => {
+    const devices = MAX_SOCKETS / MAX_SOCKETS_PER_DEVICE;
     const closed: string[] = [];
     let now = 0;
     const limits = new ConnectionLimits(() => now++);
     for (let i = 0; i < MAX_SOCKETS; i++) {
       assert.equal(limits.admit(`k${i}`, `10.0.${i}.1`, () => closed.push(`k${i}`)), true);
-      if (i < MAX_SOCKETS - 1) assert.equal(limits.claim(`k${i}`, `device${i % 8}`), true);
+      if (i < MAX_SOCKETS - 1) assert.equal(limits.claim(`k${i}`, `device${i % devices}`), true);
     }
     assert.equal(limits.admit('new1', '10.9.9.9', () => {}), true, 'the one stranger makes room');
     assert.deepEqual(closed, [`k${MAX_SOCKETS - 1}`]);
-    assert.equal(limits.claim('new1', 'device7'), true);
+    assert.equal(limits.claim('new1', `device${devices - 1}`), true);
     assert.equal(limits.admit('new2', '10.9.9.8', () => {}), false, 'every socket belongs to a device');
     assert.equal(limits.size, MAX_SOCKETS);
   });
@@ -359,6 +428,23 @@ describe('connection limits', () => {
     for (let i = 0; i <= MAX_UNPROVEN_PER_ADDRESS; i++) limits.admit(`k${i}`, '10.0.0.1', () => closed.push(`k${i}`));
     assert.deepEqual(closed, ['k0']);
     assert.equal(limits.size, MAX_UNPROVEN_PER_ADDRESS);
+  });
+
+  it('a full port closes a socket of the address holding the most unproven ones, not the newcomer\'s', () => {
+    const closed: string[] = [];
+    let now = 0;
+    const limits = new ConnectionLimits(() => now++);
+    // The phone's address holds 1 unproven socket, and is the oldest of all.
+    limits.admit('phone', '10.0.0.20', () => closed.push('phone'));
+    let filled = 1;
+    for (let address = 0; filled < MAX_SOCKETS; address++) {
+      for (let i = 0; i < MAX_UNPROVEN_PER_ADDRESS && filled < MAX_SOCKETS; i++, filled++) {
+        limits.admit(`a${address}-${i}`, `10.1.${address}.1`, () => closed.push(`a${address}-${i}`));
+      }
+    }
+    assert.equal(limits.admit('phone2', '10.0.0.20', () => {}), true);
+    assert.equal(closed.length, 1);
+    assert.match(closed[0]!, /^a0-0$/, 'the oldest socket of the first full address goes');
   });
 
   it('unpairing closes the device\'s sockets', () => {

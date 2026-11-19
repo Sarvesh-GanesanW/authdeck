@@ -353,6 +353,27 @@ describe('tokens and lifetimes', () => {
     assert.equal(finish.status, 200);
     assert.deepEqual(fs.readFileSync(path.join(h.receiveDir, 'a.bin')), content);
   });
+
+  it('after a restart, a .part swapped for a link is refused and the transfer ends; the link target is untouched', async (t) => {
+    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+    const h = await start();
+    const phone = await h.pair('phone');
+    const offer = (await phone.request('file.offer', { name: 'a.bin', size: MIB, chunkSize: MIB })).result;
+    await h.restartFiles();
+    const victim = path.join(tempDir(), 'victim');
+    fs.writeFileSync(victim, 'secret', { mode: 0o600 });
+    const partFile = path.join(h.receiveDir, '.authdeck-partial', `${offer.transferId}.part`);
+    fs.rmSync(partFile);
+    fs.symlinkSync(victim, partFile);
+    const fresh = (await phone.request('file.token', { transferId: offer.transferId })).result;
+    const put = await call(h, 'PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, fresh.token, crypto.randomBytes(MIB));
+    assert.deepEqual([put.status, put.json.error], [409, 'part_replaced']);
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'secret');
+    assert.equal(fs.statSync(victim).mode & 0o777, 0o600);
+    assert.equal(fs.existsSync(partFile), false, 'the planted link is removed with the transfer');
+    assert.ok(h.logs.some((line) => line.includes('was replaced by something else')));
+    assert.ok(h.logs.every((line) => !line.includes(h.receiveDir) && !line.includes(victim)), 'logs name no path');
+  });
 });
 
 describe('unpairing, cancelling and limits', () => {

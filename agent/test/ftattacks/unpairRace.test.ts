@@ -31,12 +31,15 @@ describe('unpairing while an offer is in flight', () => {
       },
     });
     const offer = rig.files.handleLink('phone', 'file.offer', { name: 'big.bin', size: 9 * GIB });
-    await new Promise((resolve) => setImmediate(resolve));
+    // Wait until the offer is inside the free-space lookup (it makes the receive folder first).
+    while (lookups === 0) await new Promise((resolve) => setImmediate(resolve));
     // The person unpairs the phone in AuthDeck Agent while its offer waits on the disk.
     rig.paired.delete('phone');
     rig.files.deviceUnpaired('phone');
     releaseFreeSpace(10 * GIB);
-    const reply = (await offer) as { transferId?: string; token?: string };
+    // The fixed agent refuses the offer with the link's not-paired error rather than answering it.
+    const reply = (await offer.catch((err: unknown) => err)) as { transferId?: string; token?: string; code?: string };
+    assert.equal(reply.code, 'unauthorized', 'the offer was answered for a device that had just been unpaired');
     const partFiles = fs.readdirSync(`${rig.receiveDir}/.authdeck-partial`);
     console.log(`offer answered after unpair with transferId=${reply.transferId !== undefined}, token=${reply.token !== undefined}; .part files left: ${partFiles.length}`);
 

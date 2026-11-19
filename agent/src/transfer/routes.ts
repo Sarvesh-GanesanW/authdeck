@@ -13,9 +13,22 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import type http from 'node:http';
+import path from 'node:path';
 import { connectionKey } from './connections';
 import { placeWithoutOverwrite } from './names';
-import { chunkCount, chunkLength, doneBytes, type DownloadRecord, type TransferRecord, type TransferStore, type UploadRecord } from './records';
+import {
+  chunkCount,
+  chunkLength,
+  doneBytes,
+  fileIdentity,
+  reopenPart,
+  sameFile,
+  UnsafePartialDirError,
+  type DownloadRecord,
+  type TransferRecord,
+  type TransferStore,
+  type UploadRecord,
+} from './records';
 import type { TokenStore } from './tokens';
 
 const READ_BUFFER_BYTES = 1024 * 1024;
@@ -51,6 +64,8 @@ export interface RouteContext {
   /** An upload was placed at `savedAs` in its receive folder. */
   uploaded: (record: UploadRecord, savedAs: string) => Promise<void>;
   downloaded: (record: DownloadRecord) => void;
+  /** The upload can't go on (its `.part` was tampered with): end it and delete what is left. */
+  failed: (record: UploadRecord) => Promise<void>;
   log: (line: string) => void;
 }
 
@@ -165,6 +180,11 @@ export class TransferRoutes {
     this.route(req, res).catch((error: unknown) => this.sendError(req, res, error));
   };
 
+  /** Takes the `.part` handle `preallocatePart` opened; the transfer writes through it until it ends. */
+  adoptPart(id: string, handle: fsp.FileHandle): void {
+    this.openParts.set(id, Promise.resolve(handle));
+  }
+
   /** Closes the transfer's `.part` handle, if one is open. */
   async closePart(id: string): Promise<void> {
     const handle = this.openParts.get(id);
@@ -222,14 +242,41 @@ export class TransferRoutes {
 
   // Upload ----------------------------------------------------------------------------------------
 
-  private partHandle(record: UploadRecord): Promise<fsp.FileHandle> {
+  /** The `.part` handle; after an agent restart, the `.part` reopened, refusing a link or another file. */
+  private async partHandle(record: UploadRecord): Promise<fsp.FileHandle> {
     let handle = this.openParts.get(record.id);
     if (!handle) {
-      handle = fsp.open(record.partFile, 'r+');
-      handle.catch(() => this.openParts.delete(record.id));
+      handle = reopenPart(record.partFile, record.partIdentity);
       this.openParts.set(record.id, handle);
     }
-    return handle;
+    try {
+      return await handle;
+    } catch (err) {
+      this.openParts.delete(record.id);
+      const isTampered = err instanceof UnsafePartialDirError || (err as NodeJS.ErrnoException).code === 'ELOOP';
+      if (isTampered) throw await this.partTampered(record);
+      throw err;
+    }
+  }
+
+  /** Ends an upload whose `.part` was swapped or linked; the log names no path. */
+  private async partTampered(record: UploadRecord): Promise<HttpError> {
+    this.ctx.log(`File transfer: the unfinished file for "${record.name}" was replaced by something else on the computer; the transfer was stopped.`);
+    await this.ctx.failed(record);
+    return new HttpError(409, 'part_replaced', 'The unfinished file on the computer was replaced by another program; send the file again.');
+  }
+
+  /**
+   * After the rename into place, the entry at `savedAs` must be the `.part` this transfer wrote.
+   * A link or another file renamed in its place is unlinked (unlink never follows a link).
+   */
+  private async assertPlacedIsPart(record: UploadRecord, handle: fsp.FileHandle, savedAs: string): Promise<void> {
+    const placed = path.join(record.receiveDir, savedAs);
+    const stats = await fsp.lstat(placed, { bigint: true });
+    const isPart = stats.isFile() && sameFile({ dev: stats.dev.toString(), ino: stats.ino.toString() }, await fileIdentity(handle));
+    if (isPart) return;
+    await fsp.unlink(placed);
+    throw await this.partTampered(record);
   }
 
   /** Streams the body to the `.part` at `offset`, hashing as it goes. Returns the hash, or null if the body ended short. */
@@ -318,16 +365,17 @@ export class TransferRoutes {
       this.ctx.progress.set(record, doneBytes(record));
       throw new HttpError(409, 'chunk_mismatch', 'These chunks arrived different from what was sent; send them again.', { chunks: mismatched });
     }
-    if (record.size > 0) {
-      const handle = await this.partHandle(record);
-      await handle.sync();
-    }
-    await this.closePart(record.id);
-    const { size } = await fsp.stat(record.partFile);
+    // Every check and change goes through the handle, never the path, which another program may
+    // have swapped for a link.
+    const handle = await this.partHandle(record);
+    await handle.sync();
+    const { size } = await handle.stat();
     if (size !== record.size) throw new HttpError(500, 'size_mismatch', `The received file is ${size} bytes, not ${record.size}.`);
     // The .part is owner-only while it fills; the finished file gets ordinary permissions.
-    await fsp.chmod(record.partFile, RECEIVED_FILE_MODE);
+    await handle.chmod(RECEIVED_FILE_MODE);
     const savedAs = await placeWithoutOverwrite(record.partFile, record.receiveDir, record.name);
+    await this.assertPlacedIsPart(record, handle, savedAs);
+    await this.closePart(record.id);
     this.ctx.tokens.revokeTransfer(record.id);
     await this.ctx.transfers.remove(record.id);
     await this.ctx.uploaded(record, savedAs);

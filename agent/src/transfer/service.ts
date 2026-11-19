@@ -17,6 +17,7 @@ import {
   type Platform,
 } from '../protocol';
 import { RateLimiter, type RateLimit } from '../rateLimit';
+import { logSafe } from '../server';
 import { loadOrCreateIdentity, type TlsIdentity } from './cert';
 import { CLEANUP_INTERVAL_MS, removeStaleParts, STALE_PART_MS } from './cleanup';
 import { TransferHttpsServer } from './httpsServer';
@@ -31,6 +32,8 @@ import {
   partFileFor,
   preallocatePart,
   TRANSFER_ID,
+  UnsafePartialDirError,
+  type OpenPart,
   TransferStore,
   type DownloadRecord,
   type TransferRecord,
@@ -114,6 +117,10 @@ const offerLabelOf = (offer: Offer): OfferLabel => ({ offerId: offer.offerId, de
 /** Hears every transfer event; returns the function that stops listening. */
 export type TransferEventListener = (event: TransferEvent) => void;
 
+/** The refusal a device gets once it is no longer paired (the same as the link's). */
+const notPaired = (): AgentError =>
+  new AgentError('unauthorized', 'This device is not paired with the computer anymore.', 'Pair again with the QR code or the PIN shown on the computer.');
+
 function errorCode(err: unknown): string {
   return (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'error';
 }
@@ -133,14 +140,17 @@ export class FileTransfers implements FileLinkHandler {
   private offerQueue: Promise<unknown> = Promise.resolve();
   private timers: NodeJS.Timeout[] = [];
   private boundPort = 0;
+  /** Lines quote names a device sent: they go out without control or format characters. */
+  private readonly log: (line: string) => void;
 
   private constructor(
     private readonly deps: FileTransfersDeps,
     private readonly identity: TlsIdentity,
   ) {
     this.now = deps.now ?? Date.now;
+    this.log = (line) => deps.log(logSafe(line));
     this.tokens = new TokenStore(deps.tokenTimes, this.now);
-    this.transfers = new TransferStore(deps.home, (file) => deps.log(`File transfer: dropped an unreadable transfer record (${file}).`));
+    this.transfers = new TransferStore(deps.home, (file) => this.log(`File transfer: dropped an unreadable transfer record (${file}).`));
     this.progress = new ProgressReporter((progress, label) => this.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
     this.routes = new TransferRoutes({
       tokens: this.tokens,
@@ -158,7 +168,8 @@ export class FileTransfers implements FileLinkHandler {
       },
       uploaded: (record, savedAs) => this.uploaded(record, savedAs),
       downloaded: (record) => this.ended(record, 'done'),
-      log: deps.log,
+      failed: (record) => this.endTransfer(record, 'cancelled'),
+      log: this.log,
     });
     this.server = new TransferHttpsServer(identity, this.routes.handler, this.now);
   }
@@ -253,7 +264,7 @@ export class FileTransfers implements FileLinkHandler {
       createdAt: this.now(),
     };
     this.offers.set(offer.offerId, offer);
-    this.deps.log(`File transfer: offered "${offer.name}" (${offer.size} bytes) to ${this.deps.deviceName(deviceId)}.`);
+    this.log(`File transfer: offered "${offer.name}" (${offer.size} bytes) to ${this.deps.deviceName(deviceId)}.`);
     this.emit({ type: 'transfer.offered', ...offerLabelOf(offer) });
     if (this.link.connected().has(deviceId)) this.sendOffer(offer);
     return { offerId: offer.offerId, name: offer.name, size: offer.size };
@@ -266,7 +277,7 @@ export class FileTransfers implements FileLinkHandler {
   async cancelOnComputer(id: string): Promise<boolean> {
     const offer = this.offers.get(id);
     if (offer) {
-      this.deps.log(`File transfer: the offer of "${offer.name}" was cancelled on the computer.`);
+      this.log(`File transfer: the offer of "${offer.name}" was cancelled on the computer.`);
       this.endOffer(offer, 'cancelled');
       return true;
     }
@@ -304,9 +315,9 @@ export class FileTransfers implements FileLinkHandler {
       const folders = new Set([this.deps.receiveDir(), ...uploads.map((record) => record.receiveDir)]);
       let removed = 0;
       for (const folder of folders) removed += await removeStaleParts(folder, now, keep);
-      if (removed > 0) this.deps.log(`File transfer: deleted ${removed} unfinished file${removed === 1 ? '' : 's'} idle for a week.`);
+      if (removed > 0) this.log(`File transfer: deleted ${removed} unfinished file${removed === 1 ? '' : 's'} idle for a week.`);
     } catch (err) {
-      this.deps.log(`File transfer: clean-up failed (${errorCode(err)}); it runs again tomorrow.`);
+      this.log(`File transfer: clean-up failed (${errorCode(err)}); it runs again tomorrow.`);
     }
   }
 
@@ -346,17 +357,23 @@ export class FileTransfers implements FileLinkHandler {
     try {
       await fsp.mkdir(receiveDir, { recursive: true });
     } catch (err) {
-      this.deps.log(`File transfer: could not make the receive folder (${errorCode(err)}).`);
+      this.log(`File transfer: could not make the receive folder (${errorCode(err)}).`);
       throw new AgentError('failed', 'The computer could not open the folder for received files.', 'Pick another folder under "Save received files to" in AuthDeck Agent.');
     }
     const space = checkSpace(size as number, await (this.deps.freeBytes ?? freeBytesOnDisk)(receiveDir), this.transfers.all());
     if (!space.ok) {
-      this.deps.log(`File transfer: refused "${safeName}" from ${this.deps.deviceName(deviceId)}: not enough free space.`);
+      this.log(`File transfer: refused "${safeName}" from ${this.deps.deviceName(deviceId)}: not enough free space.`);
       return { ...this.endpoint, refused: 'insufficient_space', needed: space.needed, free: space.free };
     }
     const id = newTransferId();
     const partFile = partFileFor(receiveDir, id);
-    await preallocatePart(partFile, size as number);
+    const part = await this.createPart(partFile, size as number);
+    if (!this.deps.isPaired(deviceId)) {
+      // Unpaired while this offer waited on the disk: deviceUnpaired could not see it yet.
+      await part.handle.close();
+      await fsp.rm(partFile, { force: true });
+      throw notPaired();
+    }
     const now = this.now();
     const record: UploadRecord = {
       id,
@@ -371,9 +388,11 @@ export class FileTransfers implements FileLinkHandler {
       activeAt: now,
       receiveDir,
       partFile,
+      partIdentity: part.identity,
     };
+    this.routes.adoptPart(id, part.handle);
     await this.transfers.add(record);
-    this.deps.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
+    this.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
     return { ...this.ticket(record), name: safeName, size: record.size, chunkSize };
   }
 
@@ -385,6 +404,10 @@ export class FileTransfers implements FileLinkHandler {
     if (open >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw rateLimited(`This device already has ${MAX_OPEN_TRANSFERS_PER_DEVICE} transfers open. Finish or cancel some first.`);
     this.offers.delete(offer.offerId);
     const stats = await fsp.stat(offer.sourcePath).catch(() => null);
+    if (!this.deps.isPaired(deviceId)) {
+      this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
+      throw notPaired();
+    }
     if (!stats || stats.size !== offer.size || stats.mtimeMs !== offer.mtimeMs) {
       this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'changed' });
       throw new AgentError('not_found', 'The file changed or moved on the computer since it was offered.', 'Send it again from the computer.');
@@ -432,6 +455,16 @@ export class FileTransfers implements FileLinkHandler {
     return this.endpoint;
   }
 
+  private async createPart(partFile: string, size: number): Promise<OpenPart> {
+    try {
+      return await preallocatePart(partFile, size);
+    } catch (err) {
+      if (!(err instanceof UnsafePartialDirError)) throw err;
+      this.log(`File transfer: refused an upload: ${err.message}`);
+      throw new AgentError('failed', 'The computer could not use its folder for unfinished files.', err.message);
+    }
+  }
+
   // Endings ---------------------------------------------------------------------------------------
 
   private sendOffer(offer: Offer): void {
@@ -440,7 +473,7 @@ export class FileTransfers implements FileLinkHandler {
 
   private endOffer(offer: Offer, outcome: 'declined' | 'expired' | 'cancelled'): void {
     if (!this.offers.delete(offer.offerId)) return;
-    if (outcome !== 'cancelled') this.deps.log(`File transfer: "${offer.name}" was ${outcome === 'declined' ? 'declined' : 'not taken in time'} by ${this.deps.deviceName(offer.deviceId)}.`);
+    if (outcome !== 'cancelled') this.log(`File transfer: "${offer.name}" was ${outcome === 'declined' ? 'declined' : 'not taken in time'} by ${this.deps.deviceName(offer.deviceId)}.`);
     this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome });
   }
 
@@ -463,10 +496,10 @@ export class FileTransfers implements FileLinkHandler {
     if (record.direction === 'upload') {
       await this.routes.closePart(record.id);
       await fsp.rm(record.partFile, { force: true }).catch((err: unknown) => {
-        this.deps.log(`File transfer: could not delete an unfinished file yet (${errorCode(err)}); clean-up retries it.`);
+        this.log(`File transfer: could not delete an unfinished file yet (${errorCode(err)}); clean-up retries it.`);
       });
     }
-    this.deps.log(`File transfer: "${record.name}" ${outcome === 'cancelled' ? 'was cancelled' : 'expired unfinished'}.`);
+    this.log(`File transfer: "${record.name}" ${outcome === 'cancelled' ? 'was cancelled' : 'expired unfinished'}.`);
     this.ended(record, outcome);
   }
 
@@ -475,16 +508,16 @@ export class FileTransfers implements FileLinkHandler {
     try {
       await (this.deps.markReceived ?? ((file) => markReceived(file, { platform: this.deps.platform, now: this.now })))(savedPath);
     } catch (err) {
-      this.deps.log(`File transfer: could not mark "${savedAs}" as downloaded (${errorCode(err)}); open it with care.`);
+      this.log(`File transfer: could not mark "${savedAs}" as downloaded (${errorCode(err)}); open it with care.`);
     }
-    this.deps.log(`File transfer: saved "${savedAs}" from ${this.deps.deviceName(record.deviceId)} (${record.size} bytes).`);
+    this.log(`File transfer: saved "${savedAs}" from ${this.deps.deviceName(record.deviceId)} (${record.size} bytes).`);
     this.ended(record, 'done', savedPath);
   }
 
   private ended(record: TransferRecord, outcome: 'done' | 'cancelled' | 'expired', savedPath?: string): void {
     if (outcome === 'done') this.progress.finish(record.id);
     else this.progress.forget(record.id);
-    if (outcome === 'done' && record.direction === 'download') this.deps.log(`File transfer: ${this.deps.deviceName(record.deviceId)} received "${record.name}".`);
+    if (outcome === 'done' && record.direction === 'download') this.log(`File transfer: ${this.deps.deviceName(record.deviceId)} received "${record.name}".`);
     this.emit({ type: 'transfer.ended', ...labelOf(record), outcome, ...(savedPath !== undefined ? { savedPath } : {}) });
   }
 }

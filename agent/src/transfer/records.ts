@@ -32,10 +32,18 @@ interface RecordBase {
   activeAt: number;
 }
 
+/** Which file on disk a `.part` is (device and inode, as decimal strings: an inode can pass 2^53). */
+export interface FileIdentity {
+  dev: string;
+  ino: string;
+}
+
 export interface UploadRecord extends RecordBase {
   direction: 'upload';
   receiveDir: string;
   partFile: string;
+  /** The `.part` the agent created: a file found at `partFile` later must be this one. */
+  partIdentity: FileIdentity;
 }
 
 export interface DownloadRecord extends RecordBase {
@@ -69,19 +77,116 @@ export function partFileFor(receiveDir: string, id: string): string {
   return path.join(receiveDir, PARTIAL_DIR, `${id}.part`);
 }
 
-/** Creates the `.part` file at its full size. Sparse on most file systems: the free-space check is what reserves room. */
-export async function preallocatePart(partFile: string, size: number): Promise<void> {
-  await fsp.mkdir(path.dirname(partFile), { recursive: true, mode: 0o700 });
-  const handle = await fsp.open(partFile, 'wx', 0o600);
+/** No link is followed when opening a `.part`. Windows has no such flag; see `ensurePartialDir`. */
+const NO_FOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+const PART_CREATE_FLAGS = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW;
+const PART_REOPEN_FLAGS = fs.constants.O_RDWR | NO_FOLLOW;
+const PARTIAL_DIR_MODE = 0o700;
+const PART_MODE = 0o600;
+const GROUP_OR_OTHER_WRITE = 0o022;
+
+/** A `.authdeck-partial` folder (or a `.part` in it) that the agent won't write through. */
+export class UnsafePartialDirError extends Error {}
+
+export async function fileIdentity(handle: fsp.FileHandle): Promise<FileIdentity> {
+  const stats = await handle.stat({ bigint: true });
+  return { dev: stats.dev.toString(), ino: stats.ino.toString() };
+}
+
+export const sameFile = (a: FileIdentity, b: FileIdentity): boolean => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * Makes `<receiveDir>/.authdeck-partial` (0700) unless it exists, and refuses one that is a link
+ * or not a folder. Owner and mode are checked by `assertPartialDirPrivate` once a `.part` shows
+ * whether the volume keeps permissions at all.
+ *
+ * Windows: creating a symlink needs administrator rights or Developer Mode by default, so another
+ * account can't plant one there in the usual set-up; `O_NOFOLLOW` does not exist, and what holds
+ * regardless is the identity check (`sameFile`, with NTFS file ids as `ino`) on every reopen and
+ * after the file is put in place.
+ */
+async function ensurePartialDir(folder: string): Promise<void> {
+  await fsp.mkdir(path.dirname(folder), { recursive: true });
   try {
+    await fsp.mkdir(folder, { mode: PARTIAL_DIR_MODE });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+  const stats = await fsp.lstat(folder);
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new UnsafePartialDirError(`"${PARTIAL_DIR}" in the receive folder is not a plain folder. Delete it, or pick another folder under "Save received files to".`);
+  }
+}
+
+/**
+ * Refuses a partial folder another account could write in: owned by someone else, or writable by
+ * group or others. Only where the volume keeps permissions (`keepsPermissions`): FAT and exFAT
+ * report made-up owners and modes, and there the identity checks are what protect the upload.
+ */
+async function assertPartialDirPrivate(folder: string, keepsPermissions: boolean): Promise<void> {
+  const uid = process.getuid?.();
+  if (!keepsPermissions || uid === undefined) return;
+  const stats = await fsp.lstat(folder);
+  if (stats.uid !== uid || (stats.mode & GROUP_OR_OTHER_WRITE) !== 0) {
+    throw new UnsafePartialDirError(
+      `"${PARTIAL_DIR}" in the receive folder belongs to another account or others can write in it. Delete that folder (the agent makes a private one), or pick another folder under "Save received files to".`,
+    );
+  }
+}
+
+/** A `.part` the agent created, open for the whole transfer. */
+export interface OpenPart {
+  handle: fsp.FileHandle;
+  identity: FileIdentity;
+}
+
+/**
+ * Creates the `.part` file at its full size and returns it open: the transfer writes through
+ * this handle only, so a link or file swapped in at the path later is never written to. Sparse
+ * on most file systems: the free-space check is what reserves room.
+ */
+export async function preallocatePart(partFile: string, size: number): Promise<OpenPart> {
+  const folder = path.dirname(partFile);
+  await ensurePartialDir(folder);
+  const handle = await fsp.open(partFile, PART_CREATE_FLAGS, PART_MODE);
+  try {
+    // A volume without permissions reports some other mode for a file just made 0600.
+    const keepsPermissions = ((await handle.stat()).mode & 0o777) === PART_MODE;
+    await assertPartialDirPrivate(folder, keepsPermissions);
     await handle.truncate(size);
-  } finally {
+    return { handle, identity: await fileIdentity(handle) };
+  } catch (err) {
     await handle.close();
+    await fsp.rm(partFile, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Reopens a `.part` after an agent restart. Refuses a link, and anything that is not the file the
+ * agent created (`expected`), as when another file was moved in at that path.
+ */
+export async function reopenPart(partFile: string, expected: FileIdentity): Promise<fsp.FileHandle> {
+  const handle = await fsp.open(partFile, PART_REOPEN_FLAGS);
+  try {
+    if (!(await handle.stat()).isFile() || !sameFile(await fileIdentity(handle), expected)) {
+      throw new UnsafePartialDirError('The unfinished file on the computer was replaced by another file.');
+    }
+    return handle;
+  } catch (err) {
+    await handle.close();
+    throw err;
   }
 }
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+// macOS reports negative inode numbers for empty files on exFAT.
+const isDecimal = (value: unknown): boolean => typeof value === 'string' && /^-?\d{1,20}$/.test(value);
+const isIdentity = (value: unknown): value is FileIdentity => {
+  const id = value as { dev?: unknown; ino?: unknown } | null;
+  return typeof id === 'object' && id !== null && isDecimal(id.dev) && isDecimal(id.ino);
+};
 
 /** A record file as this agent wrote it; anything else (damaged, or from a newer agent) is skipped. */
 function isRecord(value: unknown): value is TransferRecord {
@@ -91,7 +196,7 @@ function isRecord(value: unknown): value is TransferRecord {
   if (r.startedAt !== null && !isCount(r.startedAt)) return false;
   if (!Array.isArray(r.chunkSha256) || r.chunkSha256.length !== chunkCount(r.size, r.chunkSize)) return false;
   if (!r.chunkSha256.every((sha: unknown) => sha === null || (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)))) return false;
-  if (r.direction === 'upload') return isText(r.receiveDir) && isText(r.partFile);
+  if (r.direction === 'upload') return isText(r.receiveDir) && isText(r.partFile) && isIdentity(r.partIdentity);
   return r.direction === 'download' && isText(r.sourcePath) && typeof r.sourceMtimeMs === 'number';
 }
 

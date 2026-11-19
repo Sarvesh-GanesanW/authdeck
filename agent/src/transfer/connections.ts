@@ -2,10 +2,13 @@
  * Socket limits on the transfer port. Every TCP connection counts from its first byte; once a
  * request on it shows a valid token, it belongs to that token's device. A device may hold at most
  * MAX_SOCKETS_PER_DEVICE, and the port at most MAX_SOCKETS. Connections that never showed a token
- * are capped per address too, and the oldest of them makes room for a newcomer, so a stranger
- * holding sockets open can't keep a paired phone out.
+ * ("unproven") are capped per address. When the port is full, a newcomer makes room by closing
+ * the oldest unproven connection of the address holding the most unproven ones: a neighbour
+ * opening sockets from a few addresses only ever closes its own, and a phone mid-handshake (one
+ * unproven socket from its address) is closed only when every address holds as few as it does,
+ * that is when the neighbour brings about MAX_SOCKETS addresses (docs/file-transfer.md).
  */
-export const MAX_SOCKETS = 32;
+export const MAX_SOCKETS = 256;
 export const MAX_SOCKETS_PER_DEVICE = 8;
 export const MAX_UNPROVEN_PER_ADDRESS = 8;
 
@@ -19,6 +22,8 @@ interface Connection {
 /** A TCP connection's identity, the same for the raw socket and the TLS socket over it. */
 export const connectionKey = (address: string | undefined, port: number | undefined): string => `${address ?? '?'}|${port ?? 0}`;
 
+const oldestSince = (list: [string, Connection][]): number => Math.min(...list.map(([, c]) => c.since));
+
 export class ConnectionLimits {
   private readonly connections = new Map<string, Connection>();
 
@@ -30,13 +35,12 @@ export class ConnectionLimits {
 
   /** A new connection: true when it may stay. May close older unproven connections to make room. */
   admit(key: string, address: string, close: () => void): boolean {
-    const unproven = [...this.connections.entries()].filter(([, c]) => c.deviceId === null);
-    const fromAddress = unproven.filter(([, c]) => c.address === address);
+    const fromAddress = this.unprovenByAddress().get(address) ?? [];
     if (fromAddress.length >= MAX_UNPROVEN_PER_ADDRESS) this.evictOldest(fromAddress);
     if (this.connections.size >= MAX_SOCKETS) {
-      const stillUnproven = unproven.filter(([k]) => this.connections.has(k));
-      if (stillUnproven.length === 0) return false;
-      this.evictOldest(stillUnproven);
+      const crowded = this.mostUnproven();
+      if (!crowded) return false;
+      this.evictOldest(crowded);
     }
     this.connections.set(key, { address, since: this.now(), deviceId: null, close });
     return true;
@@ -69,6 +73,28 @@ export class ConnectionLimits {
   closeAll(): void {
     for (const connection of this.connections.values()) connection.close();
     this.connections.clear();
+  }
+
+  private unprovenByAddress(): Map<string, [string, Connection][]> {
+    const byAddress = new Map<string, [string, Connection][]>();
+    for (const entry of this.connections) {
+      if (entry[1].deviceId !== null) continue;
+      const list = byAddress.get(entry[1].address) ?? [];
+      list.push(entry);
+      byAddress.set(entry[1].address, list);
+    }
+    return byAddress;
+  }
+
+  /** The unproven connections of the address holding the most; on a tie, the one holding the oldest. */
+  private mostUnproven(): [string, Connection][] | undefined {
+    let crowded: [string, Connection][] | undefined;
+    for (const list of this.unprovenByAddress().values()) {
+      const isMore = !crowded || list.length > crowded.length;
+      const isOlderTie = crowded !== undefined && list.length === crowded.length && oldestSince(list) < oldestSince(crowded);
+      if (isMore || isOlderTie) crowded = list;
+    }
+    return crowded;
   }
 
   private evictOldest(candidates: [string, Connection][]): void {

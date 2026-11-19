@@ -236,19 +236,35 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
 - **Refusals close the connection.** A 401 (token), 403 (`device_mismatch`: the device is no longer
   paired, or the transfer is another device's) or 503 (`too_many_connections`) ends the connection
   after the reply.
-- **Limits.** 32 connections in all and 8 per device; connections that haven't shown a token are
-  capped at 8 per address, oldest out first. The TLS handshake must finish within 10 seconds and
-  request headers within 5. A device may have 16 transfers open, and 64 files offered to it and
-  waiting.
+- **Limits.** 256 connections in all and 8 per device; connections that haven't shown a token are
+  capped at 8 per address. A full port closes the oldest unproven connection of the address that
+  holds the most, so a neighbour only closes its own; one with about 256 addresses can still crowd
+  a phone out. The TLS handshake must finish within 10 seconds and request headers within 5. A
+  device may have 16 transfers open, and 64 files offered to it and waiting.
+- **Half-received files can't be redirected.** `.authdeck-partial` is made 0700; one that is a
+  link is refused, and on volumes that keep permissions so is one owned by another account or
+  writable by others. Each `.part` is created with `O_NOFOLLOW` and written only through the
+  handle opened then; size and chmod use that handle, a reopen after a restart must find the same
+  file, and after the rename the placed entry must be that file, or it is unlinked and the transfer
+  ends (`part_replaced`).
 - **Files stay in the receive folder.** Names from a device are cleaned into one plain name (no
-  paths, no Windows device names, no invisible format characters), and a file never replaces
+  paths, no Windows device names even as `CON .txt`, no control characters including C1 and line
+  separators, no invisible format characters), and a file never replaces
   another: the new one becomes "name (1).ext". A device can download only a file the computer
   offered it. An offer must fit in free space, less what open uploads still owe, plus 256 MiB.
 - **Received files are marked as downloaded:** `com.apple.quarantine` on macOS, a `Zone.Identifier`
   stream (Mark of the Web) on Windows, so the system checks apps and scripts before they run. Linux
   has no such mark.
 - **Unpairing** a device revokes its tokens, closes its transfer connections, withdraws files
-  offered to it, and cancels its transfers, deleting their half-received files.
+  offered to it, and cancels its transfers, deleting their half-received files. An offer or pull
+  that was waiting on the disk when the unpair landed is refused afterwards and leaves nothing.
+  Forgetting a computer on the phone cancels that computer's transfers there too.
+- **Log lines** about transfers go through `logSafe`, like the link server's: no control or format
+  characters from a device's name or a file name.
+- **The phones** limit downloads running at once and count space promised to open downloads, so a
+  hostile computer can't fill their storage; both phone engines refuse HTTP redirects and read at
+  most 64 KB of an error body; the Android share target refuses `file://` and AuthDeck's own
+  content URIs.
 - **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
   is withdrawn after 10 minutes (offers live in memory only). A transfer idle for a week ends, and
   half-received files idle for a week are deleted, at start-up and daily.

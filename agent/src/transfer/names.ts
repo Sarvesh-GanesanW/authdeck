@@ -8,10 +8,12 @@ import path from 'node:path';
 /** Most file systems cap a name at 255 bytes; leave room for " (9999)". */
 const MAX_NAME_BYTES = 240;
 const MAX_COLLISION_SUFFIX = 9999;
-// Windows refuses these as names whatever the extension.
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
-// Control characters, path separators and the characters Windows forbids.
-const FORBIDDEN_CHARACTERS = /[\u0000-\u001f\u007f<>:"/\\|?*]/g;
+// Windows refuses these as names whatever the extension. Windows also drops trailing spaces and
+// dots from the stem, so "CON .txt" is CON too: the stem is tested after trimming them.
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+// Control characters (C0, DEL and C1), line and paragraph separators, path separators and the
+// characters Windows forbids.
+const FORBIDDEN_CHARACTERS = /[\p{Cc}\p{Zl}\p{Zp}<>:"/\\|?*]/gu;
 // Format characters (bidi overrides, zero-width joiners) can make "exe.txt" read as "txt.exe".
 const FORMAT_CHARACTERS = /\p{Cf}/gu;
 
@@ -26,13 +28,18 @@ function truncateUtf8(text: string, maxBytes: number): string {
   return out;
 }
 
+function isWindowsReserved(name: string): boolean {
+  const stem = name.split('.')[0]!.replace(/[.\s]+$/, '');
+  return WINDOWS_RESERVED_STEM.test(stem);
+}
+
 /** Turns a device-supplied name into one safe file name. Throws only when nothing usable is left. */
 export function sanitizeName(raw: string): string {
   const replaced = raw.normalize('NFC').replace(FORBIDDEN_CHARACTERS, '_').replace(FORMAT_CHARACTERS, '_');
   // Leading dots would hide the file or make "." and ".."; trailing dots and spaces break Windows.
   const trimmed = replaced.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
   if (trimmed.length === 0) throw new InvalidNameError('The file name is empty after removing characters that are not allowed.');
-  const safe = WINDOWS_RESERVED.test(trimmed) ? `_${trimmed}` : trimmed;
+  const safe = isWindowsReserved(trimmed) ? `_${trimmed}` : trimmed;
   // Cutting can leave a trailing dot or space again.
   const cut = truncateUtf8(safe, MAX_NAME_BYTES).replace(/[.\s]+$/, '');
   if (cut.length === 0) throw new InvalidNameError('The file name is empty after removing characters that are not allowed.');

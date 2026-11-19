@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ConnectionLimits, MAX_SOCKETS } from '../../src/transfer/connections';
+import { ConnectionLimits, MAX_SOCKETS, MAX_UNPROVEN_PER_ADDRESS } from '../../src/transfer/connections';
 
 describe('connection eviction', () => {
   it('a phone connection mid-handshake survives a stranger opening sockets from 4 addresses (fails while it is evicted)', () => {
@@ -26,9 +26,9 @@ describe('connection eviction', () => {
       const key = `${address}|${attackerPort++}`;
       limits.admit(key, address, () => limits.release(key));
     };
-    // Fill the port: 8 per address × 4 addresses = 32 unproven sockets.
-    for (const address of attackerAddresses) for (let i = 0; i < 8; i++) openAttackerSocket(address);
-    assert.equal(limits.size, MAX_SOCKETS);
+    // 8 per address × 4 addresses = 32 unproven sockets (the whole port when it held 32).
+    for (const address of attackerAddresses) for (let i = 0; i < MAX_UNPROVEN_PER_ADDRESS; i++) openAttackerSocket(address);
+    assert.equal(limits.size, attackerAddresses.length * MAX_UNPROVEN_PER_ADDRESS);
 
     // The phone dials; its TLS handshake and first request take ~50 ms on Wi-Fi.
     now += 1;
@@ -49,4 +49,32 @@ describe('connection eviction', () => {
     assert.equal(phoneClosed, false, 'the stranger closed the paired phone\'s connection');
     assert.equal(claimed, true);
   });
+
+  for (const addressCount of [16, 64]) {
+    it(`a phone gets in against a stranger opening sockets from ${addressCount} addresses as fast as it can`, () => {
+      let now = 0;
+      const limits = new ConnectionLimits(() => now);
+      const attackerAddresses = Array.from({ length: addressCount }, (_, i) => `10.66.${Math.floor(i / 250)}.${(i % 250) + 1}`);
+      let attackerPort = 20_000;
+      const flood = (count: number) => {
+        for (let i = 0; i < count; i++) {
+          now += 1;
+          const address = attackerAddresses[i % attackerAddresses.length]!;
+          const key = `${address}|${attackerPort++}`;
+          limits.admit(key, address, () => limits.release(key));
+        }
+      };
+      flood(MAX_SOCKETS * 4);
+      let phoneClosed = false;
+      const phoneKey = '192.168.1.20|50001';
+      const admitted = limits.admit(phoneKey, '192.168.1.20', () => {
+        phoneClosed = true;
+        limits.release(phoneKey);
+      });
+      flood(MAX_SOCKETS * 4);
+      assert.equal(admitted, true);
+      assert.equal(phoneClosed, false, 'the stranger closed the paired phone\'s connection');
+      assert.equal(limits.claim(phoneKey, 'phone'), true);
+    });
+  }
 });
