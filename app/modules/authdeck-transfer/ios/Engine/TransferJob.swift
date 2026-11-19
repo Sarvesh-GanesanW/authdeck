@@ -1,8 +1,6 @@
 import Foundation
 
 private let maxFinishRounds = 3
-/// Room kept free on the phone beyond the file itself, so a download never fills the disk.
-let downloadSpaceReserve: Int64 = 64 * 1024 * 1024
 
 /// One transfer's record, shared by its job and the manager. Every change goes through `update`,
 /// which saves it, so the file on disk is never older than what either side has seen.
@@ -80,7 +78,6 @@ struct JobEnvironment {
   var isNetworkAvailable: () -> Bool = { true }
   /// Bytes done so far, including chunks in flight; called often, from worker threads.
   var onProgress: (Int64) -> Void = { _ in }
-  var freeBytes: (URL) -> Int64? = freeBytesForImportantUsage
 }
 
 func freeBytesForImportantUsage(at folder: URL) -> Int64? {
@@ -236,7 +233,7 @@ final class TransferJob {
     // Placed, but the app stopped before telling the agent: just close it.
     if let saved = record.savedPath { return try closeDownload(agent, record: record, saved: URL(fileURLWithPath: saved)) }
     let layout = record.layout
-    try checkFreeSpace(record)
+    // The manager checked the free space, counting every other open download, before starting this job.
     let fd = open(partFile.path, O_RDWR | O_CREAT, 0o600)
     guard fd >= 0 else { throw writeFailure(errno) }
     defer { close(fd) }
@@ -271,15 +268,6 @@ final class TransferJob {
       // The agent drops a download it never hears "finish" for once its tokens expire.
     }
     return .done(size: record.size, savedURL: saved, savedName: saved.lastPathComponent)
-  }
-
-  private func checkFreeSpace(_ record: StoredTransfer) throws {
-    guard let free = environment.freeBytes(environment.documentsFolder) else { return }
-    let needed = record.size - record.bytesDone + downloadSpaceReserve
-    guard free >= needed else {
-      let formatter = ByteCountFormatter()
-      throw TransferFailure(.insufficientSpace, "The phone needs \(formatter.string(fromByteCount: needed)) free for this file and has \(formatter.string(fromByteCount: free)). Free some space and try again.")
-    }
   }
 
   private func flushAndCheckSize(_ fd: Int32, expected: Int64) throws {

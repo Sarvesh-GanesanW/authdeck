@@ -36,6 +36,32 @@ final class RetryPolicyTests: XCTestCase {
     }
   }
 
+  func testARedirectIsUnexpectedAndStops() {
+    for status in [301, 302, 303, 307, 308] {
+      XCTAssertEqual(action(for: refusal(status, "http_\(status)")), .fail(.internal), "\(status)")
+    }
+  }
+
+  func testAnOversizedErrorBodyFailsByItsStatus() {
+    XCTAssertEqual(action(for: AgentRefusal(status: 400, code: replyTooLarge, body: [:])), .fail(.internal))
+    XCTAssertEqual(action(for: AgentRefusal(status: 503, code: replyTooLarge, body: [:])), .retry)
+  }
+
+  func testTheSessionRefusesEveryRedirect() throws {
+    let endpoint = AgentEndpoint(host: "127.0.0.1", port: 47789, pin: try XCTUnwrap(SpkiPin(hex: String(repeating: "ab", count: 32))),
+                                 transferId: String(repeating: "a", count: 32), connections: 1)
+    let agent = AgentSession(endpoint: endpoint, control: JobControl(token: "ft1_x") {}, policy: RetryPolicy(), isNetworkAvailable: { true })
+    defer { agent.close() }
+    let original = URLRequest(url: URL(string: endpoint.transferURL)!)
+    let redirect = try XCTUnwrap(HTTPURLResponse(url: original.url!, statusCode: 302, httpVersion: "HTTP/1.1",
+                                                 headerFields: ["Location": "https://198.51.100.7/steal"]))
+    let task = URLSession.shared.dataTask(with: original)
+    var followed: URLRequest?? = .none
+    agent.urlSession(URLSession.shared, task: task, willPerformHTTPRedirection: redirect,
+                     newRequest: URLRequest(url: URL(string: "https://198.51.100.7/steal")!)) { followed = .some($0) }
+    XCTAssertEqual(followed, .some(nil), "the redirect was followed")
+  }
+
   func testUrlErrorsThatMeanNoRouteCountAsUnreachable() {
     XCTAssertTrue(networkFailure(URLError(.cannotConnectToHost)).isConnectivity)
     XCTAssertTrue(networkFailure(URLError(.timedOut)).isConnectivity)

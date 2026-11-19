@@ -52,21 +52,24 @@ final class TransferManager {
   private let policy: RetryPolicy
   private let isNetworkAvailable: () -> Bool
   private let sharedFolder: URL?
+  private let freeBytes: (URL) -> Int64?
   private let emitterLock = NSLock()
   private var emitter: Emit
   private let queue = DispatchQueue(label: "authdeck-transfer.manager")
   private var transfers: [String: Managed] = [:]
 
   /// `sharedFolder` is where `SharedInbox` moves files shared into AuthDeck: uploads of files in
-  /// it delete them once they end.
+  /// it delete them once they end. `freeBytes` reads the free space where downloads land.
   init(store: TransferStore, documentsFolder: URL, background: BackgroundKeeping, policy: RetryPolicy = RetryPolicy(),
-       isNetworkAvailable: @escaping () -> Bool = { true }, sharedFolder: URL? = nil, emit: @escaping Emit) {
+       isNetworkAvailable: @escaping () -> Bool = { true }, sharedFolder: URL? = nil,
+       freeBytes: @escaping (URL) -> Int64? = freeBytesForImportantUsage, emit: @escaping Emit) {
     self.store = store
     self.documentsFolder = documentsFolder
     self.background = background
     self.policy = policy
     self.isNetworkAvailable = isNetworkAvailable
     self.sharedFolder = sharedFolder
+    self.freeBytes = freeBytes
     emitter = emit
     background.onExpired = { [weak self] id in self?.pauseForBackgroundLimit(id) }
     restore()
@@ -181,7 +184,9 @@ final class TransferManager {
         let record = managed.entry.snapshot
         guard record.state == .paused, let reason = record.pausedReason, reasons.contains(reason) else { continue }
         transferLog.info("resuming \(logId(record.transferId), privacy: .public) after \(reason.rawValue, privacy: .public)")
-        do { try self.startJob(managed, token: managed.token) } catch {
+        do { try self.startJob(managed, token: managed.token) } catch let failure as TransferFailure {
+          self.failWithoutStarting(managed, failure)
+        } catch {
           transferLog.error("resume of \(logId(record.transferId), privacy: .public) failed to save its state")
         }
       }
@@ -260,6 +265,7 @@ final class TransferManager {
   }
 
   private func begin(_ stored: StoredTransfer, token: String) throws {
+    try admit(stored)
     let managed = Managed(entry: TransferEntry(stored, store: store))
     try managed.entry.update { _ in }
     transfers[stored.transferId] = managed
@@ -281,9 +287,32 @@ final class TransferManager {
     try startJob(managed, token: valid.token)
   }
 
-  /// Starts a job on its own thread. Without a token it waits in `waiting-token`.
+  /// Refuses a download the phone has no room for, counting every other open download. Runs on
+  /// `queue`, like every start, so the check and the start that follows are one step: two starts
+  /// can't both pass on the same free bytes.
+  private func admit(_ record: StoredTransfer) throws {
+    guard record.direction == .download else { return }
+    try checkDownloadSpace(for: record, among: transfers.values.map(\.entry.snapshot), free: freeBytes(documentsFolder))
+  }
+
+  /// A paused transfer the app tried to carry on by itself, which can't start: it fails, and JS hears why.
+  private func failWithoutStarting(_ managed: Managed, _ failure: TransferFailure) {
+    let transferId = managed.entry.transferId
+    transferLog.error("resume of \(logId(transferId), privacy: .public) refused: \(failure.code.rawValue, privacy: .public)")
+    saveBestEffort(managed.entry) {
+      $0.state = .failed
+      $0.pausedReason = nil
+      $0.error = failure.code
+      $0.errorMessage = failure.message
+    }
+    emit(.onFailed, ["transferId": transferId, "code": failure.code.rawValue, "message": failure.message])
+  }
+
+  /// Starts a job on its own thread. Without a token it waits in `waiting-token`. A download
+  /// starts (or resumes) only if the phone has room for it (`admit`).
   private func startJob(_ managed: Managed, token: String?) throws {
     let transferId = managed.entry.transferId
+    try admit(managed.entry.snapshot)
     let record = try managed.entry.update {
       $0.state = token == nil ? .waitingToken : .running
       $0.pausedReason = nil

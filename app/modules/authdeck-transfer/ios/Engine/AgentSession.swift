@@ -5,6 +5,11 @@ let ioBufferBytes = 1024 * 1024
 private let requestTimeout: TimeInterval = 30
 private let streamPairBufferBytes = 1024 * 1024
 private let httpPartialContent = 206
+private let httpSuccess = 200..<300
+/// An error reply is a small JSON object; past this it is read no further and the request fails.
+let maxErrorBodyBytes = 64 * 1024
+/// The `code` of an `AgentRefusal` whose body went past `maxErrorBodyBytes`.
+let replyTooLarge = "reply_too_large"
 
 /// Where and how to reach the agent's transfer port for one transfer.
 struct AgentEndpoint {
@@ -167,6 +172,8 @@ private final class TaskRecord {
   var response: HTTPURLResponse?
   var body = Data()
   var sink: RangeSink?
+  /// An error reply, or a chunk request answered with anything but a 206: its body is capped.
+  var isBodyCapped = false
   var error: Error?
   let done = DispatchSemaphore(value: 0)
 }
@@ -216,7 +223,8 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
     return request
   }
 
-  /// Runs one request to completion. A non-2xx reply throws `AgentRefusal`.
+  /// Runs one request to completion. A non-2xx reply (a 3xx too: redirects are never followed)
+  /// throws `AgentRefusal`; so does an error body past `maxErrorBodyBytes`.
   func perform(_ request: URLRequest, sink: RangeSink? = nil) throws -> Data {
     let record = TaskRecord()
     record.sink = sink
@@ -308,20 +316,39 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                   completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-    let record = record(for: dataTask)
-    record?.response = response as? HTTPURLResponse
-    // Only a 206 body is file data; an error reply is JSON and goes to `body`.
-    if record?.response?.statusCode != httpPartialContent { record?.sink = nil }
+    guard let record = record(for: dataTask) else { return completionHandler(.allow) }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    record.response = response as? HTTPURLResponse
+    let wantsChunk = record.sink != nil
+    // Only a 206 body is file data; any other reply goes to `body`.
+    if status != httpPartialContent { record.sink = nil }
+    record.isBodyCapped = !httpSuccess.contains(status) || (wantsChunk && status != httpPartialContent)
     completionHandler(.allow)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    guard let record = record(for: dataTask) else { return }
-    guard let sink = record.sink else { return record.body.append(data) }
+    guard let record = record(for: dataTask), record.error == nil else { return }
+    guard let sink = record.sink else { return appendBody(data, to: record, of: dataTask) }
     do { try sink.write(data) } catch {
       record.error = error
       dataTask.cancel()
     }
+  }
+
+  /// Keeps a reply's body; a capped one past `maxErrorBodyBytes` ends the request instead.
+  private func appendBody(_ data: Data, to record: TaskRecord, of task: URLSessionDataTask) {
+    guard record.isBodyCapped, record.body.count + data.count > maxErrorBodyBytes else { return record.body.append(data) }
+    let status = record.response?.statusCode ?? 0
+    record.body = Data()
+    record.error = AgentRefusal(status: status, code: replyTooLarge, body: [:])
+    task.cancel()
+  }
+
+  /// The agent never redirects, and the pin covers its address only: a redirect could carry the
+  /// token elsewhere. Refusing it hands the 3xx back as the reply, which fails the request.
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

@@ -10,7 +10,7 @@
 #   FT_SIM_UDID=<udid>   use an existing simulator (it is shut down at the end)
 #   FT_SOURCE_MIB=300    size of the test file
 #   FT_RELEASE=1         build optimized (as the app ships) for the throughput numbers
-#   FT_PORT=47710 FT_CONTROL_PORT=47711   the spike server's ports (47710–47749)
+#   FT_PORT=47710 FT_CONTROL_PORT=47711   the spike server's ports (47710–47789)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

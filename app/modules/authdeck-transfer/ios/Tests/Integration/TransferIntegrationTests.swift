@@ -102,6 +102,46 @@ final class TransferIntegrationTests: XCTestCase {
     XCTAssertEqual(phone.events.count(.onProgress), 0)
   }
 
+  // Misbehaving replies ---------------------------------------------------------------------------------
+
+  /// A session to the spike for `offer`, as a job makes one.
+  private func session(for offer: Settings.Offer) throws -> AgentSession {
+    let endpoint = AgentEndpoint(host: "127.0.0.1", port: offer.port, pin: try XCTUnwrap(SpkiPin(hex: offer.pinHex)),
+                                 transferId: offer.transferId, connections: 1)
+    return AgentSession(endpoint: endpoint, control: JobControl(token: offer.token) {}, policy: RetryPolicy(), isNetworkAvailable: { true })
+  }
+
+  private func refusal(_ call: () throws -> Data) -> AgentRefusal? {
+    do {
+      _ = try call()
+      return nil
+    } catch {
+      return error as? AgentRefusal
+    }
+  }
+
+  func testARedirectIsNotFollowed() throws {
+    try settings.requirePhase("main")
+    let offer = try settings.control("/control/upload-offer", ["name": "redirect.bin", "size": 1, "chunkSize": Self.chunkSize])
+    let agent = try session(for: offer)
+    defer { agent.close() }
+    // Followed, it would reach the status route with the token and succeed.
+    let refused = refusal { try agent.perform(agent.request("/redirect-probe", method: "GET", token: offer.token)) }
+    XCTAssertEqual(refused?.status, 302)
+    XCTAssertEqual(refused.map(action(for:)), .fail(.internal))
+  }
+
+  func testAnErrorBodyPast64KiBFailsTheRequest() throws {
+    try settings.requirePhase("main")
+    let offer = try settings.control("/control/upload-offer", ["name": "big-error.bin", "size": 1, "chunkSize": Self.chunkSize])
+    let agent = try session(for: offer)
+    defer { agent.close() }
+    let refused = refusal { try agent.perform(agent.request("/big-error-probe", method: "GET", token: offer.token)) }
+    XCTAssertEqual(refused?.status, 400)
+    XCTAssertEqual(refused?.code, replyTooLarge)
+    XCTAssertTrue(refused?.body.isEmpty ?? false, "the oversized body was kept")
+  }
+
   // Tokens, pauses and background time ------------------------------------------------------------------
 
   func testARefusedTokenAsksForANewOneAndCarriesOn() throws {

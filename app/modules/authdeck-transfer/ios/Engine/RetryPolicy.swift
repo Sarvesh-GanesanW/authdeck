@@ -36,6 +36,8 @@ func action(for refusal: AgentRefusal) -> RefusalAction {
   case (507, "insufficient_space"): return .fail(.insufficientSpace)
   case (507, "disk_full"): return .fail(.diskFull)
   case (500..., _): return .retry
+  // The agent never redirects; one is unexpected, like the 4xx below, and is not followed.
+  case (300..<400, _): return .fail(.internal)
   // 400, 405, 411, 416 and anything else: the request itself is wrong, so a retry can't help.
   default: return .fail(.internal)
   }
