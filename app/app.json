@@ -28,6 +28,9 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "BGTaskSchedulerPermittedIdentifiers": ["dev.authdeck.app.transfer.*"],
         "UISupportedInterfaceOrientations~ipad": [
           "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationPortraitUpsideDown",
