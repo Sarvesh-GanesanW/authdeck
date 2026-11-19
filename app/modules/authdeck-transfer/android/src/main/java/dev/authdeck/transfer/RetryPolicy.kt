@@ -71,6 +71,8 @@ private fun conflictVerdict(refusal: AgentRefusal): FailureVerdict = when (refus
   "chunk_busy" -> FailureVerdict.Retry
   "chunks_missing", "chunk_mismatch" -> FailureVerdict.Resend(refusal.chunks)
   "source_changed" -> FailureVerdict.Fatal(TransferErrorCode.SOURCE_CHANGED)
+  // The agent found its half-received file replaced and ended the transfer: it no longer has it.
+  "part_replaced" -> FailureVerdict.Fatal(TransferErrorCode.TRANSFER_UNKNOWN)
   else -> FailureVerdict.Fatal(TransferErrorCode.INTERNAL)
 }
 

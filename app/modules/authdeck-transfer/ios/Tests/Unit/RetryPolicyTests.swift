@@ -24,6 +24,7 @@ final class RetryPolicyTests: XCTestCase {
     XCTAssertEqual(action(for: refusal(409, "chunks_missing", chunks: [2, 5])), .resend([2, 5]))
     XCTAssertEqual(action(for: refusal(409, "chunk_mismatch", chunks: [1])), .resend([1]))
     XCTAssertEqual(action(for: refusal(409, "source_changed")), .fail(.sourceChanged))
+    XCTAssertEqual(action(for: refusal(409, "part_replaced")), .fail(.transferUnknown))
     XCTAssertEqual(action(for: refusal(507, "insufficient_space")), .fail(.insufficientSpace))
     XCTAssertEqual(action(for: refusal(507, "disk_full")), .fail(.diskFull))
     XCTAssertEqual(action(for: refusal(500, "internal")), .retry)

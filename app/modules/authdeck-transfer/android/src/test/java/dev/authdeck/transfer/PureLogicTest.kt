@@ -79,6 +79,7 @@ class RetryPolicyTest {
     assertEquals(FailureVerdict.Resend(listOf(3, 4)), verdict(409, "chunks_missing", listOf(3, 4)))
     assertEquals(FailureVerdict.Resend(listOf(2)), verdict(409, "chunk_mismatch", listOf(2)))
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.SOURCE_CHANGED), verdict(409, "source_changed"))
+    assertEquals(FailureVerdict.Fatal(TransferErrorCode.TRANSFER_UNKNOWN), verdict(409, "part_replaced"))
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.INTERNAL), verdict(400, "wrong_length"))
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.INTERNAL), verdict(416, "range_not_chunk"))
     assertEquals(FailureVerdict.Fatal(TransferErrorCode.INSUFFICIENT_SPACE), verdict(507, "insufficient_space"))

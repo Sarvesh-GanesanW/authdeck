@@ -33,6 +33,8 @@ func action(for refusal: AgentRefusal) -> RefusalAction {
   case (409, "chunk_busy"): return .retry
   case (409, "chunks_missing"), (409, "chunk_mismatch"): return .resend(refusal.chunkIndices)
   case (409, "source_changed"): return .fail(.sourceChanged)
+  // The agent found its half-received file replaced and ended the transfer: it no longer has it.
+  case (409, "part_replaced"): return .fail(.transferUnknown)
   case (507, "insufficient_space"): return .fail(.insufficientSpace)
   case (507, "disk_full"): return .fail(.diskFull)
   case (500..., _): return .retry
