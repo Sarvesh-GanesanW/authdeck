@@ -3,10 +3,16 @@
  * hands over the pairing ticket (the QR code's link and the PIN) over IPC. The link proves the
  * agent's key, so it goes first; the PIN only when the link failed for a reason other than a
  * refusal. Pairing closes on the agent's side once the ticket is used, either way.
+ *
+ * The main process hands a ticket over only when a person asked to pair (Open Deck, "Use this
+ * computer as a deck", or a confirmed askToPairAgain), so a deck that was unpaired never pairs
+ * again by itself. Each pairing uses a link key made for it, so a key copied before an unpairing
+ * is dead afterwards.
  */
 import { RequestError } from '../../net/client';
 import { parsePairLink } from '../../net/discovery';
-import { type DeckBridge, deckBridgeErrorCode } from '../../platform/deckBridge';
+import { renewDeviceLinkKey } from '../../net/linkIdentity';
+import { type DeckBridge, type DeckBridgeErrorCode, deckBridgeErrorCode } from '../../platform/deckBridge';
 import { KeyChangedError, type PairResult, describePairError, pairByLink, pairByPin, savePairing, targetFromLink } from '../pair/pairing';
 
 export interface DeckPairProblem {
@@ -21,6 +27,11 @@ export const PAIRING_BUSY: DeckPairProblem = {
 export const AGENT_NOT_RUNNING: DeckPairProblem = {
   title: "AuthDeck Agent's agent isn't running yet.",
   detail: 'Wait a moment, then try again. If it keeps happening, quit AuthDeck Agent and open it again.',
+};
+/** No one asked AuthDeck Agent to pair a deck, so it gave no ticket. */
+export const PAIRING_NOT_ASKED: DeckPairProblem = {
+  title: "AuthDeck Agent didn't hand the deck a pairing code, because no one asked it to pair.",
+  detail: "Choose Open Deck in AuthDeck Agent's menu, or Use this computer as a deck in the AuthDeck Agent window, then try again.",
 };
 const AGENT_UNREACHABLE: DeckPairProblem = {
   title: "The deck couldn't reach the agent in AuthDeck Agent.",
@@ -55,9 +66,17 @@ export interface DeckPairSteps {
   byLink: typeof pairByLink;
   byPin: typeof pairByPin;
   save: typeof savePairing;
+  /** Makes and keeps a new link key for the deck before it pairs. */
+  renewKey: () => Promise<void>;
 }
 
-const REAL_STEPS: DeckPairSteps = { byLink: pairByLink, byPin: pairByPin, save: savePairing };
+const REAL_STEPS: DeckPairSteps = { byLink: pairByLink, byPin: pairByPin, save: savePairing, renewKey: renewDeviceLinkKey };
+
+const TICKET_PROBLEMS: Partial<Record<DeckBridgeErrorCode, DeckPairProblem>> = {
+  'pairing-busy': PAIRING_BUSY,
+  'agent-not-running': AGENT_NOT_RUNNING,
+  'not-armed': PAIRING_NOT_ASKED,
+};
 
 /** Pairs with the agent in this app and makes it the computer in use; returns its name. */
 export async function pairWithThisComputer(bridge: DeckBridge, steps: DeckPairSteps = REAL_STEPS): Promise<string> {
@@ -66,12 +85,13 @@ export async function pairWithThisComputer(bridge: DeckBridge, steps: DeckPairSt
     ticket = await bridge.agent.pairingTicket();
   } catch (err) {
     const code = deckBridgeErrorCode(err);
-    throw new DeckPairError(code === 'pairing-busy' ? PAIRING_BUSY : code === 'agent-not-running' ? AGENT_NOT_RUNNING : BAD_TICKET, { cause: err });
+    throw new DeckPairError((code && TICKET_PROBLEMS[code]) ?? BAD_TICKET, { cause: err });
   }
   try {
     // The ticket crosses IPC: a malformed one is the agent's fault, said plainly, not as a JS error.
     const link = typeof ticket?.pairUrl === 'string' ? parsePairLink(ticket.pairUrl) : null;
     if (!link) throw new DeckPairError(BAD_TICKET);
+    await steps.renewKey();
     let result: PairResult;
     try {
       result = await steps.byLink(link);

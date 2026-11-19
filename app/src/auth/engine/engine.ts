@@ -127,6 +127,7 @@ import {
 } from './sync';
 import { OWN_LINES_READ_BACK, ownLineStatus, type OwnLineStatus } from './lostOwnLine';
 import { device as platformDevice } from '../../platform/device';
+import { announceVaultLocked } from '../vaultLocked';
 import { DECK_LOCKED } from '../../platform/computerDeck';
 import { StorageRefusal } from '../../platform/storageRefusal';
 import { appLockChange, canAuthenticate, type DeviceAuth, replaceNeedsScreenLock, unlockGate, unlockRoute } from './appLock';
@@ -662,7 +663,14 @@ class VaultEngine {
     this.setLockBlocked(route.kind === 'phrase' ? route.message : null);
   }
 
+  /** Locks the vault and closes every surface showing a secret (vaultLocked.ts). */
   lock(): void {
+    this.dropSession();
+    announceVaultLocked();
+  }
+
+  /** Locks without closing surfaces: for steps inside a flow that is still on screen. */
+  private dropSession(): void {
     const session = this.session;
     this.session = null;
     this.lockAt = null;
@@ -763,7 +771,8 @@ class VaultEngine {
 
   private async forgetVault(): Promise<void> {
     const vaultId = this.prefs.vaultId;
-    this.lock();
+    // Forgetting a copy is a step of restore and removal flows, whose sheets stay open.
+    this.dropSession();
     if (!vaultId) return;
     await Promise.all([forgetLogs(vaultId), forgetVaultSecrets(vaultId)]);
     // The restore and phrase-change records and kept attempt keys go with it (L1); the restore

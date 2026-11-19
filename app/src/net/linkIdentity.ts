@@ -66,6 +66,16 @@ async function loadOrCreate(): Promise<LinkKeyPair> {
   return created;
 }
 
+/**
+ * Replaces this device's link key with a new one. The computer deck does this each time it pairs,
+ * so a key copied from it before it was unpaired never works again.
+ */
+export async function renewDeviceLinkKey(): Promise<void> {
+  const created = generateLinkKey(linkRandom);
+  await storage.write(toBase64Url(created.secret));
+  loading = Promise.resolve(created);
+}
+
 /** The device's link key, made on first use. Loaded once per app run. */
 export function deviceLinkKey(): Promise<LinkKeyPair> {
   loading ??= loadOrCreate().catch((err: unknown) => {

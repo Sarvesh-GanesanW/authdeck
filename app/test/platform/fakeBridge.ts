@@ -2,7 +2,8 @@
 /**
  * A stand-in for the computer deck's bridge (src/platform/deckBridge.ts) as AuthDeck Agent's main
  * process serves it, in memory: it checks names, paths and sizes as the contract says, withholds
- * locked secrets while app lock is on, refuses all but the link key without a keyring, and errors
+ * locked secrets while app lock is on, refuses all but the link key without a keyring, hands a
+ * pairing ticket only once armed (as when a person asked to pair), and errors
  * the way the main process does (`[deck:<code>] ...`). Tests set `lockState` and `confirmAnswers`
  * and read `confirmCalls` and `attention`.
  */
@@ -12,6 +13,7 @@ import {
   type DeckBridgeErrorCode,
   type DeckLockResult,
   type DeckLockState,
+  type DeckPairingTicket,
   type DeckSecretProtection,
   DECK_BRIDGE_VERSION,
   MAX_DECK_SECRET_BYTES,
@@ -47,21 +49,47 @@ export class FakeDeckBridge implements DeckBridge {
   readonly protectCalls: boolean[] = [];
   protectContentWorks = true;
 
+  /** The main process found its sealed storage damaged: every secret and file call fails. */
+  storageDamaged = false;
+
   private checkSecret(name: string): void {
+    if (this.storageDamaged) fail('storage-failed', 'The sealed record could not be opened.');
     if (!isDeckSecretName(name)) fail('bad-name', 'That secret name is not allowed.');
     if (this.protection === 'none' && !UNLOCKED_DECK_SECRETS.includes(name)) fail('no-keyring', 'This computer has no keyring.');
     if (this.lockState.enabled && !this.lockState.unlocked && isLockedDeckSecret(name)) fail('locked', 'The deck is locked.');
   }
 
   private checkPath(path: string, allowRoot = false): void {
+    if (this.storageDamaged) fail('storage-failed', 'The deck folder could not be read.');
     const problem = deckFilePathProblem(path, { allowRoot });
     if (problem) fail('bad-path', problem);
   }
 
+  /** What pairingTicket hands over once armed; null answers 'agent-not-running'. */
+  ticket: DeckPairingTicket | null = null;
+  /** Whether a person asked to pair: one ticket per arming, as the main process does. */
+  armed = false;
+  /** Answers askToPairAgain gives in turn (the native dialog); Cancel once they run out. */
+  pairAgainAnswers: boolean[] = [];
+  pairAgainCalls = 0;
+  pairingDoneCalls = 0;
+
   readonly agent = {
     address: async () => fail('agent-not-running', 'Not in these tests.'),
-    pairingTicket: async () => fail('agent-not-running', 'Not in these tests.'),
-    pairingDone: async () => undefined,
+    pairingTicket: async (): Promise<DeckPairingTicket> => {
+      if (!this.armed) return fail('not-armed', 'No one asked to pair the deck.');
+      this.armed = false;
+      return this.ticket ?? fail('agent-not-running', 'Not in these tests.');
+    },
+    askToPairAgain: async () => {
+      this.pairAgainCalls++;
+      const confirmed = this.pairAgainAnswers.shift() ?? false;
+      if (confirmed) this.armed = true;
+      return confirmed;
+    },
+    pairingDone: async () => {
+      this.pairingDoneCalls++;
+    },
   };
 
   readonly secrets = {
@@ -138,6 +166,17 @@ export class FakeDeckBridge implements DeckBridge {
     },
     isVisible: async () => true,
     onVisibilityChanged: () => () => undefined,
+  };
+
+  /** Answers askToReset gives in turn (the system dialog); Cancel once they run out. */
+  resetAnswers: boolean[] = [];
+  resetCalls = 0;
+
+  readonly deck = {
+    askToReset: async () => {
+      this.resetCalls++;
+      return this.resetAnswers.shift() ?? false;
+    },
   };
 
   readonly clipboard = {

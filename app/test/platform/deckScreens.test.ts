@@ -10,7 +10,7 @@ import { computerDeckPlatform, DECK_NO_KEYRING, setDeckPasscodeSetup } from '../
 import { deckBridgeErrorMessage } from '../../src/platform/deckBridge';
 import { nextSetupStep } from '../../src/screens/computerDeck/setupGate';
 import { newPasscodeProblem } from '../../src/screens/computerDeck/passcode';
-import { AGENT_NOT_RUNNING, DeckPairError, PAIRING_BUSY, pairWithThisComputer, type DeckPairSteps } from '../../src/screens/computerDeck/deckPairing';
+import { AGENT_NOT_RUNNING, DeckPairError, PAIRING_BUSY, PAIRING_NOT_ASKED, pairWithThisComputer, type DeckPairSteps } from '../../src/screens/computerDeck/deckPairing';
 import type { PairResult } from '../../src/screens/pair/pairing';
 import { windowCaptureApi } from '../../src/ui/secureCapture';
 import { FakeDeckBridge } from './fakeBridge';
@@ -105,17 +105,15 @@ describe('deck app lock in the main process', () => {
 describe('deck pairing with its own agent', () => {
   const PAIR_URL = 'authdeck://pair?v=2&n=Studio%20Mac&p=47612&h=127.0.0.1&k=' + 'A'.repeat(43) + '&s=' + 'B'.repeat(43);
 
-  function ticketBridge(): FakeDeckBridge & { done: number } {
-    const bridge = new FakeDeckBridge() as FakeDeckBridge & { done: number };
-    bridge.done = 0;
-    Object.assign(bridge.agent, {
-      pairingTicket: async () => ({ pairUrl: PAIR_URL, pin: '123456', closesAt: Date.now() + 60_000 }),
-      pairingDone: async () => {
-        bridge.done++;
-      },
-    });
+  /** A bridge armed as if the person had chosen Open Deck. */
+  function ticketBridge(): FakeDeckBridge {
+    const bridge = new FakeDeckBridge();
+    bridge.ticket = { pairUrl: PAIR_URL, pin: '123456', closesAt: Date.now() + 60_000 };
+    bridge.armed = true;
     return bridge;
   }
+
+  const noRenew = async () => undefined;
 
   const result = { route: 'qr', agent: { agentId: 'agent', name: 'Studio Mac' } } as unknown as PairResult;
 
@@ -135,10 +133,11 @@ describe('deck pairing with its own agent', () => {
         assert.equal(choice?.activate, true);
         return 'Studio Mac';
       },
+      renewKey: noRenew,
     };
     assert.equal(await pairWithThisComputer(bridge, steps), 'Studio Mac');
     assert.deepEqual(used, ['link', 'pin 123456']);
-    assert.equal(bridge.done, 1);
+    assert.equal(bridge.pairingDoneCalls, 1);
   });
 
   it('never tries the PIN after the agent refused the link', async () => {
@@ -153,16 +152,18 @@ describe('deck pairing with its own agent', () => {
         return result;
       },
       save: () => 'x',
+      renewKey: noRenew,
     };
     await assert.rejects(pairWithThisComputer(bridge, steps), (err: unknown) => err instanceof DeckPairError && !/QR code|PIN/.test(`${err.problem.title} ${err.problem.detail}`));
     assert.equal(pinTried, false);
-    assert.equal(bridge.done, 1);
+    assert.equal(bridge.pairingDoneCalls, 1);
   });
 
   it('says plainly when the agent window is pairing another device, or the agent is not up', async () => {
     for (const [code, words] of [
       ['pairing-busy', PAIRING_BUSY],
       ['agent-not-running', AGENT_NOT_RUNNING],
+      ['not-armed', PAIRING_NOT_ASKED],
     ] as const) {
       const bridge = new FakeDeckBridge();
       Object.assign(bridge.agent, {
@@ -178,6 +179,6 @@ describe('deck pairing with its own agent', () => {
     const bridge = ticketBridge();
     Object.assign(bridge.agent, { pairingTicket: async () => ({ pin: '123456', closesAt: Date.now() + 60_000 }) });
     await assert.rejects(pairWithThisComputer(bridge), (err: unknown) => err instanceof DeckPairError && !/trim|undefined/.test(err.message));
-    assert.equal(bridge.done, 1);
+    assert.equal(bridge.pairingDoneCalls, 1);
   });
 });

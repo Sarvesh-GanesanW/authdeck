@@ -22,8 +22,12 @@ import { Text } from './Text';
 /** Longer than the sheet's closing spring. */
 const RELEASE_AFTER_CLOSE_MS = 800;
 
-/** Whether this platform blocks screenshots of a SecureSheet; browsers can't, the computer deck's window can. */
-export const CAN_BLOCK_SCREEN_CAPTURE = Platform.OS !== 'web' || deckBridge !== null;
+/**
+ * Whether this platform blocks screenshots of a SecureSheet. Browsers can't, and neither can the
+ * computer deck on Linux (no window has such a control there); the deck's window can on macOS
+ * and Windows.
+ */
+export const CAN_BLOCK_SCREEN_CAPTURE = Platform.OS !== 'web' || (deckBridge !== null && deckBridge.platform !== 'linux');
 
 export const CAPTURE_FAILED_TEXT = "AuthDeck couldn't hide this screen from screenshots and screen recording.";
 
