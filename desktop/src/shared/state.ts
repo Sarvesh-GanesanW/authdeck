@@ -131,6 +131,8 @@ export interface DesktopApi {
   chooseCliPath(anchor: AnchorRect): void;
   /** Opens the computer deck window (pairing it first if it isn't paired yet). */
   openDeck(): void;
+  /** Reset deck: asks, then forgets the computer deck's storage and unpairs it. */
+  resetDeck(): void;
 }
 
 export const IPC = {
@@ -148,6 +150,7 @@ export const IPC = {
   endAllGrants: 'authdeck:end-all-grants',
   chooseCliPath: 'authdeck:choose-cli-path',
   openDeck: 'authdeck:open-deck',
+  resetDeck: 'authdeck:reset-deck',
 } as const;
 
 /** The computer deck pairs as form 'computer', and nothing else does. */

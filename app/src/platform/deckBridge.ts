@@ -281,6 +281,12 @@ export type DeckBridgeErrorCode =
   | 'no-keyring'
   | 'storage-failed';
 
+/**
+ * What the deck shows when a call rejects with 'storage-failed': the way out when its sealed
+ * storage can't be read (the main process refuses everything rather than guess).
+ */
+export const DECK_STORAGE_DAMAGED_MESSAGE = "This deck's storage on this computer is damaged. Reset it from AuthDeck Agent: the deck's row → Reset deck.";
+
 /** What a bridge call rejects with, after the trip through IPC (an Error with `code`). */
 export interface DeckBridgeError {
   code: DeckBridgeErrorCode;

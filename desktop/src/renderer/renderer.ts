@@ -165,6 +165,16 @@ function deviceState(device: DeviceView): HTMLElement {
   return h('span', { class: 'device-state', attrs: { title: seen.full } }, [lamp, seen.short]);
 }
 
+/** On the computer deck's row: the way out when its storage on this computer is damaged. */
+function resetDeckButton(): HTMLElement {
+  return button([icon('refresh')], {
+    class: 'sq small quiet',
+    focusKey: 'reset-deck',
+    attrs: { 'aria-label': 'Reset deck', title: 'Reset deck' },
+    onClick: () => api.resetDeck(),
+  });
+}
+
 function deviceCard(device: DeviceView): HTMLElement {
   const state = deviceState(device);
   return raised(
@@ -174,6 +184,7 @@ function deviceCard(device: DeviceView): HTMLElement {
         h('span', { class: 'device-name', attrs: { title: device.deviceName } }, [device.deviceName]),
         state,
       ]),
+      ...(isComputerDeck(device) ? [resetDeckButton()] : []),
       button([icon('unlink')], {
         class: 'sq small quiet',
         focusKey: `unpair-${device.deviceId}`,

@@ -8,6 +8,8 @@ import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
+import { agentForUnpairing, resetDeck, unpairComputerDecks } from './deckReset.ts';
+import { clearDeckBrowserStorage } from './deckSession.ts';
 import { DeckLock, type TouchId } from './deckLock.ts';
 import { DeckRecordFile } from './deckRecord.ts';
 import { DeckWindow } from './deckWindow.ts';
@@ -37,6 +39,8 @@ export interface DeckSystem {
   clipboard: TextClipboard;
   /** Asks "Pair this deck with AuthDeck Agent again?" in a dialog on `parent`; true on Pair again. */
   confirmPairAgain: (parent: BrowserWindow | null) => Promise<boolean>;
+  /** Clears the deck window's browser storage. */
+  clearBrowserStorage: () => Promise<void>;
 }
 
 const PAIR_AGAIN_BUTTONS = ['Pair again', 'Cancel'];
@@ -111,6 +115,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
       notification.show();
     },
     confirmPairAgain: confirmPairAgainDialog,
+    clearBrowserStorage: clearDeckBrowserStorage,
   };
 }
 
@@ -121,9 +126,10 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
  */
 export class ComputerDeck {
   readonly window: DeckWindow;
-  private readonly secrets: DeckSecretStore;
-  private readonly files: DeckPrivateFiles;
-  private readonly lock: DeckLock;
+  // Replaced by a reset, so nothing of the old storage stays in memory.
+  private secrets!: DeckSecretStore;
+  private files!: DeckPrivateFiles;
+  private lock!: DeckLock;
   private readonly tickets: DeckPairingTickets;
   private readonly clipboard: ClipboardSecrets;
   private readonly system: DeckSystem;
@@ -134,15 +140,7 @@ export class ComputerDeck {
     this.options = options;
     const system = options.system ?? electronSystem(options.platform);
     this.system = system;
-    const dir = path.join(options.home, DECK_DIR_NAME);
-    const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, system.sealer);
-    this.lock = new DeckLock({ file: record.lock, touchId: system.touchId, cost: SCRYPT_COST });
-    this.secrets = new DeckSecretStore({
-      file: record.secrets,
-      protection: system.protection,
-      isLocked: () => this.lock.isLocked(),
-    });
-    this.files = new DeckPrivateFiles(path.join(dir, 'files'));
+    this.openStorage();
     this.clipboard = new ClipboardSecrets({ clipboard: system.clipboard });
     this.tickets = new DeckPairingTickets({
       agent: () => options.agentHost.running,
@@ -161,6 +159,35 @@ export class ComputerDeck {
       isQuitting: options.isQuitting,
       onShownOrHidden: options.onShownOrHidden,
       notify: system.notify,
+    });
+  }
+
+  /** `<home>/deck`: the sealed record and files/. */
+  private get dir(): string {
+    return path.join(this.options.home, DECK_DIR_NAME);
+  }
+
+  private openStorage(): void {
+    const record = new DeckRecordFile({ record: path.join(this.dir, 'secrets.bin'), legacyLock: path.join(this.dir, 'lock.bin') }, this.system.sealer);
+    const lock = new DeckLock({ file: record.lock, touchId: this.system.touchId, cost: SCRYPT_COST });
+    this.lock = lock;
+    this.secrets = new DeckSecretStore({ file: record.secrets, protection: this.system.protection, isLocked: () => lock.isLocked() });
+    this.files = new DeckPrivateFiles(path.join(this.dir, 'files'));
+  }
+
+  /**
+   * Reset deck (the deck's row in the agent window): on the person's go-ahead (`confirm`), forgets
+   * the deck's storage and browser storage and unpairs it. Resolves false when they cancelled.
+   */
+  reset(confirm: () => Promise<boolean>): Promise<boolean> {
+    return resetDeck({
+      confirm,
+      checkCanUnpair: () => void agentForUnpairing(this.options.agentHost.running),
+      closeWindow: () => this.window.destroy(),
+      deckDir: this.dir,
+      clearBrowserStorage: () => this.system.clearBrowserStorage(),
+      reopenStorage: () => this.openStorage(),
+      unpairDeck: () => unpairComputerDecks(agentForUnpairing(this.options.agentHost.running), this.options.agentHost.config().devices),
     });
   }
 
@@ -183,8 +210,20 @@ export class ComputerDeck {
         pairingDone: () => this.tickets.done(),
         askToPairAgain: () => this.tickets.armIfConfirmed(() => this.system.confirmPairAgain(this.window.browserWindow)),
       },
-      secrets: this.secrets,
-      files: this.files,
+      // Through `this`, so calls after a reset reach the new storage.
+      secrets: {
+        protection: () => this.secrets.protection(),
+        get: (name) => this.secrets.get(name),
+        set: (name, value) => this.secrets.set(name, value),
+        delete: (name) => this.secrets.delete(name),
+      },
+      files: {
+        readText: (filePath) => this.files.readText(filePath),
+        writeText: (filePath, text, options) => this.files.writeText(filePath, text, options),
+        list: (folder) => this.files.list(folder),
+        remove: (filePath) => this.files.remove(filePath),
+        removeFolder: (folder) => this.files.removeFolder(folder),
+      },
       lock: {
         state: () => this.lock.state(),
         confirm: (input) => this.lock.confirm(input),

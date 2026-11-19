@@ -18,6 +18,11 @@ function askWhereToSave(item: DownloadItem): void {
   item.setSaveDialogOptions({ title: 'Save Deck Backup', defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
 }
 
+/** Forgets everything the deck page kept in its browser storage (pages, settings, keys). */
+export function clearDeckBrowserStorage(): Promise<void> {
+  return session.fromPartition(DECK_PARTITION).clearStorageData();
+}
+
 /** Sets the deck session up once: its files, its permissions and its downloads. */
 export function deckSession(exportRoot: string, agentPort: () => number): Session {
   const deck = session.fromPartition(DECK_PARTITION);
