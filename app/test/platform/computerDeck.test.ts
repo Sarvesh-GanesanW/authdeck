@@ -116,14 +116,23 @@ describe('app lock in the deck', () => {
     bridge.lockState = { ...bridge.lockState, touchId: false, passcodeSet: true };
     await assert.rejects(secrets.confirmOwner('Unlock AuthDeck'), { message: deck.DECK_PASSCODE_NEEDED });
     const asked: string[] = [];
-    const remove = deck.setDeckPasscodePrompt(async (reason) => {
+    const said: (string | null)[] = [];
+    const remove = deck.setDeckPasscodePrompt(async (reason, check) => {
       asked.push(reason);
-      return '271828';
+      // A wrong try is said in the sheet, which stays open for the next one.
+      said.push(await check('000000'));
+      said.push(await check('271828'));
+      return true;
     });
+    bridge.confirmAnswers = [{ ok: false, failure: 'wrong-passcode' }];
     try {
       await secrets.confirmOwner('Unlock AuthDeck');
       assert.deepEqual(asked, ['Unlock AuthDeck']);
-      assert.deepEqual(bridge.confirmCalls, [{ reason: 'Unlock AuthDeck', passcode: '271828' }]);
+      assert.deepEqual(said, ["That passcode didn't match. Try again.", null]);
+      assert.deepEqual(bridge.confirmCalls, [
+        { reason: 'Unlock AuthDeck', passcode: '000000' },
+        { reason: 'Unlock AuthDeck', passcode: '271828' },
+      ]);
     } finally {
       remove();
     }
@@ -137,7 +146,7 @@ describe('app lock in the deck', () => {
 
   it('says why an unlock failed', async () => {
     bridge.lockState = { ...bridge.lockState, touchId: false, passcodeSet: true };
-    const remove = deck.setDeckPasscodePrompt(async () => null);
+    const remove = deck.setDeckPasscodePrompt(async () => false);
     try {
       await assert.rejects(secrets.confirmOwner('Unlock AuthDeck'), { message: 'Unlock was cancelled.' });
       assert.equal(bridge.confirmCalls.length, 0, 'a cancelled sheet sends nothing');

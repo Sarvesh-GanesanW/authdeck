@@ -952,20 +952,22 @@ these differences:
   `WHEN_UNLOCKED_THIS_DEVICE_ONLY` items have no counterpart.
 - **No keyring, no vault.** On Linux without one of those keyrings, the deck refuses to make or
   restore a vault: "This computer has no keyring for AuthDeck to keep keys in. Install and unlock
-  GNOME Keyring or KWallet, then try again." Final wording TBD (slice A2).
+  GNOME Keyring or KWallet, then try again." Env sets are refused the same way.
 - **Its copy of the vault** is in `<AUTHDECK_HOME>/deck/files/` (folder 0700, files 0600), with the
   same two-slot manifest as on a phone. Writes there are fsynced.
 - **App lock** is Touch ID on a Mac that has it, otherwise a passcode for the deck (6 to 128
   characters, scrypt, a pause after 5 wrong tries that survives restarts). Windows Hello is not
   offered yet. Unlike a phone's, the gate is in AuthDeck Agent's main process: while the deck is
   locked, it hands the deck no secret but the link key. The unlock ends when the computer sleeps,
-  and on macOS and Windows when the screen locks. When the vault locks itself while you use the
-  computer is TBD (slice A1/A2).
+  and on macOS and Windows when the screen locks. The vault locks itself after 5 minutes without
+  use in the deck, after 1 minute while the deck window is hidden or minimized, and at once when
+  the computer locks or sleeps; locking it ends the main process's unlock too.
 - **Secure sheets.** While a `SecureSheet` is open, the deck window is hidden from screenshots and
   screen sharing (`setContentProtection`) on macOS and Windows. Linux has no such control.
 - **Typing a code** goes through the same "type text" action with `secret: true`. The agent first
   brings back the app you were in. On Wayland it can't, so the deck copies the code to the
-  clipboard instead. How long the copied code stays on the clipboard is TBD (slice A2).
+  clipboard instead (`clipboard.writeSecret` in the main process) and says "Copied. Paste it into
+  the field." The code is cleared after 30 seconds if it's still there.
 - **No camera.** Add accounts by pasting an `otpauth://` link or typing the key.
 - **Threat model.** Everything the deck holds is on the computer it types into, so a laptop stolen
   while unlocked, or malware running as you, can get at the vault's keys and every secret in it.

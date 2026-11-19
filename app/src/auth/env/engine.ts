@@ -89,6 +89,7 @@ import type { DeviceKeys } from '../../vault/crypto';
 import { checkVariable, parseDotenv } from './dotenv';
 import type { EnvComputer, EnvHost, EnvLocation, EnvRecoveryPublic, EnvSetAside, StoredEnvSet, StoredOwnRequest } from './host';
 import { OwnJoins } from './ownJoin';
+import { StorageRefusal } from '../../platform/storageRefusal';
 import { badWrapsProblem as problemViewForBadWraps, memberViews, outsideSetView, problemView, setFilePath, setView, variableViews } from './views';
 import {
   JOIN_REQUEST_GONE,
@@ -204,6 +205,7 @@ function wipe(keys: Record<number, Uint8Array>): void {
 
 export class EnvEngine implements EnvActions {
   private loaded = false;
+  private reading: Promise<void> | null = null;
   private memberId: string | null = null;
   private ownRequests: StoredOwnRequest[] = [];
   private personName: string | null = null;
@@ -263,8 +265,22 @@ export class EnvEngine implements EnvActions {
 
   // --- Lifecycle ----------------------------------------------------------------------------
 
-  /** Reads the stored copies. Call once before anything else. */
+  /**
+   * Reads the stored copies. Call once before anything else. Where the device's store refuses
+   * while it is locked (the computer deck with app lock on), it stays unloaded and loads again
+   * when the vault opens (vaultChanged).
+   */
   async load(): Promise<void> {
+    try {
+      await this.readStored();
+    } catch (err) {
+      if (err instanceof StorageRefusal) return;
+      throw err;
+    }
+  }
+
+  private async readStored(): Promise<void> {
+    if (this.loaded) return;
     const prefs = await this.host.store.loadPrefs();
     this.memberId = prefs.memberId;
     this.ownRequests = prefs.ownRequests;
@@ -281,6 +297,11 @@ export class EnvEngine implements EnvActions {
   /** Follows the vault's lock: env keys open with it and are dropped when it locks. */
   async vaultChanged(): Promise<void> {
     if (this.host.vault.status() === 'open') {
+      // The store refused at startup while locked: the unlock that opened the vault lets it read.
+      this.reading ??= this.readStored().finally(() => {
+        this.reading = null;
+      });
+      await this.reading;
       this.opening ??= this.openKeys().finally(() => {
         this.opening = null;
       });

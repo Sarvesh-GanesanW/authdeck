@@ -17,11 +17,13 @@ import { useManualStep } from './ManualStep';
 import { useScanStep } from './ScanStep';
 import { useSurfaceVisible } from '../../auth/surfaceVisibility';
 import { pausedNote, unheardNote } from './addFlow';
+import { deckBridge } from '../../platform/device';
 
 type Way = 'scan' | 'manual' | 'import';
 
 const WAYS: Record<Way, { title: string; button: string; icon: GlyphName }> = {
-  scan: { title: 'Add account', button: 'Scan a QR code', icon: 'qr-code' },
+  // The computer deck has no camera: this way takes the pasted setup link.
+  scan: { title: 'Add account', button: deckBridge ? 'Paste the link' : 'Scan a QR code', icon: deckBridge ? 'clipboard' : 'qr-code' },
   manual: { title: 'Type the key', button: 'Type the key', icon: 'keyboard' },
   import: { title: 'Import accounts', button: 'Import', icon: 'download' },
 };

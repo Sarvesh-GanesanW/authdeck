@@ -135,10 +135,12 @@ function filesOver(bridge: DeckBridge): PrivateFiles {
 
 /**
  * Where the deck asks for its passcode when the engine needs the owner and Touch ID can't prompt:
- * the deck's passcode sheet registers itself here. It resolves with what was typed, or null when
- * the person cancelled.
+ * the deck's passcode sheet registers itself here. The sheet sends what is typed through `check`,
+ * which answers null when it passed or the failure in plain words (a wrong passcode, the pause
+ * after wrong tries), so the sheet can say so and stay open. It resolves true once a check passed,
+ * or false when the person cancelled.
  */
-export type DeckPasscodePrompt = (reason: string) => Promise<string | null>;
+export type DeckPasscodePrompt = (reason: string, check: (passcode: string) => Promise<string | null>) => Promise<boolean>;
 
 let passcodePrompt: DeckPasscodePrompt | null = null;
 
@@ -147,6 +149,19 @@ export function setDeckPasscodePrompt(prompt: DeckPasscodePrompt | null): () => 
   passcodePrompt = prompt;
   return () => {
     if (passcodePrompt === prompt) passcodePrompt = null;
+  };
+}
+
+/** The deck's passcode sheet in "set" mode: resolves true once a passcode was saved. */
+export type DeckPasscodeSetup = () => Promise<boolean>;
+
+let passcodeSetup: DeckPasscodeSetup | null = null;
+
+/** Registers the sheet that sets a passcode (or null to remove it); returns the removal. */
+export function setDeckPasscodeSetup(setup: DeckPasscodeSetup | null): () => void {
+  passcodeSetup = setup;
+  return () => {
+    if (passcodeSetup === setup) passcodeSetup = null;
   };
 }
 
@@ -183,14 +198,14 @@ async function lockCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+const APP_LOCK_FAILED = "App lock couldn't be changed on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
+const APP_LOCK_NEEDS_UNLOCK = 'Unlock the deck first, then turn app lock off.';
+
 function ownerOver(bridge: DeckBridge, now: () => number): OwnerCheck {
-  /** The passcode to send: the one given, none when Touch ID prompts, else what the sheet collects. */
-  async function passcodeFor(reason: string, given: string | undefined, touchId: boolean): Promise<string | undefined> {
-    if (given !== undefined || touchId) return given;
-    if (!passcodePrompt) throw new Error(DECK_PASSCODE_NEEDED);
-    const typed = await passcodePrompt(reason);
-    if (typed === null) throw new Error(UNLOCK_CANCELLED);
-    return typed;
+  /** One check of a typed passcode: null when it passed, else why not in plain words. */
+  async function checkPasscode(reason: string, passcode: string): Promise<string | null> {
+    const result = await lockCall(() => bridge.lock.confirm({ reason, passcode }));
+    return result.ok ? null : lockFailureWords(result, now());
   }
 
   return {
@@ -205,9 +220,16 @@ function ownerOver(bridge: DeckBridge, now: () => number): OwnerCheck {
     async confirmOwner(reason, passcode) {
       const state = await lockCall(() => bridge.lock.state());
       if (!state.touchId && !state.passcodeSet) throw new Error(DECK_NO_LOCK);
-      const typed = await passcodeFor(reason, passcode, state.touchId);
-      const result = await lockCall(() => bridge.lock.confirm(typed === undefined ? { reason } : { reason, passcode: typed }));
-      if (!result.ok) throw new Error(lockFailureWords(result, now()));
+      // Touch ID, or a passcode the caller already has: one check here.
+      if (passcode !== undefined || state.touchId) {
+        const result = await lockCall(() => bridge.lock.confirm(passcode === undefined ? { reason } : { reason, passcode }));
+        if (!result.ok) throw new Error(lockFailureWords(result, now()));
+        return;
+      }
+      // The passcode sheet checks each try itself, so a wrong one is said there and it stays open.
+      if (!passcodePrompt) throw new Error(DECK_PASSCODE_NEEDED);
+      const passed = await passcodePrompt(reason, (typed) => checkPasscode(reason, typed));
+      if (!passed) throw new Error(UNLOCK_CANCELLED);
     },
     async needsPasscodeEntry() {
       try {
@@ -216,6 +238,20 @@ function ownerOver(bridge: DeckBridge, now: () => number): OwnerCheck {
         return true;
       }
     },
+    async applyAppLock(on) {
+      const state = await lockCall(() => bridge.lock.state());
+      if (state.enabled === on) return;
+      const result = await lockCall(() => bridge.lock.setEnabled(on));
+      if (result.ok) return;
+      // Turning it off needs an unlock the main process still counts; it may have ended (sleep).
+      throw new Error(!on && result.failure !== 'unavailable' ? APP_LOCK_NEEDS_UNLOCK : APP_LOCK_FAILED);
+    },
+    async offerLockSetup() {
+      const state = await lockCall(() => bridge.lock.state());
+      if (state.touchId || state.passcodeSet) return false;
+      return passcodeSetup ? passcodeSetup() : false;
+    },
+    forgetUnlock: () => lockCall(() => bridge.lock.relock()),
   };
 }
 
@@ -227,6 +263,7 @@ export function computerDeckPlatform(bridge: DeckBridge, now: () => number = Dat
     files: filesOver(bridge),
     owner: ownerOver(bridge, now),
     attention: { request: (attention) => bridge.window.requestAttention(attention) },
-    identity: { deviceName: () => `${bridge.computerName} (computer deck)`, deviceForm: () => 'computer' },
+    secretClipboard: { copySecret: (text, clearAfterMs) => bridge.clipboard.writeSecret(text, clearAfterMs) },
+    identity: { deviceName: () => `${bridge.computerName} (computer deck)`, deviceForm: () => 'computer', lockPlatform: () => bridge.platform },
   };
 }

@@ -7,6 +7,7 @@
 import { Platform } from 'react-native';
 
 import { type AppRuntime, type DevicePlatform, appRuntime, deckBridgeIn } from './adapters';
+import type { DeckBridge } from './deckBridge';
 import { browserPlatform } from './browser';
 import { computerDeckPlatform } from './computerDeck';
 import { nativePlatform } from './native';
@@ -25,3 +26,9 @@ export function platformFor(runtime: AppRuntime, globals: object): DevicePlatfor
 }
 
 export const device: DevicePlatform = platformFor(appRuntime(Platform.OS, globalThis), globalThis);
+
+/**
+ * The deck's bridge, for the screens only the computer deck has (its pairing, passcode sheet,
+ * auto-lock and window); null on a phone and in a plain browser. The engine uses `device`.
+ */
+export const deckBridge: DeckBridge | null = device.runtime === 'computer-deck' ? deckBridgeIn(globalThis) : null;

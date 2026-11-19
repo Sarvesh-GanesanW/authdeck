@@ -118,3 +118,23 @@ export function withCaptureTestModes(api: CaptureApi, modes: CaptureTestModes): 
   return api;
 }
 
+
+/**
+ * The computer deck's capture block: one switch for the window (BrowserWindow
+ * setContentProtection), held while any secure sheet is open. Linux has no such control and the
+ * bridge answers false there; the sheet then shows as in a browser, claiming nothing. A failed
+ * call rejects, so the sheet asks before showing its secret.
+ */
+export function windowCaptureApi(protectContent: (on: boolean) => Promise<boolean>): CaptureApi {
+  const holders = new Set<string>();
+  return {
+    async prevent(key) {
+      holders.add(key);
+      if (holders.size === 1) await protectContent(true);
+    },
+    async allow(key) {
+      if (!holders.delete(key) || holders.size > 0) return;
+      await protectContent(false);
+    },
+  };
+}

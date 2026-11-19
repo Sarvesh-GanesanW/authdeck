@@ -4,7 +4,8 @@
  * deletes the request file). One of the person's own devices asks live: Answer, compare the 6-digit code on both screens, then Approve,
  * before the request runs out. Approving signs a new member list, so the vault must be open.
  */
-import { Platform, View } from 'react-native';
+import { device } from '../../platform/device';
+import { View } from 'react-native';
 import { useEffect, useState } from 'react';
 
 import type { EnvJoinRequestView } from '../../auth/envContract';
@@ -111,7 +112,7 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
         lines={[{ text: ownDevice ? 'Your other device · would join as a member' : 'Would join as a member' }]}
       />
       {locked ? (
-        <Notice tone="info" icon="lock">{`The vault is locked. Unlock with ${deviceUnlockWords(Platform.OS)} to approve; Decline works without it.`}</Notice>
+        <Notice tone="info" icon="lock">{`The vault is locked. Unlock with ${deviceUnlockWords(device.identity.lockPlatform())} to approve; Decline works without it.`}</Notice>
       ) : (
         <>
           <Text>{model.compare}</Text>

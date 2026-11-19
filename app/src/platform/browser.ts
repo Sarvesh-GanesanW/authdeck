@@ -31,7 +31,11 @@ export const browserPlatform: DevicePlatform = {
       throw new Error("A browser can't confirm it's you. Use the AuthDeck app on a phone, or the deck in AuthDeck Agent.");
     },
     needsPasscodeEntry: async () => false,
+    applyAppLock: async () => undefined,
+    offerLockSetup: async () => false,
+    forgetUnlock: async () => undefined,
   },
   attention: { request: async () => undefined },
-  identity: { deviceName: () => 'AuthDeck in a browser', deviceForm: () => undefined },
+  secretClipboard: null,
+  identity: { deviceName: () => 'AuthDeck in a browser', deviceForm: () => undefined, lockPlatform: () => 'web' },
 };

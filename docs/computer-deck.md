@@ -69,9 +69,10 @@ Per system:
 - **Windows:** works for apps that don't run as administrator, the same limit as keys from a phone.
 - **Linux X11:** works with `xdotool`, which shortcut and typing keys already need.
 - **Linux Wayland:** no app may move focus there, so the deck can't return to the app you were in.
-  A 2FA key copies the code instead, and you paste it into the field. A shortcut or text key says
-  "On Wayland, keys pressed in the deck can't reach the app you were in. Use them from a phone, or
-  switch to an X11 session." The wording of the copy message is TBD (slice A2).
+  A 2FA key copies the code instead and says "Copied. Paste it into the field."; AuthDeck clears
+  the code from the clipboard after 30 seconds if it's still there. The same happens on X11
+  without `xdotool`. A shortcut or text key says "On Wayland, keys pressed in the deck can't reach
+  the app you were in. Use them from a phone, or switch to an X11 session."
 
 ## 2FA codes on the computer
 
@@ -84,10 +85,12 @@ follows it:
 - **Your vault is on a phone:** the deck can take it over with your recovery phrase, as a new
   phone would. That removes the phone from the vault. Before anything is sent, the deck says so:
 
-  > Restoring here moves your codes to this computer. Your phone (<phone name>) stops showing them
-  > and can't get them back without your recovery phrase. A vault lives on one device at a time.
+  > **Move your codes to this computer?** Restoring here moves your codes to this computer. The
+  > phone or tablet they are on now stops showing them, and can't get them back without your
+  > recovery phrase. A vault lives on one device at a time.
 
-  The final wording is TBD (slice A2).
+  The deck can't name the phone: until the phrase opens the vault, the device names in it are
+  encrypted. **Move them here** goes on to the phrase; **Cancel** leaves everything as it is.
 - **Your vault is on this computer and you get a phone later:** restore on the phone with the
   phrase. That moves the codes to the phone in the same way.
 
@@ -117,21 +120,37 @@ read the file unchanged.
 With app lock on, AuthDeck Agent itself refuses to hand the deck any secret except its link key
 until you unlock, so a locked deck can't show or type a code. The unlock ends when the computer
 sleeps, and on macOS and Windows when the screen locks. On Linux, Electron doesn't report a
-locked screen, so only sleep ends it there. How long the deck stays unlocked while you use the
-computer is TBD (slice A1/A2).
+locked screen, so only sleep ends it there.
+
+The deck locks after 5 minutes without use (no click, key or scroll in the deck), after 1 minute
+while its window is hidden or minimized, and at once when the computer locks or sleeps. Locking
+the vault also ends the unlock in AuthDeck Agent, so env set keys are withheld again too. The
+vault's "Lock after" choice from a phone isn't offered in the deck; Settings shows this rule
+instead.
+
+With no Touch ID and no passcode yet, an unlock or the App lock switch opens the sheet that sets a
+deck passcode first. The deck never asks you to set a screen lock in the system settings.
 
 ## The notice
 
 The first time you set up 2FA or env sets in the deck, it shows this once. Settings keeps it under
 "About keys on this computer":
 
-> On this computer, your 2FA keys and env set keys are kept by the computer's own key store
-> (Keychain on a Mac, Windows' data protection, or your Linux keyring). Anyone who can sign in as
-> you on this computer, or a program running as you, may be able to get at them. On Windows and
-> Linux, any program running as you can ask for them without a prompt. A phone keeps them apart
-> from the computer; a computer deck can't. Keep this computer locked and free of malware.
+> **Keys and secrets are on this computer**
+>
+> Your 2FA keys and env set keys are kept by this Mac's Keychain. Anyone who can sign in as you on
+> this computer can get at them. Another program gets a Keychain prompt before it can read them,
+> but one allowed to control your Mac can still reach them.
+>
+> A phone keeps them apart from the computer they protect; a computer deck can't. If you have a
+> phone, it is the safer place for them.
+>
+> Keep this computer locked when you step away, and free of malware.
 
-The final wording is TBD (slice A2).
+On Windows the store is "Windows' data protection" and on Linux "your keyring (GNOME Keyring or
+KWallet)", and the second sentence reads "Any program running as you can read them without a
+prompt." The first time, the buttons are **Cancel** and **I understand**; Cancel stops the
+setup.
 
 On Linux without a keyring, the deck refuses to set up 2FA or env sets: "This computer has no
 keyring for AuthDeck to keep keys in. Install and unlock GNOME Keyring or KWallet, then try again."
@@ -231,10 +250,12 @@ AuthDeck Agent (Electron main process)
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
 | Automatic pairing | deck pairing view | `deck:agent.pairingTicket`, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |
 | Deck keys | deck | agent `run`; focus return first for shortcut and text steps |
-| 2FA key | deck | vault unlock, then `run` text with `secret: true`; on Wayland a copy instead |
+| 2FA key | deck | vault unlock, then `run` text with `secret: true`; where focus can't return (`FocusInfo.supported` false, or the agent answers `unsupported`), `deck:clipboard.writeSecret` with a 30-second clear |
 | Unlock with Touch ID or passcode | vault and env sheets | `deck:lock.confirm` |
 | App lock switch, passcode | deck settings | `deck:lock.setEnabled`, `deck:lock.setPasscode` |
-| Relock | main process | `powerMonitor` `lock-screen` and `suspend`, then `deck:event.relocked` |
+| Relock | main process | `powerMonitor` `lock-screen` and `suspend`, then `deck:event.relocked`; the deck locks the vault |
+| Auto-lock | deck | 5 minutes without use, 1 minute hidden (page visibility and `deck:event.visibility`), then the vault locks and calls `deck:lock.relock` |
+| Notice, no-keyring refusal, passcode before setup | deck vault intro, env create and join | `deck:secrets.protection`, `deck:lock.state`, the passcode sheet |
 | Make or restore a vault | deck vault screens | the app's vault engine over `deck:secrets.*` and `deck:files.*` |
 | Recovery phrase screen | deck | `deck:window.protectContent`, which calls `BrowserWindow.setContentProtection` |
 | No keyring refusal | deck vault and env setup | `deck:secrets.protection` (`safeStorage.getSelectedStorageBackend()`) |

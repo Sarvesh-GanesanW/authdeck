@@ -106,6 +106,10 @@ const nativeOwner: OwnerCheck = {
   },
   // The system prompt asks for the device passcode itself.
   needsPasscodeEntry: async () => false,
+  // App lock on a phone is the prompt alone: the Keychain or Keystore has no gate to keep in step.
+  applyAppLock: async () => undefined,
+  offerLockSetup: async () => false,
+  forgetUnlock: async () => undefined,
 };
 
 export const nativePlatform: DevicePlatform = {
@@ -115,6 +119,7 @@ export const nativePlatform: DevicePlatform = {
   owner: nativeOwner,
   // The app is in front whenever it acts on a phone.
   attention: { request: async () => undefined },
+  secretClipboard: null,
   identity: {
     deviceName: () => Device.deviceName ?? Device.modelName ?? 'AuthDeck tablet',
     deviceForm: () => {
@@ -122,5 +127,6 @@ export const nativePlatform: DevicePlatform = {
       if (Device.deviceType === Device.DeviceType.TABLET) return 'tablet';
       return undefined;
     },
+    lockPlatform: () => Platform.OS,
   },
 };

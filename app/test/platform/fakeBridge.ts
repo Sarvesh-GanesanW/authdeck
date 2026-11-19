@@ -18,6 +18,7 @@ import {
   MAX_DECK_WRITE_BYTES,
   UNLOCKED_DECK_SECRETS,
   deckBridgeErrorMessage,
+  deckClipboardSecretProblem,
   deckFilePathProblem,
   isDeckSecretName,
   isLockedDeckSecret,
@@ -41,6 +42,10 @@ export class FakeDeckBridge implements DeckBridge {
   confirmAnswers: DeckLockResult[] = [];
   readonly confirmCalls: { reason: string; passcode?: string }[] = [];
   readonly attention: DeckAttention[] = [];
+  /** Codes copied through the bridge, with when the main process would clear them. */
+  readonly copied: { text: string; clearAfterMs: number }[] = [];
+  readonly protectCalls: boolean[] = [];
+  protectContentWorks = true;
 
   private checkSecret(name: string): void {
     if (!isDeckSecretName(name)) fail('bad-name', 'That secret name is not allowed.');
@@ -127,8 +132,19 @@ export class FakeDeckBridge implements DeckBridge {
     requestAttention: async (attention: DeckAttention) => {
       this.attention.push(attention);
     },
-    protectContent: async () => true,
+    protectContent: async (on: boolean) => {
+      this.protectCalls.push(on);
+      return this.protectContentWorks;
+    },
     isVisible: async () => true,
     onVisibilityChanged: () => () => undefined,
+  };
+
+  readonly clipboard = {
+    writeSecret: async (text: string, clearAfterMs: number) => {
+      const problem = deckClipboardSecretProblem(text, clearAfterMs);
+      if (problem) fail('bad-value', problem);
+      this.copied.push({ text, clearAfterMs });
+    },
   };
 }

@@ -16,6 +16,7 @@ import * as Crypto from 'expo-crypto';
 import { generateLinkKey, linkKeyFromSecret, type LinkKeyPair } from '../link/keys';
 import { device } from '../platform/device';
 import { StorageRefusal } from '../platform/storageRefusal';
+import { storageWordsFor } from '../platform/storageWords';
 import { fromBase64Url, toBase64Url, type RandomBytes } from '../vault/bytes';
 
 const LINK_KEY_NAME = 'authdeck_link_v1';
@@ -28,10 +29,9 @@ export const KEY_IN_BROWSER_NOTICE =
 
 export const linkRandom: RandomBytes = (length) => Crypto.getRandomBytes(length);
 
-export const LINK_KEY_READ_FAILED =
-  "AuthDeck couldn't read this device's link key from secure storage, so it can't talk to your computer. Unlock the device, close and reopen AuthDeck, then try again.";
-export const LINK_KEY_WRITE_FAILED =
-  "AuthDeck couldn't save this device's link key to secure storage, so it can't pair yet. Unlock the device, close and reopen AuthDeck, then try again.";
+const words = storageWordsFor(device.runtime);
+export const LINK_KEY_READ_FAILED = `AuthDeck couldn't read this device's link key from ${words.store}, so it can't talk to your computer. ${words.reopen}`;
+export const LINK_KEY_WRITE_FAILED = `AuthDeck couldn't save this device's link key to ${words.store}, so it can't pair yet. ${words.reopen}`;
 
 /** A storage call whose native failure becomes a plain message; the raw text goes to the log only. */
 async function guarded<T>(call: () => Promise<T>, message: string): Promise<T> {

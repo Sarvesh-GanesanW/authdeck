@@ -25,6 +25,7 @@ import { isId, isPlainObject } from '../../vault/entry';
 import { ENV_KEY_WORD_COUNT } from '../../envcore/types';
 import { device } from '../../platform/device';
 import { StorageRefusal } from '../../platform/storageRefusal';
+import { storageWordsFor } from '../../platform/storageWords';
 import type { EnvPrefs, EnvSetAside, EnvStore, StoredEnvSet, StoredOwnRequest } from './host';
 
 const ROOT = 'authdeck-env-v1';
@@ -38,8 +39,8 @@ const keysName = (setId: string) => `authdeck_env_keys_${checkedId(setId)}`;
 const anchorName = (setId: string) => `authdeck_env_trust_${checkedId(setId)}`;
 const pinName = (setId: string) => `authdeck_env_pin_${checkedId(setId)}`;
 
-const SECURE_FAILED =
-  "AuthDeck couldn't use this device's secure storage for env sets. Unlock the device, close and reopen AuthDeck, then try again.";
+const storageWords = storageWordsFor(device.runtime);
+const SECURE_FAILED = `AuthDeck couldn't use ${storageWords.store} for env sets. ${storageWords.reopen}`;
 const DAMAGED_IDENTITY = "This device's env set keys in secure storage are damaged. Ask the set's owner to add this device again.";
 
 export const EMPTY_ENV_PREFS: EnvPrefs = { memberId: null, ownRequests: [], personName: null };

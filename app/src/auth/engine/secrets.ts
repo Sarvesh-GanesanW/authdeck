@@ -10,6 +10,7 @@ import { isHash, isId, MAX_IDENTITIES } from '../../vault/entry';
 import type { RememberedHeads } from '../../vault/rollback';
 import { device } from '../../platform/device';
 import { StorageRefusal } from '../../platform/storageRefusal';
+import { storageWordsFor } from '../../platform/storageWords';
 import { canAuthenticate, type DeviceAuth } from './appLock';
 import type { OwnHead } from './sync';
 
@@ -19,10 +20,9 @@ const headsName = (vaultId: string) => `authdeck_heads_${vaultId}`;
 const highestEpochName = (vaultId: string) => `authdeck_epoch_${vaultId}`;
 const ownHeadName = (vaultId: string) => `authdeck_own_head_${vaultId}`;
 
-export const SECURE_READ_FAILED =
-  "AuthDeck couldn't read its keys from this device's secure storage. Unlock the device, close and reopen AuthDeck, then try again. If it keeps happening, restore the vault with your recovery phrase.";
-export const SECURE_WRITE_FAILED =
-  "AuthDeck couldn't save to this device's secure storage, so nothing was changed. Unlock the device, close and reopen AuthDeck, then try again.";
+const words = storageWordsFor(device.runtime);
+export const SECURE_READ_FAILED = `AuthDeck couldn't read its keys from ${words.store}. ${words.reopen} If it keeps happening, restore the vault with your recovery phrase.`;
+export const SECURE_WRITE_FAILED = `AuthDeck couldn't save to ${words.store}, so nothing was changed. ${words.reopen}`;
 
 /**
  * A secure-storage call whose native failure ("Calling the 'getValueWithKeyAsync' function has

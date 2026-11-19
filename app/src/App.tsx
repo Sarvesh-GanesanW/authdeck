@@ -19,6 +19,9 @@ import { parsePairLink } from './net/discovery';
 import { computerLink } from './net/linkState';
 import { DeckScreen } from './screens/deck/DeckScreen';
 import { PairScreen } from './screens/pair/PairScreen';
+import { DeckHost } from './screens/computerDeck/DeckHost';
+import { DeckPairing } from './screens/computerDeck/DeckPairingView';
+import { deckBridge } from './platform/device';
 import { STORAGE_WARNING, connectCanary, heldNotice, useConnectCanary } from './state/connectCanary';
 import type { Computer } from './state/model';
 import { iconCanary } from './state/iconCanary';
@@ -349,8 +352,9 @@ function Root() {
   return (
     <View style={styles.fill}>
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
-      <PushedBack color={cw.case}>{showPair ? <PairScreen /> : <DeckScreen />}</PushedBack>
+      <PushedBack color={cw.case}>{showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}</PushedBack>
       <AuthHost />
+      {deckBridge ? <DeckHost bridge={deckBridge} /> : null}
       <ConnectNotice />
       <ToastHost />
     </View>

@@ -3,8 +3,9 @@
  * intro (after the vault is made) and from the vault screen's "Make a new phrase".
  * The phrase lives only in component state and is dropped when the surface closes.
  */
+import { deckBridge, device } from '../../platform/device';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { View } from 'react-native';
 
 import type { SurfaceProps } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
@@ -98,7 +99,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
           </Text>
         )}
         <Text tone="dim">
-          {`Your device asks for ${deviceUnlockWords(Platform.OS)} first. Someone who gets past your phone's lock can already see every code, so this adds no new risk.`}
+          {`${deckBridge ? 'AuthDeck asks' : 'Your device asks'} for ${deviceUnlockWords(device.identity.lockPlatform())} first. ${deckBridge ? 'Someone who gets past it on this computer' : "Someone who gets past your phone's lock"} can already see every code, so this adds no new risk.`}
         </Text>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </>

@@ -15,14 +15,20 @@ import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { vaultFeatures } from '../../vault/features';
+import { deckBridge } from '../../platform/device';
+import { passDeckSetupGate } from '../computerDeck/setupGate';
 import { FlowSheet, type FlowView, Notice, plainError } from './parts';
 import { type StepNumbers, usePhraseSteps } from './RecoverySetup';
 
 const SETUP_STEPS: StepNumbers = { show: 2, check: 3, total: 3 };
 
 const POINTS: { icon: GlyphName; text: string }[] = [
-  { icon: 'smartphone', text: 'Two-factor codes are made on this device. They work with no network and no computer.' },
-  { icon: 'keyboard', text: 'Tap a code key on the deck and only its digits are typed on your computer.' },
+  deckBridge
+    ? { icon: 'smartphone', text: 'Two-factor codes are made in this deck, on this computer. They work with no network.' }
+    : { icon: 'smartphone', text: 'Two-factor codes are made on this device. They work with no network and no computer.' },
+  deckBridge
+    ? { icon: 'keyboard', text: 'Click a code key on the deck and only its digits are typed into the app you were in.' }
+    : { icon: 'keyboard', text: 'Tap a code key on the deck and only its digits are typed on your computer.' },
   vaultFeatures.multiDevice
     ? { icon: 'lock', text: 'Accounts are kept in an encrypted vault folder on your computer that only your own devices can open.' }
     : { icon: 'lock', text: 'Your computer keeps an encrypted backup of the vault that only this device and your recovery phrase can open.' },
@@ -38,6 +44,19 @@ export function VaultIntro({ onClose }: SurfaceProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const steps = usePhraseSteps({ made, steps: SETUP_STEPS, onClose, onDone: () => open('vault') });
+
+  /** In the computer deck, setup first passes its checks (keyring, the notice, a passcode). */
+  const afterSetupChecks = async (go: () => void | Promise<void>) => {
+    setError(null);
+    try {
+      if (!(await passDeckSetupGate())) return;
+    } catch (e) {
+      haptics.error();
+      setError(plainError(e, "Couldn't set up 2FA on this computer. Try again."));
+      return;
+    }
+    await go();
+  };
 
   const create = async () => {
     setBusy(true);
@@ -59,9 +78,9 @@ export function VaultIntro({ onClose }: SurfaceProps) {
     onClose,
     footer: (
       <View style={{ gap: 12 }}>
-        <PrimaryButton label="Set up a new vault" icon="plus" busy={busy} onPress={() => void create()} />
-        {vaultFeatures.multiDevice ? <GhostButton label="Join a vault from another device" onPress={() => open('join')} /> : null}
-        <GhostButton label="Restore with recovery phrase" onPress={() => open('restore')} />
+        <PrimaryButton label="Set up a new vault" icon="plus" busy={busy} onPress={() => void afterSetupChecks(create)} />
+        {vaultFeatures.multiDevice ? <GhostButton label="Join a vault from another device" onPress={() => void afterSetupChecks(() => open('join'))} /> : null}
+        <GhostButton label="Restore with recovery phrase" onPress={() => void afterSetupChecks(() => open('restore'))} />
       </View>
     ),
     body: (

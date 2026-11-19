@@ -7,7 +7,9 @@
  *
  * Push is a SecureSheet: "Show new values" draws the values the computer sent.
  */
-import { Platform, View } from 'react-native';
+import { device } from '../../platform/device';
+import { passDeckSetupGate } from '../computerDeck/setupGate';
+import { View } from 'react-native';
 import { useEffect, useState } from 'react';
 
 import type { EnvChangeView, EnvRequestAnswer, EnvRequestView } from '../../auth/envContract';
@@ -65,6 +67,11 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
     try {
       // With app lock on, the engine asks for the device's unlock inside answer(); cancelling it
       // rejects with a sentence, shown below while the sheet stays open.
+      // Making or joining a set is env set setup: in the computer deck, the setup checks come first.
+      if (choice !== 'deny' && NAMED_KINDS.has(request.kind) && !(await passDeckSetupGate())) {
+        setStage({ kind: 'ask' });
+        return;
+      }
       if (choice !== 'deny') await nameStep?.save();
       const result = await env.answer(request.id, choice);
       if (choice === 'deny') haptics.warning();
@@ -230,7 +237,7 @@ function AnswerButtons({
 }
 
 function lockedView(request: EnvRequestView, secondsLeft: number, busy: EnvRequestAnswer | 'unlock' | null, onUnlock: () => void, onDeny: () => void): SheetView {
-  const words = lockedRequestText(deviceUnlockWords(Platform.OS));
+  const words = lockedRequestText(deviceUnlockWords(device.identity.lockPlatform()));
   return {
     title: requestTitle(request),
     subtitle: requestEnds(secondsLeft),

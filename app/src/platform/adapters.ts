@@ -77,11 +77,33 @@ export interface OwnerCheck {
   confirmOwner(promptMessage: string, passcode?: string): Promise<void>;
   /** True when this runtime asks for the passcode inside the app (the deck without Touch ID). */
   needsPasscodeEntry(): Promise<boolean>;
+  /**
+   * Makes the device's own gate match the vault's app lock. The deck's gate is in AuthDeck
+   * Agent's main process, which then withholds secrets until an unlock; a phone has no such gate,
+   * so it does nothing there. Rejects with a plain message.
+   */
+  applyAppLock(on: boolean): Promise<void>;
+  /**
+   * Where the device has nothing to unlock with, offers to set something up in the app and
+   * resolves true once it is (the computer deck's passcode). A phone's lock is set up in its
+   * system settings, so it resolves false there and the caller says where.
+   */
+  offerLockSetup(): Promise<boolean>;
+  /** Ends an unlock the device's gate remembers (the vault locked). Nothing to do on a phone. */
+  forgetUnlock(): Promise<void>;
 }
 
 /** What the deck asks of its window; a no-op on a phone, where the app is in front when it acts. */
 export interface Attention {
   request(attention: DeckAttention): Promise<void>;
+}
+
+/**
+ * Copying a secret where no key can type it (the computer deck on Wayland, or X11 without xdotool).
+ * The copy is cleared after `clearAfterMs` if the clipboard still holds it. Only the deck has one.
+ */
+export interface SecretClipboard {
+  copySecret(text: string, clearAfterMs: number): Promise<void>;
 }
 
 /** Facts about this install the pairing request and the wording need. */
@@ -90,6 +112,8 @@ export interface DeviceIdentity {
   deviceName(): string;
   /** The pairing form; undefined when unknown (the agent then shows no form). */
   deviceForm(): 'phone' | 'tablet' | 'computer' | undefined;
+  /** The system the unlock wording is for (lockWords.ts): Platform.OS on a phone, the computer's in the deck. */
+  lockPlatform(): string;
 }
 
 /** The one object src/platform/device.ts exports for the runtime it runs in. */
@@ -100,4 +124,6 @@ export interface DevicePlatform {
   owner: OwnerCheck;
   attention: Attention;
   identity: DeviceIdentity;
+  /** Null where codes are always typed (a phone) or never real (a plain browser). */
+  secretClipboard: SecretClipboard | null;
 }
