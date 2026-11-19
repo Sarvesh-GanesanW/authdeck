@@ -43,6 +43,11 @@ when you sign in. Once a device is paired, the window lists your devices, lets y
 them, and shows what each key press did. On macOS and Windows you can also pick where command keys
 run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
+No phone? Choose Open Deck in the menu bar or tray menu, or Use this computer as a deck in the
+window. That opens the computer deck, a window with your keys that pairs with the agent by itself.
+Keys you click there act on the app you were in before. It can also hold your 2FA codes and answer
+env set requests. [The computer deck](computer-deck.md) explains how, and what it costs in safety.
+
 ## The command-line agent
 
 The command-line agent is a single file, `authdeck-agent.cjs`, and needs Node.js 18 or newer.
@@ -192,13 +197,35 @@ name, platform and a fingerprint of its key, never the PIN or the QR secret. Eve
 the encrypted connection.
 
 The AuthDeck app sends no `Origin`. A web page does, and the agent refuses the WebSocket unless
-that page is on `localhost` (the browser build of the app while developing, on any port). The
-discovery URL sends CORS headers only to `localhost` pages too, so a web page from any other site,
-open in a browser on your network, can't read the computer's name or key or start pairing.
+that page is on `localhost` (the browser build of the app while developing, on any port) or is the
+computer deck (`authdeck-deck://app`, see below). The discovery URL sends CORS headers only to
+those pages too, so a web page from any other site, open in a browser on your network, can't read
+the computer's name or key or start pairing.
 
 A paired device can run commands as you. Only pair devices you own, and unpair one if you lose it.
 
 The log has one line per action. It never contains keys, PINs, QR codes or the text a key types.
+
+## The computer deck
+
+The computer deck is the app's web build running in a window of AuthDeck Agent
+([computer-deck.md](computer-deck.md)). For developers, two things in the agent are new:
+
+- **The origin.** The deck's page is served from the `authdeck-deck` scheme, so it sends
+  `Origin: authdeck-deck://app` (`COMPUTER_DECK_ORIGIN` in `protocol.ts`). The agent accepts that
+  origin as it accepts a `localhost` page (`isAllowedPageOrigin` in `server.ts`), for the WebSocket
+  and for the discovery URL's CORS headers. No web page can send that origin. A native program
+  could send any `Origin`, or none, so accepting it opens nothing new: the deck still has to pair
+  like any other device, and an unpaired deck gets nothing.
+- **The `computer` device form.** A device says what kind of screen it has when it pairs
+  (`DeviceForm`: `phone`, `tablet` or, new in 0.5, `computer`), and the agent keeps it with the
+  device. Agents before 0.5 drop a form they don't know, so the deck just shows without an icon
+  there. The form is the device's own claim, and it changes only two things: the icon in the agent
+  window, and focus return. Before the first shortcut or text step of a run from a `computer`
+  device, the agent brings back the app that was in front before the deck (`focusReturn.ts`; how
+  it works on each system is in [computer-deck.md](computer-deck.md#keys-act-on-the-app-you-were-in)).
+  It never changes what a device may do. A phone that claims `computer` gets nothing more than that
+  check before its keys.
 
 ## What each action does
 
@@ -229,6 +256,8 @@ A terminal command opens a window in the folder, runs, and leaves the window ope
 
 On Wayland the agent can't tell which app is in front, so focus tracking is off, and it can't
 bring a window forward before sending a shortcut. wtype doesn't work on GNOME; use ydotool there.
+For the same reason, shortcut and text keys pressed in the computer deck can't reach the app you
+were in on Wayland, and the deck copies 2FA codes instead of typing them.
 
 Letter and punctuation shortcuts go out as US-layout key positions on macOS, Windows and with
 ydotool, and as characters on X11 and with wtype. On a non-US layout, a few punctuation shortcuts

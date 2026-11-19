@@ -1,10 +1,10 @@
 # AuthDeck privacy policy
 
-Effective 19 November 2026. Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
+Effective TBD (the 0.5 release date). Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
 
 ## The short version
 
-AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
+AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
 
 ## What stays on your phone or tablet
 
@@ -33,9 +33,20 @@ While it runs, the agent window lists the recent actions your devices sent, with
 
 The vault folder is an encrypted, signed backup of the vault on your phone or tablet. The agent can't read your 2FA secrets; only your device, or your recovery phrase, can open them.
 
+## The computer deck
+
+The computer deck is the AuthDeck app in a window of AuthDeck Agent, for using AuthDeck without a phone or tablet. If you use it, it keeps on your computer what the app keeps on a phone or tablet:
+- your keys, pages and settings, in the deck window's own storage inside AuthDeck Agent's folder
+- the pairing with the agent on the same computer
+- the deck's own keys: the key it uses to connect to the agent, the keys that sign and open your 2FA vault, and the keys that sign and open your env sets. These are sealed in one file with your computer's key store: the Keychain on a Mac, Windows' data protection, or your Linux keyring.
+- an encrypted copy of your 2FA vault, and a copy of each env set it is a member of, with values encrypted
+- if you set an app lock passcode, a salted hash of it (never the passcode itself) and a count of wrong tries, sealed the same way
+
+All of this stays on your computer, in your AuthDeck folder and AuthDeck Agent's own folder. None of it is sent to us or to anyone else; the deck talks only to the agent on the same computer. Anyone who can sign in as you on the computer, and on Windows and Linux any program running as you, may be able to read the deck's keys. A phone or tablet keeps them apart from the computer.
+
 ## Env sets
 
-An env set keeps a project's `.env` secrets in a file inside that project. Its values are encrypted with a key that only the phones and tablets you made members can open, and every line is signed by the device that wrote it. The agent never holds that key.
+An env set keeps a project's `.env` secrets in a file inside that project. Its values are encrypted with a key that only the phones, tablets and computer decks you made members can open, and every line is signed by the device that wrote it. The agent never holds that key, though a computer deck on the same computer does.
 
 The file also holds, readable by anyone who can read your project: the variable names, each member's label: the person's name, which the app asks for once, and the device's name, such as "Maya Rao · Pixel 8", each member device's public keys, and when each line was changed and by which device. A teammate asking to join adds a request file with their label and public keys. Sets owned by the same person also show the same recovery key id, so someone who can read several of your repositories can tell those sets have one owner.
 
@@ -62,15 +73,17 @@ The app uses the camera only to scan QR codes:
 - the 2FA setup codes that websites show
 - the export codes from Google Authenticator
 
-Images are read on your device and are not saved or sent anywhere. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access.
+Images are read on your device and are not saved or sent anywhere. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access. The computer deck doesn't use the camera.
 
 ## Face ID, fingerprint and passcode
 
 If you turn on app lock, AuthDeck asks for Face ID, your fingerprint or your device passcode before it shows codes. The operating system does that check, and the app only learns whether it passed. AuthDeck never sees or stores your face, fingerprint or passcode.
 
+On the computer deck, app lock uses Touch ID on a Mac that has it; macOS does the check and AuthDeck only learns whether it passed. Elsewhere, you set a passcode for the deck, and AuthDeck keeps only a salted hash of it on your computer, as described under "The computer deck".
+
 ## Screenshots and clipboard
 
-AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output.
+AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output, and, on the computer deck under Linux with Wayland, when you press a 2FA key: the code is copied for you to paste, because the deck can't type it there. The computer deck hides its window from screenshots and screen sharing while your recovery phrase or an env set value is on screen, on macOS and Windows.
 
 ## Local network (iOS)
 
