@@ -1,0 +1,42 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- A transfer job requires a network, which needs this. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Android 14+: user-initiated data transfer jobs. A normal permission, granted at install. -->
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+  <!-- Android 13+: the progress notification. Without it the job still runs and shows in Task Manager. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Android 13 and older: WorkManager's foreground worker, the fallback for user-initiated jobs. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
+  <application>
+    <service
+      android:name="dev.authdeck.transfer.TransferJobService"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
+
+    <receiver
+      android:name="dev.authdeck.transfer.TransferActionReceiver"
+      android:exported="false" />
+
+    <!-- "AuthDeck" in the share sheet, for one file or many of any type. It starts no transfer. -->
+    <activity
+      android:name="dev.authdeck.transfer.ShareReceiverActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

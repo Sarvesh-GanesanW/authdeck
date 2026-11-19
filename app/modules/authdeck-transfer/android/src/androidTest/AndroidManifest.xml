@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The tests reach the harness's plain-HTTP control port on the host (10.0.2.2). -->
+  <application android:usesCleartextTraffic="true">
+    <!-- Keeps the test app on screen: Android schedules a user-initiated job only for a visible app. -->
+    <activity android:name="dev.authdeck.transfer.OnScreenActivity" android:exported="false" />
+  </application>
+</manifest>

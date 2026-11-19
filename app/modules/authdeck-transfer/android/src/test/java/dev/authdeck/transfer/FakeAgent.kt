@@ -1,0 +1,154 @@
+package dev.authdeck.transfer
+
+import java.net.InetAddress
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * An in-memory stand-in for the agent's transfer port (docs/file-transfer.md), served over TLS on
+ * 127.0.0.1 with a self-signed P-256 certificate that names no host, like the real one. Faults
+ * are switched on per test.
+ */
+class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null) : AutoCloseable {
+  val transferId = "0123456789abcdef0123456789abcdef"
+  private val certificate = HeldCertificate.Builder().ecdsa256().commonName("AuthDeck Agent file transfer").build()
+  val pin: String = spkiSha256Hex(certificate.certificate)
+  private val server = MockWebServer()
+  private val plan = ChunkPlan(size, chunkSize)
+
+  /** Upload: what arrived. Download: what is served. */
+  val bytes: ByteArray = download ?: ByteArray(size.toInt())
+  private val doneSha256 = ConcurrentHashMap<Int, String>()
+  private val validTokens = ConcurrentHashMap.newKeySet<String>().apply { add(FIRST_TOKEN) }
+  val requests = AtomicInteger()
+
+  // Faults.
+  val busyOnce: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+  val missingAtFirstFinish = mutableListOf<Int>()
+  val corruptOnceOnSend: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+  @Volatile var revokeTokenAfterRequests = Int.MAX_VALUE
+  @Volatile var sourceChanged = false
+  @Volatile var alwaysUnavailable = false
+  private var finishes = 0
+
+  init {
+    val handshake = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+    server.useHttps(handshake.sslSocketFactory(), false)
+    server.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse = handle(request)
+    }
+    server.start(InetAddress.getByName("127.0.0.1"), 0)
+  }
+
+  val address: AgentAddress get() = AgentAddress("127.0.0.1", server.port, pin)
+
+  fun allow(token: String) = validTokens.add(token)
+
+  fun doneChunks(): Set<Int> = doneSha256.keys.toSet()
+
+  override fun close() = server.shutdown()
+
+  private fun handle(request: RecordedRequest): MockResponse {
+    val count = requests.incrementAndGet()
+    if (count > revokeTokenAfterRequests) validTokens.remove(FIRST_TOKEN)
+    val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
+    if (token !in validTokens) return refuse(401, "token_unknown")
+    if (alwaysUnavailable) return refuse(503, "busy")
+    val path = request.path!!.removePrefix("/ft/v1/transfers/$transferId")
+    return when {
+      request.method == "GET" && path == "" -> status()
+      request.method == "PUT" && path.startsWith("/chunks/") -> putChunk(path.removePrefix("/chunks/").toInt(), request.body.readByteArray())
+      request.method == "GET" && path == "/data" -> getChunk(request.getHeader("Range")!!)
+      request.method == "POST" && path == "/finish" -> finish(JSONObject(request.body.readUtf8()))
+      else -> refuse(405, "method_not_allowed")
+    }
+  }
+
+  private fun status(): MockResponse {
+    val chunks = JSONArray(doneSha256.entries.sortedBy { it.key }.map { JSONObject().put("index", it.key).put("sha256", it.value) })
+    return json(200, JSONObject().put("id", transferId).put("size", size).put("chunkSize", chunkSize).put("chunks", chunks))
+  }
+
+  private fun putChunk(index: Int, body: ByteArray): MockResponse {
+    if (busyOnce.remove(index)) return refuse(409, "chunk_busy")
+    if (body.size != plan.length(index)) return refuse(400, "wrong_length")
+    body.copyInto(bytes, plan.offset(index).toInt())
+    val sha256 = sha256(body)
+    doneSha256[index] = sha256
+    return json(200, JSONObject().put("index", index).put("sha256", sha256))
+  }
+
+  private fun getChunk(range: String): MockResponse {
+    if (sourceChanged) return refuse(409, "source_changed")
+    val start = range.removePrefix("bytes=").substringBefore('-').toLong()
+    val index = (start / chunkSize).toInt()
+    val chunk = bytes.copyOfRange(plan.offset(index).toInt(), (plan.offset(index) + plan.length(index)).toInt())
+    doneSha256[index] = sha256(chunk)
+    val sent = if (corruptOnceOnSend.remove(index)) chunk.copyOf().also { it[0] = (it[0] + 1).toByte() } else chunk
+    return MockResponse().setResponseCode(206).setHeader("X-Chunk-Index", index).setBody(okio.Buffer().write(sent))
+  }
+
+  @Synchronized
+  private fun finish(body: JSONObject): MockResponse {
+    finishes++
+    if (!body.has("sha256")) return json(200, JSONObject().put("size", size))
+    if (finishes == 1 && missingAtFirstFinish.isNotEmpty()) {
+      missingAtFirstFinish.forEach(doneSha256::remove)
+      return refuse(409, "chunks_missing", JSONArray(missingAtFirstFinish))
+    }
+    val manifest = body.getJSONArray("sha256")
+    val wrong = (0 until plan.chunkCount).filter { manifest.getString(it) != doneSha256[it] }
+    if (wrong.isNotEmpty()) return refuse(409, "chunk_mismatch", JSONArray(wrong))
+    return json(200, JSONObject().put("savedAs", "source.bin").put("size", size))
+  }
+
+  private fun refuse(status: Int, code: String, chunks: JSONArray? = null): MockResponse =
+    json(status, JSONObject().put("error", code).put("message", code).apply { chunks?.let { put("chunks", it) } })
+
+  private fun json(status: Int, body: JSONObject) =
+    MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body.toString())
+
+  companion object {
+    const val FIRST_TOKEN = "ft1_first"
+
+    fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+  }
+}
+
+class ByteArraySource(private val bytes: ByteArray) : ByteSource {
+  override fun read(position: Long, buffer: ByteArray, length: Int): Int {
+    if (position >= bytes.size) return -1
+    val count = minOf(length.toLong(), bytes.size - position).toInt()
+    bytes.copyInto(buffer, 0, position.toInt(), position.toInt() + count)
+    return count
+  }
+
+  override fun close() = Unit
+}
+
+class ByteArrayTarget(capacity: Int) : ByteTarget {
+  val bytes = ByteArray(capacity)
+  private var highest = 0L
+
+  @Synchronized
+  override fun write(position: Long, buffer: ByteArray, length: Int) {
+    buffer.copyInto(bytes, position.toInt(), 0, length)
+    highest = maxOf(highest, position + length)
+  }
+
+  override fun flush() = Unit
+
+  @Synchronized
+  override fun size(): Long = highest
+
+  override fun close() = Unit
+}

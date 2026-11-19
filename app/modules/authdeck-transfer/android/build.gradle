@@ -1,0 +1,34 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.authdeck'
+version = '0.1.0'
+
+android {
+  namespace "dev.authdeck.transfer"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+  }
+}
+
+dependencies {
+  // React Native ships OkHttp 4.9; 4.12 is the version the spike measured, and Gradle resolves the app to it.
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  // Only for Android 13 and older, where user-initiated data transfer jobs do not exist.
+  implementation 'androidx.work:work-runtime:2.10.1'
+
+  testImplementation 'junit:junit:4.13.2'
+  // android.jar's org.json is a stub on the JVM.
+  testImplementation 'org.json:json:20240303'
+  // A local TLS agent stand-in for the chunk loop and pinning tests.
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+  testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
+
+  androidTestImplementation 'androidx.test:runner:1.7.0'
+  androidTestImplementation 'androidx.test:core:1.7.0'
+  androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+}
