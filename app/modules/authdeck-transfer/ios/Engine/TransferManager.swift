@@ -51,18 +51,22 @@ final class TransferManager {
   private let background: BackgroundKeeping
   private let policy: RetryPolicy
   private let isNetworkAvailable: () -> Bool
+  private let sharedFolder: URL?
   private let emitterLock = NSLock()
   private var emitter: Emit
   private let queue = DispatchQueue(label: "authdeck-transfer.manager")
   private var transfers: [String: Managed] = [:]
 
+  /// `sharedFolder` is where `SharedInbox` moves files shared into AuthDeck: uploads of files in
+  /// it delete them once they end.
   init(store: TransferStore, documentsFolder: URL, background: BackgroundKeeping, policy: RetryPolicy = RetryPolicy(),
-       isNetworkAvailable: @escaping () -> Bool = { true }, emit: @escaping Emit) {
+       isNetworkAvailable: @escaping () -> Bool = { true }, sharedFolder: URL? = nil, emit: @escaping Emit) {
     self.store = store
     self.documentsFolder = documentsFolder
     self.background = background
     self.policy = policy
     self.isNetworkAvailable = isNetworkAvailable
+    self.sharedFolder = sharedFolder
     emitter = emit
     background.onExpired = { [weak self] id in self?.pauseForBackgroundLimit(id) }
     restore()
@@ -79,6 +83,7 @@ final class TransferManager {
       var stored = newRecord(valid, direction: .upload)
       stored.sourcePath = source.path
       stored.sourceModifiedAt = source.modifiedAt
+      stored.sourceBookmark = source.bookmark
       try begin(stored, token: valid.token)
     }
   }
@@ -155,6 +160,7 @@ final class TransferManager {
       guard state.isFinal else {
         throw TransferFailure(.notAllowed, "The transfer is still \(state.rawValue); cancel it before forgetting it.")
       }
+      deleteSharedCopy(managed.entry.snapshot)
       managed.entry.removeFromDisk()
       transfers[transferId] = nil
     }
@@ -237,7 +243,9 @@ final class TransferManager {
                    updatedAt: nowMillis())
   }
 
-  private func readableSource(_ url: URL, size: Int64) throws -> (path: String, modifiedAt: Double) {
+  /// Checks the file can be read and has the offered size, and bookmarks it while its security
+  /// scope is open (see `sourceBookmark(for:)`).
+  private func readableSource(_ url: URL, size: Int64) throws -> (path: String, modifiedAt: Double, bookmark: Data?) {
     let isScoped = url.startAccessingSecurityScopedResource()
     defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
     let fd = open(url.path, O_RDONLY)
@@ -248,7 +256,7 @@ final class TransferManager {
     guard Int64(info.st_size) == size else {
       throw TransferFailure(.sourceChanged, "The file is \(info.st_size) bytes now, not the \(size) offered. Send it again.")
     }
-    return (url.path, modificationTime(info))
+    return (url.path, modificationTime(info), sourceBookmark(for: url))
   }
 
   private func begin(_ stored: StoredTransfer, token: String) throws {
@@ -296,11 +304,8 @@ final class TransferManager {
     transferLog.info("start \(logId(transferId), privacy: .public) \(record.direction.rawValue, privacy: .public) \(record.layout.count) chunks x\(record.connections)")
     if token == nil { emit(.onNeedsToken, ["transferId": transferId]) }
     background.began(transferId, name: record.name, direction: record.direction, size: record.size)
-    let source = record.sourcePath.map { URL(fileURLWithPath: $0) }
     let thread = Thread { [weak self] in
-      let isScoped = source?.startAccessingSecurityScopedResource() ?? false
       let outcome = job.run()
-      if isScoped { source?.stopAccessingSecurityScopedResource() }
       self?.queue.async { self?.jobEnded(managed, job: job, outcome: outcome) }
     }
     thread.name = "authdeck-transfer.job"
@@ -361,6 +366,7 @@ final class TransferManager {
         $0.chunkSha256 = [:]
       }
       try? FileManager.default.removeItem(at: store.partFile(transferId))
+      deleteSharedCopy(managed.entry.snapshot)
       var event: [String: Any] = ["transferId": transferId, "size": size]
       if let savedURL { event["savedUri"] = savedURL.absoluteString }
       if let savedName { event["savedName"] = savedName }
@@ -391,6 +397,7 @@ final class TransferManager {
   private func markCancelled(_ managed: Managed) {
     let transferId = managed.entry.transferId
     transferLog.info("cancelled \(logId(transferId), privacy: .public)")
+    deleteSharedCopy(managed.entry.snapshot)
     managed.entry.removeFromDisk()
     managed.token = nil
     saveBestEffort(managed.entry) {
@@ -399,4 +406,28 @@ final class TransferManager {
     }
     emit(.onCancelled, ["transferId": transferId])
   }
+
+  /// A file shared into AuthDeck is AuthDeck's own copy, kept only for its upload: once the upload
+  /// is done, cancelled or forgotten, the copy (and its batch folder, when empty) goes.
+  private func deleteSharedCopy(_ record: StoredTransfer) {
+    guard record.direction == .upload, let sharedFolder, let path = record.sourcePath,
+          let batch = sharedBatchFolder(containing: URL(fileURLWithPath: path), in: sharedFolder) else { return }
+    let fileManager = FileManager.default
+    do {
+      if fileManager.fileExists(atPath: path) { try fileManager.removeItem(atPath: path) }
+      guard fileManager.fileExists(atPath: batch.path) else { return }
+      if try fileManager.contentsOfDirectory(atPath: batch.path).isEmpty { try fileManager.removeItem(at: batch) }
+    } catch {
+      transferLog.error("deleting the shared copy for \(logId(record.transferId), privacy: .public) failed: \((error as NSError).code)")
+    }
+  }
+}
+
+/// The batch folder (`<shared>/<batch>/`) a file shared into AuthDeck sits in, or nil for any file
+/// elsewhere, so nothing outside the shared folder is ever deleted.
+func sharedBatchFolder(containing file: URL, in sharedFolder: URL) -> URL? {
+  let shared = sharedFolder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+  let parts = file.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+  guard parts.count == shared.count + 2, Array(parts.prefix(shared.count)) == shared else { return nil }
+  return file.deletingLastPathComponent()
 }

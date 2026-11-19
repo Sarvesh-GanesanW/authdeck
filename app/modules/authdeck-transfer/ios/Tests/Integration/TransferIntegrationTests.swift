@@ -63,6 +63,26 @@ final class TransferIntegrationTests: XCTestCase {
     return saved
   }
 
+  // Shared files ---------------------------------------------------------------------------------------
+
+  func testASharedFileIsDeletedOnceItsUploadIsDone() throws {
+    try settings.requirePhase("main")
+    let phone = try Phone(settings: settings, name: "shared")
+    let batch = phone.sharedFolder.appendingPathComponent("batch-1", isDirectory: true)
+    try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
+    let shared = batch.appendingPathComponent("shared.bin")
+    let bytes = Data((0..<(3 * Self.mib)).map { UInt8(truncatingIfNeeded: $0) })
+    try bytes.write(to: shared)
+    let offer = try settings.control("/control/upload-offer", ["name": "shared.bin", "size": bytes.count, "chunkSize": Self.chunkSize])
+
+    try phone.manager.startUpload(settings.request(offer, name: "shared.bin", size: Int64(bytes.count), source: shared))
+    let done = try phone.events.wait(for: .onDone, offer.transferId, timeout: 60)
+
+    XCTAssertEqual(try Data(contentsOf: settings.receiveDir.appendingPathComponent(try XCTUnwrap(done["savedName"] as? String))), bytes)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: shared.path), "the shared copy outlived its upload")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: batch.path), "the empty batch folder was left behind")
+  }
+
   // Wrong pin --------------------------------------------------------------------------------------
 
   func testAWrongPinFailsAtOnceAndSendsNothing() throws {
@@ -142,13 +162,17 @@ final class TransferIntegrationTests: XCTestCase {
     let phone = try Phone(settings: settings, name: "kill-upload")
     let offer = try settings.control("/control/upload-offer", ["name": "killed.bin", "size": settings.sourceSize, "chunkSize": Self.chunkSize])
     try offer.transferId.write(to: settings.workDir.appendingPathComponent("kill-upload.id"), atomically: true, encoding: .utf8)
-    try phone.manager.startUpload(settings.request(offer, name: "killed.bin", size: settings.sourceSize, source: settings.sourceFile))
+    // Its own copy, so the resume phase can move it: the record's bookmark has to find it.
+    try FileManager.default.copyItem(at: settings.sourceFile, to: settings.killedUploadSource)
+    try phone.manager.startUpload(settings.request(offer, name: "killed.bin", size: settings.sourceSize, source: settings.killedUploadSource))
     try killOnceChunksAreDone(phone, offer.transferId)
   }
 
   func testUploadResumesAfterTheAppWasKilled() throws {
     try settings.requirePhase("resume-upload")
     let transferId = try String(contentsOf: settings.workDir.appendingPathComponent("kill-upload.id"), encoding: .utf8)
+    let moved = settings.workDir.appendingPathComponent("kill-upload-moved.bin")
+    try FileManager.default.moveItem(at: settings.killedUploadSource, to: moved)
     let phone = try Phone(settings: settings, name: "kill-upload")
     let restored = try resumeAfterKill(phone, transferId)
 
@@ -156,6 +180,9 @@ final class TransferIntegrationTests: XCTestCase {
 
     let saved = settings.receiveDir.appendingPathComponent(try XCTUnwrap(done["savedName"] as? String))
     XCTAssertEqual(try sha256(of: saved), settings.sourceSha256)
+    let record = try XCTUnwrap(phone.store.loadAll().first { $0.transferId == transferId })
+    XCTAssertEqual(record.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent }, moved.lastPathComponent,
+                   "the resume did not follow the bookmark to the moved file")
     print("RESUME upload: \(restored / Int64(Self.chunkSize)) chunks were already done before the kill")
   }
 
@@ -244,6 +271,9 @@ struct Settings {
                     sourceFile: source, sourceSize: size, sourceSha256: env["FT_SOURCE_SHA256"] ?? "")
   }
 
+  /// The killed upload's file; the resume phase moves it.
+  var killedUploadSource: URL { workDir.appendingPathComponent("kill-upload-source.bin") }
+
   func requirePhase(_ wanted: String) throws {
     guard phase == wanted else { throw XCTSkip("runs in the \(wanted) phase") }
   }
@@ -288,15 +318,19 @@ struct Settings {
 final class Phone {
   let store: TransferStore
   let documents: URL
+  let sharedFolder: URL
   let manager: TransferManager
   let events = EventLog()
 
   init(settings: Settings, name: String, background: BackgroundKeeping = NoBackgroundTime()) throws {
     store = try TransferStore(folder: settings.workDir.appendingPathComponent("phone-\(name)/store"))
     documents = settings.workDir.appendingPathComponent("phone-\(name)/Documents", isDirectory: true)
+    sharedFolder = settings.workDir.appendingPathComponent("phone-\(name)/AuthDeckShared", isDirectory: true)
     try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
     let events = events
-    manager = TransferManager(store: store, documentsFolder: documents, background: background) { events.append($0, $1) }
+    manager = TransferManager(store: store, documentsFolder: documents, background: background, sharedFolder: sharedFolder) {
+      events.append($0, $1)
+    }
   }
 
   func state(of transferId: String) -> String? {

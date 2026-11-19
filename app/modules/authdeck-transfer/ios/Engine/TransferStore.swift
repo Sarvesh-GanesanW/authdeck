@@ -39,6 +39,9 @@ struct StoredTransfer: Codable, Equatable {
   /// so a resume can tell that it changed.
   var sourcePath: String?
   var sourceModifiedAt: Double?
+  /// Upload: a bookmark to the file (see `sourceBookmark(for:)`), so a resume after a restart can
+  /// still read a file picked in the Files app.
+  var sourceBookmark: Data?
   /// Download: where it was saved, once done.
   var savedPath: String?
   var error: TransferErrorCode?

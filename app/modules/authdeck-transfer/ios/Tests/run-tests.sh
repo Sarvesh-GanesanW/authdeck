@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the transfer engine's XCTests on a headless iOS simulator: unit tests, then the integration
-# tests against the spike server on 127.0.0.1:47710/47711 (300 MiB both ways, a wrong pin, and a
+# tests against the spike server on 127.0.0.1:47710/47711 by default (300 MiB both ways, a wrong pin, and a
 # transfer killed midway and resumed, in both directions).
 #
 # Never opens Simulator.app: the device is booted with simctl and driven by xcodebuild only.
@@ -10,6 +10,7 @@
 #   FT_SIM_UDID=<udid>   use an existing simulator (it is shut down at the end)
 #   FT_SOURCE_MIB=300    size of the test file
 #   FT_RELEASE=1         build optimized (as the app ships) for the throughput numbers
+#   FT_PORT=47710 FT_CONTROL_PORT=47711   the spike server's ports (47710–47749)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -19,6 +20,8 @@ if [[ "$(xcode-select -p)" == /Library/Developer/CommandLineTools* ]]; then
 fi
 
 source_mib="${FT_SOURCE_MIB:-300}"
+transfer_port="${FT_PORT:-47710}"
+control_port="${FT_CONTROL_PORT:-47711}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/authdeck-transfer-tests.XXXXXX")"
 derived="$work/derived-data"
 results="$work/results"
@@ -41,9 +44,9 @@ echo "== test file: $source_mib MiB of random bytes"
 head -c "$((source_mib * 1024 * 1024))" /dev/urandom > "$work/source.bin"
 source_sha="$(shasum -a 256 "$work/source.bin" | cut -d' ' -f1)"
 
-echo "== spike server on 127.0.0.1:47710 (transfer) and 47711 (control)"
+echo "== spike server on 127.0.0.1:$transfer_port (transfer) and $control_port (control)"
 node "$here/Integration/serve-spike.mjs" --home "$work/agent-home" --receive-dir "$work/agent-receive" \
-  --port 47710 --control-port 47711 > "$work/server.log" 2>&1 &
+  --port "$transfer_port" --control-port "$control_port" > "$work/server.log" 2>&1 &
 server_pid=$!
 for _ in $(seq 1 100); do grep -q "control port" "$work/server.log" && break; sleep 0.1; done
 grep -q "control port" "$work/server.log" || { cat "$work/server.log"; exit 1; }
@@ -57,7 +60,7 @@ echo "== simulator $udid (headless)"
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b > /dev/null
 
-export TEST_RUNNER_FT_CONTROL_URL="http://127.0.0.1:47711"
+export TEST_RUNNER_FT_CONTROL_URL="http://127.0.0.1:$control_port"
 export TEST_RUNNER_FT_WORK_DIR="$work"
 export TEST_RUNNER_FT_SOURCE_SHA256="$source_sha"
 
@@ -78,10 +81,16 @@ run_phase() {
   local phase="$1" only="$2" expect_crash="${3:-}"
   echo "== $phase"
   local status=0
-  TEST_RUNNER_FT_PHASE="$phase" xcb test-without-building -only-testing:"$only" > "$results/$phase.log" 2>&1 || status=$?
+  # No diagnostics collection: xcodebuild gathers it with `xcrun simctl` in a process that does
+  # not get DEVELOPER_DIR, which fails ("unable to find utility simctl") when xcode-select points
+  # at the Command Line Tools, and the kill phases' crash is intended anyway.
+  TEST_RUNNER_FT_PHASE="$phase" xcb test-without-building -collect-test-diagnostics never -only-testing:"$only" > "$results/$phase.log" 2>&1 || status=$?
   summary "$results/$phase.log"
   if [[ -n "$expect_crash" ]]; then
     grep -q "KILL after" "$results/$phase.log" || { echo "FAIL: $phase did not reach the kill"; tail -30 "$results/$phase.log"; exit 1; }
+    # xcodebuild's own word that the test process died, so a kill that did not happen can't pass.
+    grep -q "unexpected exit, crash" "$results/$phase.log" || { echo "FAIL: $phase was not killed"; tail -30 "$results/$phase.log"; exit 1; }
+    echo "killed: the test process died mid-transfer"
   elif [[ $status -ne 0 ]]; then
     echo "FAIL: $phase"; tail -40 "$results/$phase.log"; exit 1
   fi

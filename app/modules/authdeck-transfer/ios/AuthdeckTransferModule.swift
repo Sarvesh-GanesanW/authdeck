@@ -30,7 +30,8 @@ private enum Engine {
     do {
       let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
       return TransferManager(store: try TransferStore(folder: TransferStore.standardFolder()), documentsFolder: documents,
-                             background: background, isNetworkAvailable: { network.isAvailable }, emit: { _, _ in })
+                             background: background, isNetworkAvailable: { network.isAvailable },
+                             sharedFolder: try SharedInbox.standardDestination(), emit: { _, _ in })
     } catch {
       transferLog.error("transfer store unavailable: \((error as NSError).code)")
       return nil

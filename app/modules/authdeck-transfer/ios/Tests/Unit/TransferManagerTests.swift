@@ -6,8 +6,9 @@ final class TransferManagerTests: XCTestCase {
   private var events: [(TransferEvent, [String: Any])] = []
   private let eventsLock = NSLock()
 
-  private func manager(store: TransferStore) throws -> TransferManager {
-    TransferManager(store: store, documentsFolder: try temporaryFolder(), background: NoBackgroundTime()) { [weak self] event, body in
+  private func manager(store: TransferStore, sharedFolder: URL? = nil) throws -> TransferManager {
+    TransferManager(store: store, documentsFolder: try temporaryFolder(), background: NoBackgroundTime(),
+                    policy: RetryPolicy(firstDelay: 0.01, maxDelay: 0.01, maxAttempts: 1000), sharedFolder: sharedFolder) { [weak self] event, body in
       guard let self else { return }
       self.eventsLock.withLock { self.events.append((event, body)) }
     }
@@ -91,9 +92,78 @@ final class TransferManagerTests: XCTestCase {
 
   func testAnUploadOfAMissingFileIsRefused() throws {
     let manager = try manager(store: try TransferStore(folder: try temporaryFolder()))
-    let request = TransferRequest(transferId: String(repeating: "1", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47710,
+    let request = TransferRequest(transferId: String(repeating: "1", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47748,
                                   spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 4,
                                   name: "x.bin", size: 10, sourceUri: "file:///nonexistent/x.bin")
     XCTAssertEqual(code { try manager.startUpload(request) }, .sourceUnreadable)
+  }
+
+  /// A file in `<shared>/batch-1/`, as `SharedInbox` leaves one.
+  private func sharedFile(in sharedFolder: URL) throws -> URL {
+    let batch = sharedFolder.appendingPathComponent("batch-1", isDirectory: true)
+    try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
+    let file = batch.appendingPathComponent("shared.pdf")
+    try Data(repeating: 7, count: 10).write(to: file)
+    return file
+  }
+
+  private func waitForEvent(_ event: TransferEvent, timeout: TimeInterval = 10) {
+    let deadline = Date(timeIntervalSinceNow: timeout)
+    while Date() < deadline {
+      if eventsLock.withLock({ events.contains { $0.0 == event } }) { return }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    XCTFail("no \(event) within \(timeout) s")
+  }
+
+  func testAnUploadKeepsABookmarkAndCancellingDeletesTheSharedCopy() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let shared = try temporaryFolder()
+    let file = try sharedFile(in: shared)
+    let manager = try manager(store: store, sharedFolder: shared)
+    // Nothing listens on this port: the job keeps retrying until it is cancelled.
+    let request = TransferRequest(transferId: String(repeating: "2", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "shared.pdf", size: 10, sourceUri: file.absoluteString)
+
+    try manager.startUpload(request)
+    XCTAssertNotNil(store.loadAll().first?.sourceBookmark, "the upload's record has no bookmark to reopen the file after a restart")
+    try manager.cancel(request.transferId)
+    waitForEvent(.onCancelled)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+  }
+
+  func testForgettingAFailedUploadDeletesTheSharedCopy() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let shared = try temporaryFolder()
+    let file = try sharedFile(in: shared)
+    try Data([1]).write(to: file.deletingLastPathComponent().appendingPathComponent("other.pdf"))
+    var record = sampleRecord(state: .failed)
+    record.direction = .upload
+    record.sourcePath = file.path
+    try store.save(record)
+    let manager = try manager(store: store, sharedFolder: shared)
+
+    try manager.forget(record.transferId)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "a batch with another file was deleted")
+  }
+
+  func testForgettingAnUploadOfAPickedFileLeavesTheFile() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let picked = try temporaryFolder().appendingPathComponent("mine.pdf")
+    try Data([1]).write(to: picked)
+    var record = sampleRecord(state: .failed)
+    record.direction = .upload
+    record.sourcePath = picked.path
+    try store.save(record)
+    let manager = try manager(store: store, sharedFolder: try temporaryFolder())
+
+    try manager.forget(record.transferId)
+
+    XCTAssertTrue(FileManager.default.fileExists(atPath: picked.path))
   }
 }

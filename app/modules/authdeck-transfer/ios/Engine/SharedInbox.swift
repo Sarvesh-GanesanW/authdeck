@@ -45,9 +45,13 @@ final class SharedInbox {
 
   static func standard() throws -> SharedInbox {
     let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: sharedAppGroup)
+    return SharedInbox(inbox: group?.appendingPathComponent(inboxFolderName, isDirectory: true), destination: try standardDestination())
+  }
+
+  /// Application Support/AuthDeckShared: where taken batches live until their uploads end.
+  static func standardDestination() throws -> URL {
     let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    return SharedInbox(inbox: group?.appendingPathComponent(inboxFolderName, isDirectory: true),
-                       destination: support.appendingPathComponent("AuthDeckShared", isDirectory: true))
+    return support.appendingPathComponent("AuthDeckShared", isDirectory: true)
   }
 
   /// Every finished batch, oldest first, moved out of the inbox. Items whose file is missing or

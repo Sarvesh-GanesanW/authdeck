@@ -1,5 +1,5 @@
 // Runs the spike's file-transfer server (spikes/file-transfer/server) for the iOS integration
-// tests, on 127.0.0.1 ports 47710–47719, apart from the spike's own scripts (47680–47689) and the
+// tests, on 127.0.0.1 ports 47710–47749, apart from the spike's own scripts (47680–47689) and the
 // real agent (47474/47475). Same handlers as the spike's main.ts; only the port range differs.
 // Usage: node serve-spike.mjs --home <dir> --receive-dir <dir> [--port 47710] [--control-port 47711]
 import http from 'node:http';
@@ -17,7 +17,7 @@ const { DEFAULT_IDLE_MS, DEFAULT_LIFETIME_MS, TokenStore } = await import(path.j
 const { TransferStore } = await import(path.join(serverDir, 'transfers.ts'));
 
 const LOOPBACK = '127.0.0.1';
-const TEST_PORTS = { first: 47710, last: 47719 };
+const TEST_PORTS = { first: 47710, last: 47749 };
 
 function testPort(raw, flag) {
   const port = Number(raw);

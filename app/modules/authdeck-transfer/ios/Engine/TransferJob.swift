@@ -144,8 +144,9 @@ final class TransferJob {
 
   private func upload(_ agent: AgentSession) throws -> JobOutcome {
     let record = entry.snapshot
-    let fd = try openSource(record)
-    defer { close(fd) }
+    let source = try openSource(record)
+    defer { source.close() }
+    let fd = source.fd
     let status = try agent.status()
     try checkStatusMatches(status, record)
     let agentDone = doneChunks(inStatus: status)
@@ -174,16 +175,27 @@ final class TransferJob {
     throw TransferFailure(.chunkMismatch, "The computer kept receiving different bytes than were sent. Try again on a steadier connection.")
   }
 
-  private func openSource(_ record: StoredTransfer) throws -> Int32 {
-    guard let path = record.sourcePath else { throw TransferFailure(.sourceUnreadable, "The file to send is missing. Pick it again.") }
-    let fd = open(path, O_RDONLY)
-    guard fd >= 0 else { throw TransferFailure(.sourceUnreadable, "Can't read the file to send any more. Pick it again.") }
+  /// Opens the file and checks it is the one the transfer started with. A file the bookmark found
+  /// somewhere new is remembered there, so later resumes look there first.
+  private func openSource(_ record: StoredTransfer) throws -> OpenedSource {
+    let source = try openUploadSource(record)
     var info = stat()
-    guard fstat(fd, &info) == 0, Int64(info.st_size) == record.size, modificationTime(info) == record.sourceModifiedAt else {
-      close(fd)
+    guard fstat(source.fd, &info) == 0, Int64(info.st_size) == record.size, modificationTime(info) == record.sourceModifiedAt else {
+      source.close()
       throw TransferFailure(.sourceChanged, "The file changed since the transfer started. Send it again.")
     }
-    return fd
+    let path = source.url.path
+    guard path != record.sourcePath || source.renewedBookmark != nil else { return source }
+    do {
+      try entry.update {
+        $0.sourcePath = path
+        if let renewed = source.renewedBookmark { $0.sourceBookmark = renewed }
+      }
+    } catch {
+      source.close()
+      throw error
+    }
+    return source
   }
 
   private func checkStatusMatches(_ status: [String: Any], _ record: StoredTransfer) throws {
