@@ -3,10 +3,10 @@
  * computer, what it hands native, and what it tells the person.
  */
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
 import { rowView } from '../../src/screens/transfer/view';
-import { TRANSFER_CONNECTIONS } from '../../src/transfer/controller';
+import { SYSTEM_PAUSE_RETRY_MS, TRANSFER_CONNECTIONS } from '../../src/transfer/controller';
 import { pauseWords } from '../../src/transfer/words';
 import { aRecord } from './fakeNative';
 import { MAC, PIN, LinkError, harness, id, settle, token } from './harness';
@@ -231,6 +231,87 @@ describe('native events', () => {
     assert.equal(h.native.listenerCount(), 7);
     h.controller.stop();
     assert.equal(h.native.listenerCount(), 0);
+  });
+});
+
+describe('a transfer the system paused while the app is open', () => {
+  /** Sends one file, with timeouts under the test's control and the computer handing out tokens. */
+  async function sendingWithClock() {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = harness();
+    h.link.on('file.offer', offerAccepts(id(1))).on('file.token', () => ({ transferId: id(1), token: token(5), port: 47475, spkiSha256: PIN }));
+    await h.controller.start();
+    await h.controller.send([{ uri: 'u', name: 'n', size: 100 }]);
+    return h;
+  }
+
+  async function pauseAndWait(h: Awaited<ReturnType<typeof sendingWithClock>>, reason: 'person' | 'network' | 'background-limit', wait: number) {
+    h.native.emit('onPaused', { transferId: id(1), reason });
+    mock.timers.tick(wait);
+    await settle();
+  }
+
+  const [FIRST, SECOND, LAST] = SYSTEM_PAUSE_RETRY_MS;
+  const LONG_AFTER = 10 * 60 * 1000;
+
+  it('resumes it once the first wait passes', async (t) => {
+    t.after(() => mock.timers.reset());
+    const h = await sendingWithClock();
+    await pauseAndWait(h, 'background-limit', FIRST - 1);
+    assert.equal(h.native.callsOf('resume').length, 0);
+    mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(h.native.callsOf('resume').map((c) => c.transferId), [id(1)]);
+    assert.equal(h.controller.view().rows[0]!.state, 'running');
+  });
+
+  it('resumes after a network pause too, but never after the person paused it', async (t) => {
+    t.after(() => mock.timers.reset());
+    const h = await sendingWithClock();
+    await pauseAndWait(h, 'network', FIRST);
+    assert.equal(h.native.callsOf('resume').length, 1);
+    await pauseAndWait(h, 'person', LONG_AFTER);
+    assert.equal(h.native.callsOf('resume').length, 1);
+    assert.equal(h.controller.view().rows[0]!.state, 'paused');
+  });
+
+  it('waits longer each time, gives up after the last wait, and starts over once data moves', async (t) => {
+    t.after(() => mock.timers.reset());
+    const h = await sendingWithClock();
+    await pauseAndWait(h, 'background-limit', FIRST);
+    await pauseAndWait(h, 'background-limit', SECOND - 1);
+    assert.equal(h.native.callsOf('resume').length, 1);
+    mock.timers.tick(1);
+    await settle();
+    await pauseAndWait(h, 'background-limit', LAST);
+    assert.equal(h.native.callsOf('resume').length, 3);
+    await pauseAndWait(h, 'background-limit', LONG_AFTER);
+    assert.equal(h.native.callsOf('resume').length, 3);
+
+    h.native.emit('onProgress', { transferId: id(1), bytesDone: 60, bytesTotal: 100, bytesPerSecond: 10 });
+    await pauseAndWait(h, 'background-limit', FIRST);
+    assert.equal(h.native.callsOf('resume').length, 4);
+  });
+
+  it('leaves it paused while the computer is offline; reconnecting resumes it', async (t) => {
+    t.after(() => mock.timers.reset());
+    const h = await sendingWithClock();
+    h.setComputer(null);
+    await pauseAndWait(h, 'background-limit', LONG_AFTER);
+    assert.equal(h.native.callsOf('resume').length, 0);
+    h.setComputer(MAC);
+    await h.controller.computerChanged();
+    assert.equal(h.native.callsOf('resume').length, 1);
+  });
+
+  it('stops waiting when the controller stops', async (t) => {
+    t.after(() => mock.timers.reset());
+    const h = await sendingWithClock();
+    h.native.emit('onPaused', { transferId: id(1), reason: 'background-limit' });
+    h.controller.stop();
+    mock.timers.tick(LONG_AFTER);
+    await settle();
+    assert.equal(h.native.callsOf('resume').length, 0);
   });
 });
 

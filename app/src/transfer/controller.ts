@@ -37,6 +37,14 @@ const GIB = 1024 ** 3;
  * download (running, paused or waiting) still owes.
  */
 export const MAX_RUNNING_TRANSFERS = 3;
+
+/**
+ * Waits before the open app resumes a transfer the system paused. Android's own retry can sit
+ * queued for many minutes after it stops a job; a fresh start from the open app runs at once.
+ * The waits grow so a system that keeps stopping it isn't fought in a tight loop, and they start
+ * over once the transfer moves data again.
+ */
+export const SYSTEM_PAUSE_RETRY_MS = [5_000, 30_000, 120_000] as const;
 /** With auto-save on, a file bigger than this is asked about (the Incoming sheet), not saved silently. */
 export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
@@ -252,6 +260,9 @@ export class TransferController {
   private queueCount = 0;
   private sendCount = 0;
   private readonly sendBatches: SendBatch[] = [];
+  /** Resumes tried for each system-paused transfer since it last moved data. */
+  private readonly systemRetries = new Map<string, number>();
+  private readonly systemRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What auto-save took from each computer lately, for AUTO_SAVE_MAX_WINDOW_BYTES. */
   private autoSaved: { agentId: string; at: number; size: number }[] = [];
   /** Bumped each time a computer is forgotten, so a pull or offer under way for it stops. */
@@ -278,6 +289,8 @@ export class TransferController {
   stop(): void {
     this.unsubscribers.forEach((off) => off());
     this.unsubscribers = [];
+    this.systemRetryTimers.forEach((timer) => clearTimeout(timer));
+    this.systemRetryTimers.clear();
     this.starting = null;
   }
 
@@ -752,11 +765,11 @@ export class TransferController {
   private listen(): void {
     const { native } = this.deps;
     const subs = [
-      native.addListener('onProgress', (e: ProgressEvent) => this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond, state: 'running' })),
+      native.addListener('onProgress', (e: ProgressEvent) => this.progressed(e)),
       native.addListener('onDone', (e: DoneEvent) => this.slotFreed(() => this.finished(e))),
       native.addListener('onFailed', (e: FailedEvent) => this.slotFreed(() => this.failed(e.transferId, e.code))),
       native.addListener('onCancelled', (e: TransferIdEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'cancelled', bytesPerSecond: 0 }))),
-      native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0, pauseReason: e.reason }))),
+      native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.paused(e))),
       native.addListener('onNeedsToken', (e: TransferIdEvent) => void this.needsToken(e.transferId)),
       native.addListener('onShared', (e: { items: SharedItem[] }) => this.addShared(e.items)),
     ];
@@ -764,6 +777,42 @@ export class TransferController {
   }
 
   /** A transfer ended or stopped: record it, then a queued download may take its slot. */
+  private progressed(e: ProgressEvent): void {
+    this.systemRetries.delete(e.transferId);
+    this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond, state: 'running' });
+  }
+
+  private paused(e: PausedEvent): void {
+    this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0, pauseReason: e.reason });
+    if (e.reason !== 'person') this.retryAfterSystemPause(e.transferId);
+  }
+
+  /** Resumes a transfer the system paused after the next wait in SYSTEM_PAUSE_RETRY_MS; none once they run out. */
+  private retryAfterSystemPause(transferId: string): void {
+    const tries = this.systemRetries.get(transferId) ?? 0;
+    const wait = SYSTEM_PAUSE_RETRY_MS[tries];
+    if (wait === undefined || this.systemRetryTimers.has(transferId)) return;
+    this.systemRetries.set(transferId, tries + 1);
+    const timer = setTimeout(() => {
+      this.systemRetryTimers.delete(transferId);
+      this.resumeSystemPaused(transferId).catch((err: unknown) =>
+        this.deps.say({ tone: 'fail', title: "Couldn't resume a paused file", detail: errorText(err) }),
+      );
+    }, wait);
+    this.systemRetryTimers.set(transferId, timer);
+  }
+
+  /**
+   * Resumes the transfer if it still waits on the system and its computer is connected. Offline,
+   * it stays paused: computerChanged resumes it when the link is back.
+   */
+  private async resumeSystemPaused(transferId: string): Promise<void> {
+    const row = this.row(transferId);
+    if (!row || row.state !== 'paused' || row.pauseReason === 'person' || this.saved.pausedByPerson.includes(transferId)) return;
+    if (this.deps.computer()?.agentId !== row.agentId) return;
+    await this.resumeWithinCap(row, 'resume');
+  }
+
   private slotFreed(record: () => void): void {
     record();
     this.startNextQueued();
