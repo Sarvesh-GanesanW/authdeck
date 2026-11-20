@@ -1,5 +1,5 @@
 /** Every transfer this phone knows: progress, speed and time left, with Pause, Resume, Cancel, Try again and Open. */
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
 import { haptics } from '../../lib/haptics';
@@ -116,7 +116,7 @@ function QueuedRow({ name, size, onCancel }: { name: string; size: number; onCan
 }
 
 function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
-  const view = rowView(row, computerName);
+  const view = rowView(row, computerName, Platform.OS);
   return (
     <View style={{ gap: 8, paddingHorizontal: 18, paddingVertical: 14 }}>
       <View style={{ gap: 2 }}>
@@ -143,6 +143,11 @@ function TransferRowView({ row, computerName }: { row: TransferRow; computerName
           </Text>
         ) : null}
       </View>
+      {view.note ? (
+        <Text variant="caption" tone="dim">
+          {view.note}
+        </Text>
+      ) : null}
       {view.problem ? (
         <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">
           {view.problem}

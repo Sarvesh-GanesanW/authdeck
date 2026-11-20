@@ -109,8 +109,8 @@ describe('the download queue', () => {
     const row = () => h.controller.view().rows.find((r) => r.transferId === first)!;
     assert.equal(h.native.callsOf('resume').length, 0, 'no fourth running download');
     assert.equal(row().queued, true);
-    assert.equal(rowView(row(), 'MacBook').status, 'Waiting to start');
-    assert.deepEqual(rowView(row(), 'MacBook').actions, ['cancel']);
+    assert.equal(rowView(row(), 'MacBook', 'android').status, 'Waiting to start');
+    assert.deepEqual(rowView(row(), 'MacBook', 'android').actions, ['cancel']);
 
     h.native.emit('onDone', { transferId: started(h)[3], size: 10 * MB });
     await settle();
@@ -458,8 +458,8 @@ describe('uploads share the cap', () => {
     await h.controller.retry(first!);
     const row = () => h.controller.view().rows.find((r) => r.transferId === first)!;
     assert.equal(row().queued, true);
-    assert.equal(rowView(row(), 'MacBook').status, 'Waiting to start');
-    assert.deepEqual(rowView(row(), 'MacBook').actions, ['cancel']);
+    assert.equal(rowView(row(), 'MacBook', 'android').status, 'Waiting to start');
+    assert.deepEqual(rowView(row(), 'MacBook', 'android').actions, ['cancel']);
     h.native.emit('onDone', { transferId: uploads(h)[1], size: MB });
     await settle();
     await settle();

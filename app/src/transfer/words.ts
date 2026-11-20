@@ -2,7 +2,7 @@
  * How file transfers read on screen: sizes, speeds, time left, and each failure in plain words.
  * Pure. The person never sees the protocol's own terms (tokens, chunks, pins).
  */
-import type { TransferDirection, TransferErrorCode } from '../../modules/authdeck-transfer';
+import type { PausedEvent, TransferDirection, TransferErrorCode } from '../../modules/authdeck-transfer';
 import { THIS_DEVICE, THIS_DEVICE_START } from '../platform/deviceNoun';
 
 const UNITS = ['KB', 'MB', 'GB', 'TB'] as const;
@@ -68,6 +68,34 @@ export function noRoomOnPhone(fileName: string, needed: number): { title: string
     title: `${fileName} didn't fit on ${THIS_DEVICE}`,
     detail: `It needs ${sizeWords(needed)} free, counting the other files still arriving. Free up space, then try again.`,
   };
+}
+
+/** Why a transfer is paused, as native reports it; unknown after a restart. */
+export type PauseReason = PausedEvent['reason'];
+
+/** A paused row's label, and a longer note when the person should know why or what to do. */
+export interface PauseWords {
+  label: string;
+  note: string | null;
+}
+
+/**
+ * A pause in the person's words. `platform` is `Platform.OS`: only Android has a setting that
+ * keeps the system from pausing a transfer, so only Android names it.
+ */
+export function pauseWords(reason: PauseReason | undefined, platform: string): PauseWords {
+  switch (reason) {
+    case undefined:
+    case 'person':
+      return { label: 'Paused', note: null };
+    case 'network':
+      return { label: 'Waiting for the network', note: 'It continues by itself when the connection is back.' };
+    case 'background-limit': {
+      const why = `${THIS_DEVICE_START}'s system paused it. It continues when the system allows.`;
+      const fix = "To keep it going, set AuthDeck's battery use to \"No restrictions\" in the phone's app settings.";
+      return { label: 'Paused by the system', note: platform === 'android' ? `${why} ${fix}` : why };
+    }
+  }
 }
 
 /** What went wrong, and whether trying again can help. */

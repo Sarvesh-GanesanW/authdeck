@@ -1,6 +1,6 @@
 /** What the transfer screens show for each transfer, offer and share. Pure. */
 import type { IncomingOffer, TransferRow } from '../../transfer/controller';
-import { directionWords, sizeWords, speedWords, timeLeftWords } from '../../transfer/words';
+import { directionWords, pauseWords, sizeWords, speedWords, timeLeftWords } from '../../transfer/words';
 
 export type RowAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'open' | 'remove';
 
@@ -17,6 +17,8 @@ export interface RowView {
   timeLeft: string | null;
   /** The failure in plain words, for a failed row. */
   problem: string | null;
+  /** Why a paused row waits and what, if anything, the person can do. */
+  note: string | null;
   /** Buttons, in the order they are drawn; the last one is the main one. */
   actions: RowAction[];
 }
@@ -34,7 +36,8 @@ function amountWords(row: TransferRow): string {
   return `${sizeWords(row.bytesDone)} of ${sizeWords(row.size)}`;
 }
 
-export function rowView(row: TransferRow, computerName: string): RowView {
+/** [platform] is `Platform.OS`; it decides whether a system pause names Android's battery setting. */
+export function rowView(row: TransferRow, computerName: string, platform: string): RowView {
   const base = {
     name: row.name,
     direction: directionWords(row.direction, computerName),
@@ -42,6 +45,7 @@ export function rowView(row: TransferRow, computerName: string): RowView {
     speed: null,
     timeLeft: null,
     problem: null,
+    note: null,
   };
   // Resume or Try again waits for one of the download slots.
   if (row.queued) return { ...base, status: 'Waiting to start', actions: ['cancel'] };
@@ -54,8 +58,10 @@ export function rowView(row: TransferRow, computerName: string): RowView {
         timeLeft: timeLeftWords(row.size - row.bytesDone, row.bytesPerSecond),
         actions: ['cancel', 'pause'],
       };
-    case 'paused':
-      return { ...base, status: `Paused at ${amountWords(row)}`, actions: ['cancel', 'resume'] };
+    case 'paused': {
+      const pause = pauseWords(row.pauseReason, platform);
+      return { ...base, status: `${pause.label} at ${amountWords(row)}`, note: pause.note, actions: ['cancel', 'resume'] };
+    }
     case 'waiting-token':
       return { ...base, status: `Waiting for ${computerName}`, actions: ['cancel'] };
     case 'failed':

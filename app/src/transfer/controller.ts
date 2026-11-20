@@ -22,7 +22,7 @@ import type {
   TransferState,
 } from '../../modules/authdeck-transfer';
 import type { FileMethod, FileMethods, FileTicket } from '../protocol';
-import { cleanFileName, type FailureWords, failureWords, goneWords, noRoomForSeveral, noRoomOnComputer, noRoomOnPhone, swappedPullWords } from './words';
+import { cleanFileName, type FailureWords, failureWords, type PauseReason, goneWords, noRoomForSeveral, noRoomOnComputer, noRoomOnPhone, swappedPullWords } from './words';
 
 /** Parallel connections per transfer: the spike's choice for Wi-Fi (docs/file-transfer.md, decision 5). */
 export const TRANSFER_CONNECTIONS = 4;
@@ -127,6 +127,8 @@ export interface TransferRow {
   savedName?: string;
   /** Resume or Try again is waiting for a free transfer slot. */
   queued?: boolean;
+  /** Why native paused it; kept only while paused, and not saved, so a restarted app shows a plain pause. */
+  pauseReason?: PauseReason;
 }
 
 /** A file a computer offered this phone, waiting for Save or Decline. */
@@ -172,6 +174,13 @@ export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], qu
 const FINISHED: ReadonlySet<TransferState> = new Set(['done', 'failed', 'cancelled']);
 
 export const isFinished = (row: TransferRow): boolean => FINISHED.has(row.state);
+
+/** [row] with [patch] applied; a pause reason only lasts while the row stays paused. */
+function patched(row: TransferRow, patch: Partial<TransferRow>): TransferRow {
+  const next = { ...row, ...patch };
+  if (next.state !== 'paused') delete next.pauseReason;
+  return next;
+}
 
 /** The computer answered that a transfer or offer no longer exists there. */
 const isGone = (err: unknown): boolean => (err as LinkFailure | null)?.code === 'not_found';
@@ -747,7 +756,7 @@ export class TransferController {
       native.addListener('onDone', (e: DoneEvent) => this.slotFreed(() => this.finished(e))),
       native.addListener('onFailed', (e: FailedEvent) => this.slotFreed(() => this.failed(e.transferId, e.code))),
       native.addListener('onCancelled', (e: TransferIdEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'cancelled', bytesPerSecond: 0 }))),
-      native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0 }))),
+      native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0, pauseReason: e.reason }))),
       native.addListener('onNeedsToken', (e: TransferIdEvent) => void this.needsToken(e.transferId)),
       native.addListener('onShared', (e: { items: SharedItem[] }) => this.addShared(e.items)),
     ];
@@ -860,7 +869,7 @@ export class TransferController {
 
   private patchRow(transferId: string, patch: Partial<TransferRow>): void {
     if (!this.row(transferId)) return;
-    this.update({ rows: this.view().rows.map((row) => (row.transferId === transferId ? { ...row, ...patch } : row)) });
+    this.update({ rows: this.view().rows.map((row) => (row.transferId === transferId ? patched(row, patch) : row)) });
   }
 
   private rowFrom(record: TransferRecord): TransferRow {

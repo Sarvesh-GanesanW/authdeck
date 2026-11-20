@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -28,6 +29,7 @@ import androidx.work.workDataOf
 import kotlin.concurrent.thread
 
 private const val EXTRA_TRANSFER_ID = "transferId"
+private const val TAG = "AuthdeckTransfer"
 
 /** Runs a transfer outside the app's screens, so it keeps going when the person leaves the app. */
 interface BackgroundRunner {
@@ -112,6 +114,13 @@ fun pauseReasonForStop(stopReason: Int): PauseReason? = when (stopReason) {
   else -> PauseReason.BACKGROUND_LIMIT
 }
 
+/**
+ * The log line for a job Android stopped: only the raw stop reason and the transfer's state, so
+ * tests can read why with logcat while nothing about the file, the computer or a token leaves.
+ */
+fun jobStopLogLine(stopReason: Int, state: TransferState?): String =
+  "job stopped: stopReason=$stopReason state=${state?.wire ?: "unknown"}"
+
 /** The user-initiated data transfer job: shows the notification at once, then runs the chunk loop on its own thread. */
 class TransferJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
@@ -132,8 +141,12 @@ class TransferJobService : JobService() {
 
   override fun onStopJob(params: JobParameters): Boolean {
     val transferId = params.extras.getString(EXTRA_TRANSFER_ID) ?: return false
+    val manager = TransferManager.get(this)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      Log.i(TAG, jobStopLogLine(params.stopReason, manager.storedTransfer(transferId)?.state))
+    }
     val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) pauseReasonForStop(params.stopReason) else PauseReason.BACKGROUND_LIMIT
-    reason?.let { TransferManager.get(this).stopForSystem(transferId, it) }
+    reason?.let { manager.stopForSystem(transferId, it) }
     // Android runs the job again once the network or the system allows; a pause by the person stays paused.
     return reason == PauseReason.NETWORK || reason == PauseReason.BACKGROUND_LIMIT
   }

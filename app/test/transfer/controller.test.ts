@@ -5,7 +5,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { rowView } from '../../src/screens/transfer/view';
 import { TRANSFER_CONNECTIONS } from '../../src/transfer/controller';
+import { pauseWords } from '../../src/transfer/words';
 import { aRecord } from './fakeNative';
 import { MAC, PIN, LinkError, harness, id, settle, token } from './harness';
 
@@ -229,6 +231,82 @@ describe('native events', () => {
     assert.equal(h.native.listenerCount(), 7);
     h.controller.stop();
     assert.equal(h.native.listenerCount(), 0);
+  });
+});
+
+describe('why a transfer is paused', () => {
+  async function sending() {
+    const h = harness();
+    h.link.on('file.offer', offerAccepts(id(1)));
+    await h.controller.start();
+    await h.controller.send([{ uri: 'u', name: 'n', size: 100 }]);
+    return h;
+  }
+
+  for (const reason of ['person', 'network', 'background-limit'] as const) {
+    it(`keeps the ${reason} reason on the paused row`, async () => {
+      const h = await sending();
+      h.native.emit('onPaused', { transferId: id(1), reason });
+      const row = h.controller.view().rows[0]!;
+      assert.equal(row.state, 'paused');
+      assert.equal(row.pauseReason, reason);
+    });
+  }
+
+  it('forgets the reason once the row runs again', async () => {
+    const h = await sending();
+    h.native.emit('onPaused', { transferId: id(1), reason: 'background-limit' });
+    h.native.emit('onProgress', { transferId: id(1), bytesDone: 50, bytesTotal: 100, bytesPerSecond: 10 });
+    const row = h.controller.view().rows[0]!;
+    assert.equal(row.state, 'running');
+    assert.equal('pauseReason' in row, false);
+  });
+
+  it('never saves the reason, so a restarted app shows a plain pause', async () => {
+    const h = await sending();
+    h.native.emit('onPaused', { transferId: id(1), reason: 'network' });
+    assert.doesNotMatch(JSON.stringify(h.saved()), /pauseReason|network/);
+
+    const restarted = harness({ computer: null, saved: h.saved() });
+    restarted.native.records = [aRecord({ transferId: id(1), state: 'paused' })];
+    await restarted.controller.start();
+    const row = restarted.controller.view().rows[0]!;
+    assert.equal(row.pauseReason, undefined);
+    assert.match(rowView(row, 'MacBook', 'android').status, /^Paused at /);
+  });
+
+  it('says a pause by the person plainly, with no note, on both platforms', () => {
+    for (const platform of ['android', 'ios']) {
+      assert.deepEqual(pauseWords('person', platform), { label: 'Paused', note: null });
+      assert.deepEqual(pauseWords(undefined, platform), { label: 'Paused', note: null });
+    }
+  });
+
+  it('says a network pause waits and continues by itself, on both platforms', () => {
+    for (const platform of ['android', 'ios']) {
+      const words = pauseWords('network', platform);
+      assert.equal(words.label, 'Waiting for the network');
+      assert.match(words.note!, /continues by itself/);
+    }
+  });
+
+  it('names the battery setting for a system pause on Android only', () => {
+    const android = pauseWords('background-limit', 'android');
+    const ios = pauseWords('background-limit', 'ios');
+    assert.equal(android.label, 'Paused by the system');
+    assert.equal(ios.label, 'Paused by the system');
+    for (const words of [android, ios]) assert.match(words.note!, /system paused it\. It continues when the system allows\./);
+    assert.match(android.note!, /battery use to "No restrictions" in the phone's app settings/);
+    assert.doesNotMatch(ios.note!, /battery|restrictions/i);
+  });
+
+  it('shows the reason and its note in the row', async () => {
+    const h = await sending();
+    h.native.emit('onPaused', { transferId: id(1), reason: 'background-limit' });
+    const view = rowView(h.controller.view().rows[0]!, 'MacBook', 'android');
+    assert.equal(view.status, 'Paused by the system at 0 bytes of 100 bytes');
+    assert.equal(view.note, pauseWords('background-limit', 'android').note);
+    assert.deepEqual(view.actions, ['cancel', 'resume']);
   });
 });
 

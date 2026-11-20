@@ -117,7 +117,7 @@ describe('transfer list rows', () => {
   });
 
   it('shows name, direction, progress, speed and time left for a running transfer, with Pause and Cancel', () => {
-    const view = rowView(row({}), 'Mac');
+    const view = rowView(row({}), 'Mac', 'android');
     assert.equal(view.direction, 'To Mac');
     assert.equal(view.progress, 0.25);
     assert.equal(view.status, '250 MB of 1 GB');
@@ -127,15 +127,15 @@ describe('transfer list rows', () => {
   });
 
   it('offers Resume when paused, Open when a download is saved, Try again when it can help', () => {
-    assert.deepEqual(rowView(row({ state: 'paused' }), 'Mac').actions, ['cancel', 'resume']);
-    const saved = rowView(row({ state: 'done', direction: 'download', savedUri: 'content://x', savedName: 'clip (1).mov' }), 'Mac');
+    assert.deepEqual(rowView(row({ state: 'paused' }), 'Mac', 'android').actions, ['cancel', 'resume']);
+    const saved = rowView(row({ state: 'done', direction: 'download', savedUri: 'content://x', savedName: 'clip (1).mov' }), 'Mac', 'android');
     assert.deepEqual(saved.actions, ['remove', 'open']);
     assert.equal(saved.status, 'Saved as clip (1).mov');
     assert.equal(saved.direction, 'From Mac');
-    const failed = rowView(row({ state: 'failed', failure: { message: 'Couldn’t reach Mac.', canRetry: true } }), 'Mac');
+    const failed = rowView(row({ state: 'failed', failure: { message: 'Couldn’t reach Mac.', canRetry: true } }), 'Mac', 'android');
     assert.deepEqual(failed.actions, ['remove', 'retry']);
     assert.equal(failed.problem, 'Couldn’t reach Mac.');
-    assert.deepEqual(rowView(row({ state: 'failed', failure: { message: 'x', canRetry: false } }), 'Mac').actions, ['remove']);
+    assert.deepEqual(rowView(row({ state: 'failed', failure: { message: 'x', canRetry: false } }), 'Mac', 'android').actions, ['remove']);
   });
 
   it('counts running and waiting transfers for the indicator, with their progress together', () => {
