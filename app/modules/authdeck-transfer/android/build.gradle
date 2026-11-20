@@ -12,6 +12,8 @@ android {
     versionCode 1
     versionName "0.1.0"
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    // Keeps what WorkManager creates by reflection when the app's release build is shrunk.
+    consumerProguardFiles 'proguard-rules.pro'
   }
 }
 

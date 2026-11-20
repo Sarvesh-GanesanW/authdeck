@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.OpenableColumns
 import android.util.Log
 import java.io.File
@@ -145,15 +147,30 @@ class ShareReceiverActivity : Activity() {
   private fun openApp(uris: List<Uri>) {
     val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (uris.isNotEmpty()) {
+    // Only a grant this activity holds can be passed on: asking Android to pass one it lacks (an app
+    // that shared without granting read access) makes startActivity throw and AuthDeck crash.
+    val held = uris.filter(::holdsRead)
+    if (held.isNotEmpty()) {
       // Read grants last only as long as the activity holding them; pass them to the app's own screen.
-      val clip = ClipData.newRawUri("shared", uris.first())
-      uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+      val clip = ClipData.newRawUri("shared", held.first())
+      held.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
       launch.clipData = clip
       launch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    startActivity(launch)
+    try {
+      startActivity(launch)
+    } catch (refused: SecurityException) {
+      // A provider that reports a grant it then refuses to pass on: open the app without the grants.
+      Log.w(TAG, "passing on shared read grants was refused: ${refused.javaClass.name}")
+      launch.clipData = null
+      launch.flags = launch.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION.inv()
+      startActivity(launch)
+    }
   }
+
+  private fun holdsRead(uri: Uri): Boolean =
+    checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+      PackageManager.PERMISSION_GRANTED
 
   private fun sharedUris(intent: Intent?): List<Uri> {
     if (intent == null) return emptyList()
