@@ -16,7 +16,7 @@ import { device } from '../platform/device';
 import type { FileMethod, FileMethods } from '../protocol';
 import { useLive } from '../state/live';
 import { useStore } from '../state/store';
-import { EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
+import { type ChosenComputer, EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
 import { askForNotificationsOnce } from './notifications';
 import { readSavedTransfers } from './saved';
 import { TRANSFER_SHOTS, shotTransferModule } from './shots';
@@ -45,6 +45,12 @@ function connectedComputer(): TransferComputer | null {
   return { agentId: agent.agentId, name: agent.name, host };
 }
 
+function chosenComputer(): ChosenComputer | null {
+  const { agent } = useLive.getState();
+  if (!agent || !transferOfferedFor(transfersRunHere, agent, useStore.getState().activeId)) return null;
+  return { agentId: agent.agentId, name: agent.name };
+}
+
 function computerName(agentId: string): string {
   return useStore.getState().computers.find((c) => c.agentId === agentId)?.name ?? 'The computer';
 }
@@ -55,6 +61,7 @@ export const transfers: TransferController | null =
         native,
         link,
         computer: connectedComputer,
+        chosenComputer,
         computerName,
         storage: {
           load: async () => readSavedTransfers(await AsyncStorage.getItem(SAVED_KEY)),

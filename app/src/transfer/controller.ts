@@ -56,6 +56,9 @@ export interface TransferComputer {
   host: string;
 }
 
+/** A computer files can be queued for while its link is down: who, not where. */
+export type ChosenComputer = Pick<TransferComputer, 'agentId' | 'name'>;
+
 /** A link failure the controller tells apart: the computer said it has no such transfer or offer. */
 export interface LinkFailure {
   code: string;
@@ -92,6 +95,12 @@ export interface TransferDeps {
   link: FileLink;
   /** The active computer, or null while it is offline or doesn't serve file transfer. */
   computer(): TransferComputer | null;
+  /**
+   * The active computer even while its link is down, or null if it doesn't serve file transfer.
+   * Picking files sends AuthDeck to the background, which drops the link; what was picked waits
+   * for this computer instead of being refused.
+   */
+  chosenComputer(): ChosenComputer | null;
   /** A saved computer's name, for transfers whose computer isn't the active one. */
   computerName(agentId: string): string;
   storage: TransferStorage;
@@ -203,7 +212,7 @@ interface NoRoom {
 
 /** One Send's files: their refusals are told in one notice once the last of them was offered. */
 interface SendBatch {
-  computer: TransferComputer;
+  computer: ChosenComputer;
   sendIds: Set<string>;
   noRoom: NoRoom[];
 }
@@ -283,8 +292,13 @@ export class TransferController {
   /** Queues each file for the active computer; each is offered and uploaded once a slot is free. */
   async send(files: readonly OutgoingFile[]): Promise<void> {
     if (files.length === 0) return;
-    const computer = this.requireComputer();
-    if (!computer) return;
+    // The picker just sent AuthDeck to the background, so the link is often still reconnecting:
+    // the files wait in the queue and start once the computer is back (computerChanged).
+    const computer = this.deps.computer() ?? this.deps.chosenComputer();
+    if (!computer) {
+      this.requireComputer();
+      return;
+    }
     await this.deps.beforeTransfer();
     const sends = files.map((file): QueuedSend => ({
       sendId: `send-${++this.sendCount}`,
@@ -354,7 +368,7 @@ export class TransferController {
     this.sayNoRoom(batch.computer, batch.noRoom);
   }
 
-  private sayNoRoom(computer: TransferComputer, noRoom: NoRoom[]): void {
+  private sayNoRoom(computer: ChosenComputer, noRoom: NoRoom[]): void {
     if (noRoom.length === 0) return;
     const first = noRoom[0]!;
     if (noRoom.length === 1) {

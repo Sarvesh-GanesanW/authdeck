@@ -82,6 +82,25 @@ describe('phone to computer', () => {
     assert.equal(h.link.sent.length, 0);
     assert.match(h.notices[0]!.title, /isn't connected/);
   });
+
+  it('queues files picked while the link reconnects and offers them once it is back', async () => {
+    // Opening the system picker sends AuthDeck to the background, which drops the link.
+    const h = harness({ computer: null });
+    h.setChosen({ agentId: MAC.agentId, name: MAC.name });
+    h.link.on('file.offer', offerAccepts(id(1)));
+    await h.controller.start();
+    await h.controller.send([{ uri: 'content://media/1', name: 'b.mov', size: 50 * MB }]);
+    assert.equal(h.link.sent.length, 0);
+    assert.deepEqual(h.notices, []);
+    assert.equal(h.controller.view().queuedSends.length, 1);
+
+    h.setComputer(MAC);
+    await h.controller.computerChanged();
+    await settle();
+    assert.deepEqual(h.link.sentOf('file.offer'), [{ name: 'b.mov', size: 50 * MB }]);
+    assert.equal(h.native.callsOf('startUpload').length, 1);
+    assert.equal(h.controller.view().queuedSends.length, 0);
+  });
 });
 
 describe('computer to phone', () => {

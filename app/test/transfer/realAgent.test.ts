@@ -41,6 +41,7 @@ function controllerOverSession() {
     native,
     link: { request: <M extends FileMethod>(method: M, params: FileMethods[M]['params']) => session.request(method, params) as Promise<FileMethods[M]['result']> },
     computer: () => ({ agentId: 'agent', name: 'Mac', host: LOOPBACK }),
+    chosenComputer: () => ({ agentId: 'agent', name: 'Mac' }),
     computerName: () => 'Mac',
     storage: { load: async () => saved, save: async (next) => void (saved = next) },
     beforeTransfer: async () => undefined,

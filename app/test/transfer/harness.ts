@@ -1,6 +1,6 @@
 /** A TransferController over the fake native module, a scripted link and in-memory saved state. */
 import type { FileMethod, FileMethods } from '../../src/protocol';
-import { EMPTY_SAVED, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferNotice } from '../../src/transfer/controller';
+import { type ChosenComputer, EMPTY_SAVED, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferNotice } from '../../src/transfer/controller';
 import { FakeTransferModule } from './fakeNative';
 
 export const MAC: TransferComputer = { agentId: 'agent-mac', name: 'MacBook', host: '192.168.1.20' };
@@ -48,6 +48,8 @@ export interface Harness {
   notices: TransferNotice[];
   saved: () => SavedTransfers;
   setComputer: (computer: TransferComputer | null) => void;
+  /** The computer files queue for while offline; follows the connected one unless set. */
+  setChosen: (computer: ChosenComputer | null) => void;
   beforeTransferCalls: () => number;
 }
 
@@ -59,11 +61,13 @@ export function harness(
   const notices: TransferNotice[] = [];
   let saved: SavedTransfers = { ...EMPTY_SAVED, ...options.saved };
   let computer = options.computer === undefined ? MAC : options.computer;
+  let chosen: ChosenComputer | null | undefined;
   let asked = 0;
   const controller = new TransferController({
     native,
     link,
     computer: () => computer,
+    chosenComputer: () => (chosen === undefined ? computer : chosen),
     computerName: (agentId) => (agentId === MAC.agentId ? MAC.name : 'Desktop'),
     storage: {
       load: async () => saved,
@@ -85,6 +89,9 @@ export function harness(
     saved: () => saved,
     setComputer: (next) => {
       computer = next;
+    },
+    setChosen: (next) => {
+      chosen = next;
     },
     beforeTransferCalls: () => asked,
   };
