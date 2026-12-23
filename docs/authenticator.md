@@ -67,7 +67,7 @@ append check (`planAppend`):
   them.
 - The agent serves solo vaults only, in its own folder: it reads no team folder, refuses to
   create or change any other kind of vault ("This vault was made by a newer or test build of
-  AuthDeck. Multi-device vaults arrive in 0.4."; no released build could make one, since 0.2.0
+  AuthDeck. This version keeps a vault on one device only."; no released build could make one, since 0.2.0
   had no vault screens, so nothing needs converting), and refuses join requests. The multi-device code
   stays behind one switch, `MULTI_DEVICE_VAULTS` (`vault/features.ts`), off in 0.3.0; the app
   hides adding, approving and joining devices, the device list, roles and team folders behind the

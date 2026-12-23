@@ -366,8 +366,8 @@ function appliedNewRestore(entries: readonly VaultEntry[], before: VaultState, a
   });
 }
 
-/** 0.3.0 keeps solo vaults only; no released build could make any other kind. */
-const SOLO_ONLY = 'This vault was made by a newer or test build of AuthDeck. Multi-device vaults arrive in 0.4.';
+/** A vault is kept on one device; no released build could make any other kind. */
+const SOLO_ONLY = 'This vault was made by a newer or test build of AuthDeck. This version keeps a vault on one device only.';
 const NOT_SOLO_RETIRE = 'Only a vault kept on one device (a solo vault) can be retired from a device.';
 
 /**

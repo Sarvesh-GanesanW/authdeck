@@ -59,7 +59,7 @@ test('the agent creates a solo vault in its own folder and reads no team folder'
 for (const kind of ['personal', 'team'] as const) {
   test(`the agent refuses to create a ${kind} vault`, () => {
     const { created } = founded(kind);
-    assert.throws(() => store.append(created.vaultId, [created.entry], false), /made by a newer or test build of AuthDeck\. Multi-device vaults arrive in 0\.4\./);
+    assert.throws(() => store.append(created.vaultId, [created.entry], false), /made by a newer or test build of AuthDeck\. This version keeps a vault on one device only\./);
   });
 }
 
@@ -68,7 +68,7 @@ test('the agent refuses to append to a multi-device vault already in its folder'
   vaultFeatures.multiDevice = true;
   store.append(created.vaultId, [created.entry], false);
   vaultFeatures.multiDevice = false;
-  assert.throws(() => store.append(created.vaultId, [set.entry], false), /made by a newer or test build of AuthDeck\. Multi-device vaults arrive in 0\.4\./);
+  assert.throws(() => store.append(created.vaultId, [set.entry], false), /made by a newer or test build of AuthDeck\. This version keeps a vault on one device only\./);
 });
 
 test('the agent refuses a key change a device signs in a solo vault', () => {
