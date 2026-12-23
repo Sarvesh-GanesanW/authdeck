@@ -44,17 +44,22 @@ async function main(): Promise<void> {
       if (command.revokeAll) {
         let count = 0;
         updateConfig(home, (latest) => {
-          count = latest.devices.length;
+          count = latest.devices.length + (latest.websiteDevices ?? []).length;
           latest.devices = [];
+          latest.websiteDevices = [];
         });
         console.log(`Unpaired ${count} device(s). A running agent cuts them off now; they must pair again.`);
         return;
       }
       const config = loadConfig(home);
-      if (config.devices.length === 0) console.log('No paired devices.');
+      const browsers = config.websiteDevices ?? [];
+      if (config.devices.length + browsers.length === 0) console.log('No paired devices.');
       for (const d of config.devices) {
         const repair = d.linkKey ? '' : ', must pair again: the connection is now encrypted';
         console.log(`${printableName(d.deviceName)}  (paired ${d.pairedAt.slice(0, 10)}, last seen ${d.lastSeenAt.slice(0, 16).replace('T', ' ')}${repair})`);
+      }
+      for (const b of browsers) {
+        console.log(`${printableName(b.deviceName)} on ${b.site}, may press keys  (paired ${b.pairedAt.slice(0, 10)}, last seen ${b.lastSeenAt.slice(0, 16).replace('T', ' ')})`);
       }
       return;
     }

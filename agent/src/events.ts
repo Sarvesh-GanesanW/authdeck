@@ -25,11 +25,14 @@ export type AgentEvent =
    * after too many wrong PINs): read it again with RunningAgent.pairingWindow(). Never carries them.
    */
   | { type: 'pairing.changed' }
+  /** The websites, the project folders, the shared keys or their marks changed, or a website asked to be let in. */
+  | { type: 'websites.changed' }
   | { type: 'device.paired'; deviceId: string; deviceName: string }
   | { type: 'device.connected'; deviceId: string; deviceName: string }
   | { type: 'device.disconnected'; deviceId: string }
   | { type: 'device.revoked'; deviceId: string }
-  | ({ type: 'action.started'; actionId: number; deviceName: string; at: number } & ActivitySummary)
+  /** `site` is set when a website asked for it: the website's address, as the browser named it. */
+  | ({ type: 'action.started'; actionId: number; deviceName: string; at: number; site?: string } & ActivitySummary)
   | { type: 'action.finished'; actionId: number; ok: true; durationMs: number; exitCode?: number }
   | { type: 'action.finished'; actionId: number; ok: false; durationMs: number; failure: ActionFailure };
 

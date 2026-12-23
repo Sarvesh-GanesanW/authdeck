@@ -57,12 +57,12 @@ export class GitUnavailable extends Error {
 }
 
 /** Runs git in `cwd`. Resolves with its exit code; rejects only when git can't be started. */
-export function runGit(cwd: string, args: readonly string[], input?: string): Promise<GitRun> {
+export function runGit(cwd: string, args: readonly string[], input?: string, timeoutMs: number = GIT_TIMEOUT_MS): Promise<GitRun> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       [...SAFE_CONFIG, ...args],
-      { cwd, encoding: 'buffer', env: gitEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_OUTPUT_BYTES, windowsHide: true, shell: false },
+      { cwd, encoding: 'buffer', env: gitEnv(), timeout: timeoutMs, maxBuffer: GIT_MAX_OUTPUT_BYTES, windowsHide: true, shell: false },
       (err, stdout) => {
         if (!err) return resolve({ code: 0, stdout });
         const code = (err as { code?: unknown }).code;

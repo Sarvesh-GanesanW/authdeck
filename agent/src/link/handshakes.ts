@@ -51,6 +51,8 @@ export interface PairRequest {
   deviceId: string;
   deviceName: string;
   form?: DeviceForm;
+  /** A page on this computer asks to be let in like a website: it may press keys and nothing else. */
+  scope?: 'press';
 }
 
 /** App to agent, inside the first encrypted handshake payload it sends. */
@@ -99,6 +101,7 @@ function parsePairRequest(value: unknown): (PairRequest & { secret?: string }) |
     deviceId: fields.deviceId,
     deviceName: fields.deviceName,
     ...(form ? { form } : {}),
+    ...(fields.scope === 'press' ? { scope: 'press' as const } : {}),
     ...(typeof fields.secret === 'string' ? { secret: fields.secret } : {}),
   };
 }

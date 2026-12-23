@@ -38,14 +38,17 @@ import { FocusTracker, createFocusProbe, focusSupported } from './focus';
 import { currentPlatform, type HostContext } from './host';
 import { LinuxIconResolver } from './icons/linux';
 import { IconService } from './icons/service';
-import { PAIRING_WINDOW_MS, Pairing, type PairingWindow } from './pairing';
+import { PAIRING_WINDOW_MS, Pairing, allowedWebsites, type PairingWindow } from './pairing';
 import { WinHelper } from './platform/winHelper';
-import { ENV_FEATURE, PROTOCOL_VERSION, type AgentInfo, type Platform } from './protocol';
+import { DeckAgent, type AskHere } from './deck/deckAgent';
+import { WebsiteControl } from './deck/control';
+import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, WORK_FEATURE, type AgentFeature, type AgentInfo, type Platform } from './protocol';
 import { AgentServer, type ServerDeps } from './server';
 import { createToolLookup } from './which';
 import { VaultAuthors } from './vaultAuthors';
 import { personalVaultRoot, VaultStore } from './vaultStore';
 import { VaultWatcher } from './vaultWatcher';
+import { WorkRecipes } from './work/recipes';
 
 export const AGENT_VERSION: string = packageJson.version;
 
@@ -67,6 +70,8 @@ export interface AgentOptions {
   onVaultRetired?: ServerDeps['onVaultRetired'];
   /** Env activity and grant changes, for the desktop app's Activity list and grant banner. */
   onEnvEvent?: EnvAgentEventListener;
+  /** Asks at this computer before a marked key runs for a website. Without it such a key is refused. */
+  onAsk?: AskHere;
 }
 
 export interface RunningAgent {
@@ -86,6 +91,8 @@ export interface RunningAgent {
   setShell: (shell: ShellPreference) => void;
   /** Saves the shared folder for team vaults (null to stop using one) and watches it. */
   setTeamFolder: (folder: string | null) => void;
+  /** The websites that may show the deck, their browsers, the project folders and the marks on keys. */
+  websites: WebsiteControl;
   /** Env sets: open grants, End now, and ending every grant on lock or sleep. Inert when env sets couldn't start. */
   env: EnvAgentControl;
 }
@@ -205,7 +212,9 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   );
 
   const envAgent = await startEnv(home, options, log);
-  if (envAgent) agentInfo.features = [ENV_FEATURE];
+  const features: AgentFeature[] = [DECK_FEATURE, WORK_FEATURE];
+  if (envAgent) features.unshift(ENV_FEATURE);
+  agentInfo.features = features;
 
   const linkKey = loadLinkKey(home);
   let shownWindow: string | null = null;
@@ -235,7 +244,12 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   // agent.json as last read or written. The pairing check before every request reads this, not the
   // file: this process's writes land here at once, other processes' through the watch below.
   let cachedConfig = config;
-  const update = (change: (config: AgentConfig) => void) => (cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS));
+  const update = (change: (config: AgentConfig) => void) => {
+    cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS);
+    deck?.settingsChanged();
+    return cachedConfig;
+  };
+  let deck: DeckAgent | null = null;
   const pairing = new Pairing({
     load: () => loadConfig(home),
     update,
@@ -265,6 +279,22 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     emit({ type: 'device.revoked', deviceId });
     return true;
   };
+  const icons = new IconService(path.join(home, 'icons'), host.platform === 'linux' ? new LinuxIconResolver(host.env, host.home) : null);
+  const readConfig = () => cachedConfig;
+  const work = new WorkRecipes({ home, config: readConfig, catalog, runner, dryRun: options.dryRun, log });
+  deck = new DeckAgent({ home, platform: host.platform, config: readConfig, catalog, icons, runner, work, ask: options.onAsk, log, emit });
+  const websites = new WebsiteControl({
+    config: readConfig,
+    update,
+    catalog,
+    commandKeys: () => deck?.commandKeys() ?? [],
+    openPairing: (site) => pairing.openWindow(PAIRING_WINDOW_MS, site),
+    closePairing: () => pairing.closeWindow(),
+    dropUnpaired: () => {
+      for (const deviceId of server?.dropUnpaired() ?? []) emit({ type: 'device.revoked', deviceId });
+    },
+    changed: () => emit({ type: 'websites.changed' }),
+  });
   server = new AgentServer({
     agentInfo,
     port,
@@ -273,7 +303,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     pairing,
     linkKey,
     catalog,
-    icons: new IconService(path.join(home, 'icons'), host.platform === 'linux' ? new LinuxIconResolver(host.env, host.home) : null),
+    icons,
     runner,
     focus,
     vaults,
@@ -286,6 +316,9 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     log,
     emit,
     env: envAgent ?? undefined,
+    deck,
+    websites: () => allowedWebsites(cachedConfig),
+    onWebsiteRefused: (origin) => websites.refused(origin),
   });
   let boundPort: number;
   try {
@@ -307,6 +340,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
           envAgent?.deviceUnpaired(deviceId);
           emit({ type: 'device.revoked', deviceId });
         }
+        deck?.settingsChanged();
         pairingMaybeChanged();
       } catch (err) {
         // agent.json mid-change or unreadable: the next change, or the keepalive check, catches up.
@@ -362,6 +396,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
       });
       vaultWatcher.start();
     },
+    websites,
     env: envAgent ?? ENV_OFF,
   };
 }
