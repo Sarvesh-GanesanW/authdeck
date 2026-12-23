@@ -21,6 +21,13 @@ const { SecureCapture } = require('../src/ui/secureCapture') as typeof import('.
 const state = (globalThis as { __capture?: { blocked: boolean; snapshotHidden: boolean; failNext: number } }).__capture!;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Short timers take 16 ms on Windows, so the queue may need a while: until nothing has been blocked for a moment, at most 3 s. */
+const queueDry = async () => {
+  for (let quiet = 0, waited = 0; quiet < 100 && waited < 3000; waited += 20) {
+    await sleep(20);
+    quiet = state.blocked || state.snapshotHidden ? 0 : quiet + 20;
+  }
+};
 const newCapture = () =>
   new SecureCapture({
     prevent: (k) => SC.preventScreenCaptureAsync(k),
@@ -47,7 +54,7 @@ describe('SecureCapture with queued native calls (I8-1)', () => {
       assert.deepEqual(seen.sort(), ['0:true', '1:true'], `round ${round}`);
       first.release(0);
       second.release(0);
-      await sleep(40);
+      await queueDry();
       assert.equal(state.snapshotHidden, false);
       assert.equal(state.blocked, false);
     }
@@ -78,12 +85,7 @@ describe('SecureCapture with queued native calls (I8-1)', () => {
       await Promise.all(Array.from({ length: 4 }, async () => {
         for (let i = 0; i < 3; i++) await sheet();
       }));
-      // Short timers take 16 ms on Windows, so the queue may need a while to run dry: wait until
-      // nothing has been blocked for a moment, at most 3 s.
-      for (let quiet = 0, waited = 0; quiet < 100 && waited < 3000; waited += 20) {
-        await sleep(20);
-        quiet = state.blocked || state.snapshotHidden ? 0 : quiet + 20;
-      }
+      await queueDry();
       clearInterval(watch);
       assert.equal(state.blocked || state.snapshotHidden, false, `round ${round} left something blocked`);
       state.failNext = 0;
