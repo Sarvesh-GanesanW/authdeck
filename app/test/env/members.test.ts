@@ -107,6 +107,72 @@ describe('own-device join', () => {
     assert.deepEqual(r.agent.calls.at(-1), { method: 'env.join.finish', params: { requestId: 'j1', approved: true } });
   });
 
+  it('owner: concurrent approve calls add the member only once and refuse the second call', async () => {
+    const r = await rig();
+    const setId = await createdSet(r);
+    const newDevice = generateDeviceKeys(otherRandom);
+    const { request, nonce } = createJoinRequest(newDevice, 'Maya Rao · iPad mini', otherRandom);
+    r.engine.handleEvent({ event: 'env.join.requested', data: { requestId: 'j-dup', setId, request, fromDevice: 'iPad mini', expiresAt: Date.now() + 300_000 } });
+    await r.engine.acceptOwnDeviceJoin('j-dup');
+    r.engine.handleEvent({ event: 'env.join.revealed', data: { requestId: 'j-dup', reveal: createJoinReveal(nonce) } });
+
+    // Hold env.file.write so both approve() calls overlap while addMember is in flight.
+    let writeStarted!: () => void;
+    const atWrite = new Promise<void>((resolve) => (writeStarted = resolve));
+    let releaseWrite!: () => void;
+    const gate = new Promise<void>((resolve) => (releaseWrite = resolve));
+    const origRequest = r.agent.request.bind(r.agent);
+    r.agent.request = async (method, params) => {
+      if (method === 'env.file.write') {
+        writeStarted();
+        await gate;
+      }
+      return origRequest(method, params);
+    };
+
+    const first = r.engine.joins.approve('j-dup');
+    await atWrite;
+    await assert.rejects(r.engine.joins.approve('j-dup'), /no longer waiting/);
+    await assert.rejects(r.engine.joins.decline('j-dup'), /no longer waiting/);
+    releaseWrite();
+    await first;
+
+    assert.equal(r.agent.calls.filter((c) => c.method === 'env.file.write').length, 1);
+    assert.equal(r.agent.calls.filter((c) => c.method === 'env.join.finish').length, 1);
+    const written = fileOf(r.agent.sets.get(setId)!.text);
+    assert.equal(written.header.members.filter((m) => m.id === newDevice.deviceId).length, 1);
+  });
+
+  it('owner: if addMember fails during approve, the offer stays revealed so the owner can retry', async () => {
+    const r = await rig();
+    const setId = await createdSet(r);
+    const newDevice = generateDeviceKeys(otherRandom);
+    const { request, nonce } = createJoinRequest(newDevice, 'Maya Rao · iPad mini', otherRandom);
+    r.engine.handleEvent({ event: 'env.join.requested', data: { requestId: 'j-retry', setId, request, fromDevice: 'iPad mini', expiresAt: Date.now() + 300_000 } });
+    await r.engine.acceptOwnDeviceJoin('j-retry');
+    r.engine.handleEvent({ event: 'env.join.revealed', data: { requestId: 'j-retry', reveal: createJoinReveal(nonce) } });
+
+    const origRequest = r.agent.request.bind(r.agent);
+    let failWrite = true;
+    r.agent.request = async (method, params) => {
+      if (method === 'env.file.write' && failWrite) {
+        failWrite = false;
+        throw new Error('temporary network drop');
+      }
+      return origRequest(method, params);
+    };
+
+    await assert.rejects(r.engine.approveJoin('j-retry'), /temporary network drop/);
+    assert.equal(r.engine.joins.hasOffer('j-retry'), true);
+    assert.equal(r.agent.calls.filter((c) => c.method === 'env.join.finish').length, 0);
+
+    await r.engine.approveJoin('j-retry');
+    assert.equal(r.engine.joins.hasOffer('j-retry'), false);
+    assert.equal(r.agent.calls.filter((c) => c.method === 'env.join.finish').length, 1);
+    const written = fileOf(r.agent.sets.get(setId)!.text);
+    assert.ok(written.header.members.some((m) => m.id === newDevice.deviceId));
+  });
+
   it('owner: a reveal that does not match the commitment ends the join without a code', async () => {
     const r = await rig();
     const setId = await createdSet(r);

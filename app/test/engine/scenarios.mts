@@ -632,6 +632,107 @@ switch (name) {
     snaps.cleanup();
     break;
   }
+  case 'ack-restore-serialized': {
+    // ackRestore() must run its appendOwn() inside serial() so a vault.changed-triggered syncOnce()
+    // cannot overlap with it and mutate this.logs / this.state concurrently.
+    const { words, vaultId } = await setUp();
+    stop();
+    const B = await newPhone('B');
+    const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default as any;
+    const fsStub = (await import('expo-file-system')) as any;
+    const origSetItem = AsyncStorage.setItem.bind(AsyncStorage);
+    const origWriteSync = fsStub.File.prototype.writeSync;
+
+    let inSyncSerial = false;
+    let enteredBeaconResolve: (() => void) | null = null;
+    const enteredBeacon = new Promise<void>((resolve) => {
+      enteredBeaconResolve = resolve;
+    });
+    let overlap = false;
+    let sawRenameWrite = false;
+    let emittedChanged = false;
+
+    pc.hooks.beforeRequest = async (method: string) => {
+      if (method !== 'vault.beacons.write' || !emittedChanged) return;
+      // vault.beacons.write runs strictly inside syncOnce()'s this.serial(...) block.
+      inSyncSerial = true;
+      enteredBeaconResolve?.();
+      enteredBeaconResolve = null;
+      await sleep(150);
+      inSyncSerial = false;
+    };
+
+    fsStub.File.prototype.writeSync = function (content: unknown, options?: unknown) {
+      const text = typeof content === 'string' ? content : '';
+      if (text.includes('"kind":"device.rename"')) {
+        sawRenameWrite = true;
+        if (inSyncSerial) overlap = true;
+      }
+      return origWriteSync.call(this, content, options);
+    };
+
+    AsyncStorage.setItem = async (key: string, value: string) => {
+      const res = await origSetItem(key, value);
+      if (key === 'authdeck-vault-prefs-v2' && !emittedChanged) {
+        const parsed = JSON.parse(value);
+        // restoreInto's final setPrefs runs after adopt() already set this.prefs.vaultId and this.session.
+        if (parsed.vaultId === vaultId && parsed.folderPath !== null) {
+          emittedChanged = true;
+          // Mimic the computer's VaultWatcher emitting vault.changed right after restoreInto's append.
+          pc.emitEvent({ event: 'vault.changed', data: { vaultId } });
+          // Ensure syncOnce() is actively holding serial() when ackRestore() starts.
+          await enteredBeacon;
+        }
+      }
+      return res;
+    };
+
+    try {
+      out.restored = await message(B.actions.restoreWithPhrase(words));
+    } finally {
+      AsyncStorage.setItem = origSetItem;
+      fsStub.File.prototype.writeSync = origWriteSync;
+      pc.hooks.beforeRequest = undefined;
+    }
+    await syncNow(800);
+    const selfId = view().devices?.find((d: any) => d.thisDevice)?.id as string;
+    const ownLines = (pc.logsOf(vaultId)[selfId] ?? []).map((line: string) => JSON.parse(line));
+    out.sawRenameWrite = sawRenameWrite;
+    out.overlap = overlap;
+    out.renameInFolder = ownLines.some((entry: any) => entry.kind === 'device.rename');
+    out.ownSeqs = ownLines.map((entry: any) => entry.seq);
+    B.stop();
+    break;
+  }
+  case 'concurrent-hotp-type': {
+    // Concurrent typeCode() calls on the same HOTP account must serialize counter reading and
+    // incrementing so every call emits a distinct code and advances the counter by 1.
+    const made = await actions.createVault('Home');
+    await actions.confirmRecoverySaved(made.flow);
+    const hotpAccount = { issuer: 'VPN', label: 'ops', secret: 'JBSWY3DPEHPK3PXPJBSWY3DP', type: 'hotp', algorithm: 'SHA1', digits: 6, period: 0, counter: 0 };
+    const [accountId] = await actions.addAccounts([hotpAccount]);
+    await syncNow(600);
+    const expected = (counter: number) =>
+      core.otp.generateCode({ type: 'hotp', secret: hotpAccount.secret, algorithm: 'SHA1', digits: 6, period: 30, counter }, 0);
+
+    // Three concurrent taps while unlocked.
+    await Promise.all([actions.typeCode(accountId), actions.typeCode(accountId), actions.typeCode(accountId)]);
+    const firstBurst = pc.typed.map((t: any) => t.text);
+
+    // Two concurrent taps while locked (tapping while unlocking).
+    actions.lock();
+    await Promise.all([actions.typeCode(accountId), actions.typeCode(accountId)]);
+    const secondBurst = pc.typed.slice(firstBurst.length).map((t: any) => t.text);
+
+    await syncNow(600);
+    out.firstBurst = firstBurst;
+    out.expectedFirst = [expected(0), expected(1), expected(2)];
+    out.secondBurst = secondBurst;
+    out.expectedSecond = [expected(3), expected(4)];
+    out.nextCode = actions.code(accountId)?.code ?? null;
+    out.expectedNext = expected(5);
+    break;
+  }
   default:
     throw new Error(`unknown scenario ${name}`);
 }

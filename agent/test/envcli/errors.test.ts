@@ -75,7 +75,24 @@ describe('replies the command cannot use', () => {
     ['a reply to another request', (c) => c.raw(`${JSON.stringify({ id: 'other', ok: true, result: {} })}\n`), /can't read/],
     ['an error code the contract does not have', (c) => c.raw(`${JSON.stringify({ id: c.request.id, ok: false, error: { code: 'mystery' } })}\n`), /can't read/],
     ['closing without a reply', (c) => c.end(), /closed the connection without answering/],
-    ['a line over the size cap', (c) => c.raw('x'.repeat(ENV_SOCKET_MAX_LINE_BYTES + 10)), /longer than the socket allows/],
+    ['a line over the size cap without a newline', (c) => c.raw('x'.repeat(ENV_SOCKET_MAX_LINE_BYTES + 10)), /longer than the socket allows/],
+    [
+      'a complete newline-terminated JSON reply over the size cap',
+      (c) => {
+        const base = JSON.stringify({ id: c.request.id, ok: false, error: EXAMPLES.denied });
+        c.raw(`${' '.repeat(ENV_SOCKET_MAX_LINE_BYTES - base.length + 10)}${base}\n`);
+      },
+      /longer than the socket allows/,
+    ],
+    [
+      'an oversized reply line arriving after a valid progress line in the same chunk',
+      (c) => {
+        const progress = JSON.stringify({ id: c.request.id, progress: { stage: 'asking', devices: ['Pixel 8'], expiresAt: Date.now() + 60_000 } });
+        const base = JSON.stringify({ id: c.request.id, ok: false, error: EXAMPLES.denied });
+        c.raw(`${progress}\n${' '.repeat(ENV_SOCKET_MAX_LINE_BYTES - base.length + 10)}${base}\n`);
+      },
+      /longer than the socket allows/,
+    ],
   ];
   for (const [what, answer, words] of cases) {
     it(`fails with exit 70 for ${what}`, async () => {
@@ -85,6 +102,15 @@ describe('replies the command cannot use', () => {
       assert.match(outcome.stderr, words);
     });
   }
+
+  it('accepts a reply line of exactly ENV_SOCKET_MAX_LINE_BYTES followed by a newline', async () => {
+    agent.answer = (c) => {
+      const base = JSON.stringify({ id: c.request.id, ok: false, error: EXAMPLES.denied });
+      c.raw(`${' '.repeat(ENV_SOCKET_MAX_LINE_BYTES - base.length)}${base}\n`);
+    };
+    const outcome = await run();
+    assert.equal(outcome.code, ENV_EXIT_FOR.denied);
+  });
 
   it('sends one versioned request line naming the method', async () => {
     agent.answer = (c) => c.send({ ok: false, error: EXAMPLES.denied });

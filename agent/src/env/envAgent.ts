@@ -96,14 +96,23 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
     await this.socket.listen();
     const every = this.deps.grantCheckMs ?? GRANT_CHECK_MS;
     if (every > 0) {
-      this.timer = setInterval(() => this.checkGrants(), every);
+      this.timer = setInterval(() => {
+        try {
+          this.checkGrants();
+        } catch (err) {
+          this.logCheckFailure('grant check failed', err);
+        }
+      }, every);
       this.timer.unref();
     }
   }
 
   /** Ends every grant without a message (nothing outlives the process) and closes the socket. */
   async stop(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
     this.state.relay.cancelAll();
     await this.socket.close();
   }
@@ -161,9 +170,17 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
       const text = readSetFile(location);
       return text === null ? null : envFileHash(text);
     } catch (err) {
-      if (err instanceof WorkTreeError) return null;
-      throw err;
+      // Fail closed: if the granted file can't be verified on disk, end its grant instead of
+      // keeping it open or letting a filesystem error crash the periodic timer.
+      if (!(err instanceof WorkTreeError)) this.logCheckFailure('could not read granted set file; ending grant', err);
+      return null;
     }
+  }
+
+  private logCheckFailure(what: string, err: unknown): void {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    const detail = err instanceof Error ? `${code ? `${code}: ` : ''}${err.message || err.name}` : String(err);
+    this.state.log(`env: ${what} (${detail})`);
   }
 
   private grantsChanged(grants: EnvGrant[], ended?: { grantId: string; setId: string; reason: EnvGrantEndReason }): void {

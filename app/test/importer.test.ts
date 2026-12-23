@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { scanQr } from '../src/auth/engine/importer';
+import { toAccountRecord } from '../src/auth/engine/accounts';
 import { migrationUri } from './helpers';
 
 const github = { secret: 'hello-github-0001', name: 'GitHub:octocat', issuer: 'GitHub', algorithm: 1 };
@@ -38,5 +39,16 @@ describe('scanQr', () => {
     const other = scanQr(migrationUri([bank], { id: 2, index: 0, size: 1 }), first.batches);
     assert.deepEqual(other.preview.accounts.map((a) => a.issuer), ['Bank']);
     assert.equal(other.preview.batches, undefined);
+  });
+
+  it('skips accounts with short secrets or overlong names so valid accounts in the export still import', () => {
+    const shortSecret = { secret: 'tiny', name: 'Old:short', issuer: 'Old', algorithm: 1 };
+    const overlong = { secret: 'hello-overlong-001', name: 'x'.repeat(257), issuer: 'Long', algorithm: 1 };
+    const { preview } = scanQr(migrationUri([github, shortSecret, overlong], { id: 5, index: 0, size: 1 }), []);
+    assert.deepEqual(preview.accounts.map((a) => a.issuer), ['GitHub']);
+    for (const account of preview.accounts) assert.doesNotThrow(() => toAccountRecord(account, 0));
+    assert.equal(preview.problems.length, 2);
+    assert.match(preview.problems[0]!, /too short/);
+    assert.match(preview.problems[1]!, /256/);
   });
 });

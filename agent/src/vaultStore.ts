@@ -160,7 +160,7 @@ function isTime(value: unknown): value is number {
 function readRetiredMarker(dir: string, vaultId: string): RetiredMarker | null {
   let raw: unknown;
   try {
-    const text = readPlainFile(path.join(dir, RETIRED_FILE), MAX_RETIRED_FILE_BYTES, () => new AgentError('failed', 'too large'));
+    const text = readPlainFile(path.join(dir, RETIRED_FILE), MAX_RETIRED_FILE_BYTES);
     if (text === null) return null;
     raw = JSON.parse(text);
   } catch {
@@ -175,9 +175,10 @@ function readRetiredMarker(dir: string, vaultId: string): RetiredMarker | null {
 
 /**
  * Reads a plain file without following a link in its place, checking its size on the open file
- * itself (no gap between the check and the read). Null when it is missing, a link or not a file.
+ * itself (no gap between the check and the read). Null when it is missing, a link, not a file, or
+ * larger than `maxBytes`.
  */
-function readPlainFile(file: string, maxBytes: number, tooLarge: () => AgentError): string | null {
+function readPlainFile(file: string, maxBytes: number): string | null {
   let fd: number;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | NO_FOLLOW);
@@ -188,8 +189,7 @@ function readPlainFile(file: string, maxBytes: number, tooLarge: () => AgentErro
   }
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return null;
-    if (stat.size > maxBytes) throw tooLarge();
+    if (!stat.isFile() || stat.size > maxBytes) return null;
     return fs.readFileSync(fd, 'utf8');
   } finally {
     fs.closeSync(fd);
@@ -596,9 +596,13 @@ export class VaultStore {
     const state = replayVault(vaultId, logs, this.replayOptions(folder, logs));
     const beacons = new Map<string, string>();
     for (const id of knownIdentities(state)) {
-      // An oversized beacon is skipped like a stray file: devices ignore anything they can't verify.
-      const text = readPlainFile(path.join(headsDir, `${id}${BEACON_SUFFIX}`), MAX_BEACON_BYTES, () => new AgentError('failed', 'too large'));
-      if (text !== null) beacons.set(id, text);
+      // An oversized or unreadable beacon is skipped like a stray file: devices ignore anything they can't verify.
+      try {
+        const text = readPlainFile(path.join(headsDir, `${id}${BEACON_SUFFIX}`), MAX_BEACON_BYTES);
+        if (text !== null) beacons.set(id, text);
+      } catch {
+        // Skip unreadable beacon files.
+      }
     }
     return { beacons: Object.fromEntries(beacons) };
   }
@@ -623,7 +627,12 @@ export class VaultStore {
     const headsDir = path.join(folder.dir, HEADS_DIR);
     ensureDir(headsDir);
     const file = path.join(headsDir, `${beacon.device}${BEACON_SUFFIX}`);
-    const stored = readPlainFile(file, MAX_BEACON_BYTES, () => new AgentError('failed', 'too large'));
+    let stored: string | null = null;
+    try {
+      stored = readPlainFile(file, MAX_BEACON_BYTES);
+    } catch {
+      // Treat an unreadable or oversized existing beacon as absent so a valid write replaces it.
+    }
     const previous = stored === null ? null : parseBeacon(stored);
     if (previous && previous.time > beacon.time) throw badRequest('This head beacon is older than the one stored for the device.');
     writeAtomically(file, text);
@@ -711,10 +720,9 @@ export class VaultStore {
     const proofs: SealProof[] = [];
     for (const id of Object.keys(logs)) {
       if (!isId(id)) continue;
-      const text = readPlainFile(path.join(sealsDir, `${id}${SEAL_SUFFIX}`), MAX_SEAL_PROOF_BYTES, () => new AgentError('failed', 'too large'));
-      if (text === null) continue;
       try {
-        proofs.push(sealProofShape(JSON.parse(text)));
+        const text = readPlainFile(path.join(sealsDir, `${id}${SEAL_SUFFIX}`), MAX_SEAL_PROOF_BYTES);
+        if (text !== null) proofs.push(sealProofShape(JSON.parse(text)));
       } catch {
         // A file that isn't a proof proves nothing.
       }
@@ -735,9 +743,9 @@ export class VaultStore {
     const proofs: ForkProof[] = [];
     for (const id of Object.keys(logs)) {
       if (!isId(id)) continue;
-      const text = readPlainFile(path.join(forksDir, `${id}${FORK_SUFFIX}`), MAX_FORK_BYTES, () => new AgentError('failed', 'too large'));
-      if (text === null) continue;
       try {
+        const text = readPlainFile(path.join(forksDir, `${id}${FORK_SUFFIX}`), MAX_FORK_BYTES);
+        if (text === null) continue;
         const proof = forkProofShape(JSON.parse(text));
         if (proof.deviceId === id) proofs.push(proof);
       } catch {

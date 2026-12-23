@@ -21,6 +21,8 @@ import {
 export const MAX_SOCKET_CONNECTIONS = 32;
 /** A command writes its one line at once; a connection that sends nothing is closed after this. */
 const FIRST_LINE_TIMEOUT_MS = 10_000;
+/** After sending our final reply and FIN, force-close a half-open peer that never closes its side. */
+const CLOSE_AFTER_REPLY_MS = 1_000;
 const SOCKET_METHODS: readonly EnvSocketMethod[] = ['release', 'push', 'create', 'join', 'ls'];
 /** Request ids name the request on every device: short, URL-safe, made by the command. */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
@@ -117,11 +119,12 @@ export class EnvSocketServer {
   private accept(socket: net.Socket): void {
     this.connections.add(socket);
     const abort = new AbortController();
-    let pending = Buffer.alloc(0);
+    let pending: Buffer = Buffer.alloc(0);
     let started = false;
     let replied = false;
     const firstLine = setTimeout(() => socket.destroy(), FIRST_LINE_TIMEOUT_MS);
     firstLine.unref();
+    let closeGrace: NodeJS.Timeout | null = null;
 
     const write = (message: EnvSocketMessage | { id: string; ok: false; error: EnvCommandError }) => {
       if (!socket.writable) return;
@@ -130,14 +133,23 @@ export class EnvSocketServer {
     const reply = (message: EnvSocketMessage) => {
       if (replied) return;
       replied = true;
+      clearTimeout(firstLine);
       write(message);
       socket.end();
+      closeGrace = setTimeout(() => socket.destroy(), CLOSE_AFTER_REPLY_MS);
+      closeGrace.unref();
     };
     const fail = (id: string, error: EnvCommandError) => reply({ id, ok: false, error });
+    const failOversized = () => {
+      started = true;
+      pending = Buffer.alloc(0);
+      fail('', { code: 'failed', detail: 'The request is longer than the socket allows.' });
+    };
 
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
       clearTimeout(firstLine);
+      if (closeGrace) clearTimeout(closeGrace);
       this.connections.delete(socket);
       if (!replied) abort.abort();
     });
@@ -146,15 +158,17 @@ export class EnvSocketServer {
     });
     socket.on('data', (chunk: Buffer) => {
       if (started) return; // One request per connection; anything after it is ignored.
-      pending = Buffer.concat([pending, chunk]);
-      const end = pending.indexOf(0x0a);
-      if (end < 0) {
-        if (pending.length > ENV_SOCKET_MAX_LINE_BYTES) fail('', { code: 'failed', detail: 'The request is longer than the socket allows.' });
+      const newline = chunk.indexOf(0x0a);
+      if (newline < 0) {
+        if (pending.length + chunk.length > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
+        pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
         return;
       }
+      if (pending.length + newline > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
       started = true;
       clearTimeout(firstLine);
-      const line = pending.subarray(0, end).toString('utf8');
+      const beforeNewline = chunk.subarray(0, newline);
+      const line = (pending.length === 0 ? beforeNewline : Buffer.concat([pending, beforeNewline])).toString('utf8');
       pending = Buffer.alloc(0);
       void this.handleLine(line, {
         progress: (progress, id) => {

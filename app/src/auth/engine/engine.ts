@@ -1970,8 +1970,11 @@ class VaultEngine {
     const deviceId = this.prefs.deviceId;
     if (!deviceId || !this.session) return 'unknown';
     try {
-      const name = this.session.vault.deviceNames[deviceId] ?? thisDeviceName();
-      await this.appendOwn([(state, s) => buildDeviceRename(state, s.device, { device: s.device.deviceId, name, currentKey: s.vault.currentKey, random, time: now() })]);
+      await this.serial(async () => {
+        if (this.prefs.vaultId !== vaultId || this.prefs.deviceId !== deviceId || !this.session) return;
+        const name = this.session.vault.deviceNames[deviceId] ?? thisDeviceName();
+        await this.appendOwn([(state, s) => buildDeviceRename(state, s.device, { device: s.device.deviceId, name, currentKey: s.vault.currentKey, random, time: now() })]);
+      });
     } catch {
       // Removed already (the fork flipped first): the read below says so.
     }
@@ -2146,13 +2149,29 @@ class VaultEngine {
     await this.commit([(state, s) => buildAccountDelete(state, s.device, { account: id, time: now() })]);
   }
 
+  /** Reads the latest HOTP counter and spends it inside serial() so concurrent taps never reuse a code. */
+  private async claimHotpCode(accountId: string): Promise<{ code: string; title: string }> {
+    const claimed = await this.serial(async () => {
+      const record = this.requireAccount(accountId);
+      const code = generateCode(record, now());
+      const title = accountTitle(record);
+      if (record.type !== 'hotp') return { code, title, spent: false };
+      // Spend an HOTP counter before typing, so the same code is never typed twice.
+      await this.appendOwn([this.putStep(accountId, { ...record, counter: record.counter + 1 })], { counterOnly: true });
+      return { code, title, spent: true };
+    });
+    if (claimed.spent) this.syncSoon();
+    return { code: claimed.code, title: claimed.title };
+  }
+
   async typeCode(accountId: string): Promise<void> {
     await this.ensureOpen();
     const record = this.requireAccount(accountId);
-    const code = generateCode(record, now());
-    // Spend an HOTP counter before typing, so the same code is never typed twice.
-    if (record.type === 'hotp') await this.commit([this.putStep(accountId, { ...record, counter: record.counter + 1 })], { counterOnly: true });
-    await connection.run({ type: 'text', text: code, secret: true }, undefined, `Code for ${accountTitle(record)}`);
+    const { code, title } =
+      record.type === 'hotp'
+        ? await this.claimHotpCode(accountId)
+        : { code: generateCode(record, now()), title: accountTitle(record) };
+    await connection.run({ type: 'text', text: code, secret: true }, undefined, `Code for ${title}`);
     this.touch();
   }
 

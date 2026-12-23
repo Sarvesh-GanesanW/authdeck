@@ -12,7 +12,8 @@ import { buildAccountPut, createVault, newAccountId } from '../src/vault/build';
 import { entryHash, serializeEntry, signEntry, type SignedEntry } from '../src/vault/entry';
 import { replayVault } from '../src/vault/replay';
 import { MAX_APPEND_BYTES, MAX_ENTRY_BYTES, MAX_LOG_FILES, MAX_READ_BYTES, MAX_READ_LINES, MAX_VAULT_ENTRIES, VaultStore } from '../src/vaultStore';
-import { signBeacon } from '../src/vault/beacon';
+import { MAX_BEACON_BYTES, signBeacon } from '../src/vault/beacon';
+import { signRetire } from '../src/vault/retire';
 import { startTestServer, type TestServer } from './helpers/server';
 import { device, seededRandom, totpRecord } from './helpers/vault';
 
@@ -470,5 +471,106 @@ describe('vault size caps', () => {
     fs.writeFileSync(path.join(personal, created.vaultId, 'log', `${'z'.repeat(22)}.jsonl`), 'x\n'.repeat(MAX_VAULT_ENTRIES));
     assert.equal(store.read(created.vaultId, undefined).lengths[created.entry.author], 1);
     store.append(created.vaultId, [put(2_000)], false);
+  });
+});
+
+describe('oversized and unreadable sidecar files in the vault folder', () => {
+  it('skips oversized beacons on read and overwrites them cleanly on write', () => {
+    const personal = tempDir();
+    const store = new VaultStore({ personal, team: () => null });
+    const { founder, created } = founded(store);
+    const headsDir = path.join(personal, created.vaultId, 'heads');
+    fs.mkdirSync(headsDir, { recursive: true });
+    const beaconFile = path.join(headsDir, `${founder.deviceId}.json`);
+    fs.writeFileSync(beaconFile, 'x'.repeat(MAX_BEACON_BYTES + 1024));
+
+    assert.deepEqual(store.readBeacons(created.vaultId).beacons, {});
+
+    const state = replayVault(created.vaultId, Object.fromEntries(Object.entries(store.read(created.vaultId, undefined).logs).map(([id, log]) => [id, log.lines])));
+    const valid = signBeacon(state, founder, 5_000);
+    store.writeBeacon(created.vaultId, valid);
+    assert.deepEqual(store.readBeacons(created.vaultId).beacons, { [founder.deviceId]: `${JSON.stringify(valid)}\n` });
+  });
+
+  it('skips unreadable beacons on read and overwrites them on write', { skip: process.platform === 'win32' }, () => {
+    const personal = tempDir();
+    const store = new VaultStore({ personal, team: () => null });
+    const { founder, created } = founded(store);
+    const headsDir = path.join(personal, created.vaultId, 'heads');
+    fs.mkdirSync(headsDir, { recursive: true });
+    const beaconFile = path.join(headsDir, `${founder.deviceId}.json`);
+    fs.writeFileSync(beaconFile, '{}', { mode: 0o000 });
+    try {
+      assert.deepEqual(store.readBeacons(created.vaultId).beacons, {});
+      const state = replayVault(created.vaultId, Object.fromEntries(Object.entries(store.read(created.vaultId, undefined).logs).map(([id, log]) => [id, log.lines])));
+      const valid = signBeacon(state, founder, 5_000);
+      store.writeBeacon(created.vaultId, valid);
+      assert.deepEqual(store.readBeacons(created.vaultId).beacons, { [founder.deviceId]: `${JSON.stringify(valid)}\n` });
+    } finally {
+      fs.chmodSync(beaconFile, 0o600);
+    }
+  });
+
+  it('skips oversized fork and seal proofs so append, readForks, readBeacons, retire and readKnownLogs keep working', () => {
+    const personal = tempDir();
+    const now = 1_800_000_000_000;
+    const store = new VaultStore({ personal, team: () => null }, () => {}, () => now);
+    const founder = device(random);
+    const created = createVault({ founder, kind: 'solo', name: 'Solo', deviceName: 'Phone', random, time: 1_000 });
+    store.append(created.vaultId, [created.entry], false);
+
+    const forksDir = path.join(personal, created.vaultId, 'forks');
+    const sealsDir = path.join(personal, created.vaultId, 'seals');
+    fs.mkdirSync(forksDir, { recursive: true });
+    fs.mkdirSync(sealsDir, { recursive: true });
+    fs.writeFileSync(path.join(forksDir, `${founder.deviceId}.json`), 'f'.repeat(300 * 1024));
+    fs.writeFileSync(path.join(sealsDir, `${founder.deviceId}.json`), 's'.repeat(8 * 1024));
+
+    assert.deepEqual(store.readForks(created.vaultId), { forks: [], sealProofs: [] });
+    assert.deepEqual(store.readBeacons(created.vaultId), { beacons: {} });
+
+    const stateNow = () => replayVault(created.vaultId, Object.fromEntries(Object.entries(store.read(created.vaultId, undefined).logs).map(([id, log]) => [id, log.lines])));
+    const entry = buildAccountPut(stateNow(), founder, { account: newAccountId(random), record: totpRecord(), currentKey: created.key, random, time: 2_000 });
+    store.append(created.vaultId, [entry], false);
+    assert.equal(store.read(created.vaultId, undefined).lengths[founder.deviceId], 2);
+
+    // Crowd the log folder to exercise readKnownLogs with oversized fork/seal files present.
+    const logDir = path.join(personal, created.vaultId, 'log');
+    for (let i = 0; i < MAX_LOG_FILES; i++) fs.writeFileSync(path.join(logDir, `${newAccountId(random)}.jsonl`), '');
+    assert.deepEqual(store.read(created.vaultId, undefined).lengths, { [founder.deviceId]: 2 });
+
+    // A valid fork proof can replace the oversized fork file.
+    const { sig: _sig, ...unsigned } = entry;
+    const twin = signEntry({ ...unsigned, time: entry.time + 1 }, founder);
+    const proof = { deviceId: founder.deviceId, seq: entry.seq, lines: [serializeEntry(entry), serializeEntry(twin)] as [string, string] };
+    store.writeFork(created.vaultId, proof);
+    assert.deepEqual(store.readForks(created.vaultId), { forks: [proof], sealProofs: [] });
+
+    // Retiring a solo vault still works when an oversized seal file is present (after clearing the fork proof so founder is active).
+    fs.rmSync(path.join(forksDir, `${founder.deviceId}.json`));
+    const retireReq = signRetire({ vault: created.vaultId, newVault: newAccountId(random), agentId: 'agent', time: now }, founder);
+    assert.equal(store.retire(created.vaultId, retireReq, 'agent', 'Phone').retiredNow, true);
+  });
+
+  it('skips unreadable fork and seal proof files instead of failing replays', { skip: process.platform === 'win32' }, () => {
+    const personal = tempDir();
+    const store = new VaultStore({ personal, team: () => null });
+    const { founder, created, put } = founded(store);
+    const forksDir = path.join(personal, created.vaultId, 'forks');
+    const sealsDir = path.join(personal, created.vaultId, 'seals');
+    fs.mkdirSync(forksDir, { recursive: true });
+    fs.mkdirSync(sealsDir, { recursive: true });
+    const forkFile = path.join(forksDir, `${founder.deviceId}.json`);
+    const sealFile = path.join(sealsDir, `${founder.deviceId}.json`);
+    fs.writeFileSync(forkFile, '{}', { mode: 0o000 });
+    fs.writeFileSync(sealFile, '{}', { mode: 0o000 });
+    try {
+      assert.deepEqual(store.readForks(created.vaultId), { forks: [], sealProofs: [] });
+      store.append(created.vaultId, [put(2_000)], false);
+      assert.equal(store.read(created.vaultId, undefined).lengths[founder.deviceId], 2);
+    } finally {
+      fs.chmodSync(forkFile, 0o600);
+      fs.chmodSync(sealFile, 0o600);
+    }
   });
 });

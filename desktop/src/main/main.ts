@@ -139,9 +139,18 @@ function showWindow(): void {
   if (!window || window.isDestroyed()) window = createWindow();
   const shown = window;
   if (isMac) void app.dock?.show();
-  if (shown.webContents.isLoading()) shown.once('ready-to-show', () => shown.show());
-  else shown.show();
-  shown.focus();
+  if (shown.isMinimized()) shown.restore();
+  if (shown.webContents.isLoading()) {
+    shown.once('ready-to-show', () => {
+      if (shown.isDestroyed()) return;
+      if (shown.isMinimized()) shown.restore();
+      shown.show();
+      shown.focus();
+    });
+  } else {
+    shown.show();
+    shown.focus();
+  }
 }
 
 function showPairing(): void {

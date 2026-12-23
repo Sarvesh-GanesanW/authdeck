@@ -7,8 +7,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
-import type { EnvCreateParams, EnvJoinParams, EnvListParams, EnvPushParams, EnvReleaseParams } from '../../src/envSocketContract';
-import { ENV_GITATTRIBUTES_LINE, ENV_MERGE_DRIVER_COMMAND } from '../../src/envcore/types';
+import {
+  ENV_SOCKET_MAX_LINE_BYTES,
+  type EnvCreateParams,
+  type EnvJoinParams,
+  type EnvListParams,
+  type EnvPushParams,
+  type EnvReleaseParams,
+} from '../../src/envSocketContract';
+import { ENV_GITATTRIBUTES_LINE, ENV_LIMITS, ENV_MERGE_DRIVER_COMMAND } from '../../src/envcore/types';
 import { FakeAgent, release, RELEASED_VALUES as VALUES } from './helpers/fakeAgent';
 import { FAKE_KEY_WORDS, fakeCore, fakeSeal } from './helpers/fakeCore';
 import { runInProcess } from './helpers/inProcess';
@@ -390,6 +397,129 @@ describe('authdeck env ls', () => {
     assert.equal(outcome.code, 0);
     assert.match(outcome.stdout, /There is no env set in .*\. Run authdeck env init to make one\./);
     assert.equal(agent.requests.length, 0);
+  });
+
+  it('refuses an oversized set file locally without reading it or exceeding the socket cap, while listing valid sets', async () => {
+    repo.addSet('acme-api');
+    repo.write('.authdeck/huge.env', 'x'.repeat(ENV_SOCKET_MAX_LINE_BYTES + 1024));
+    repo.addSet('web');
+    agent.answer = (c) => {
+      const params = c.request.params as EnvListParams;
+      c.send({
+        ok: true,
+        result: {
+          sets: params.files.map((entry) => ({
+            name: path.basename(entry.path, '.env'),
+            setId: `s_${path.basename(entry.path, '.env')}`,
+            path: entry.path,
+            variables: 3,
+            members: 2,
+            yourRole: 'owner',
+            grantEndsAt: null,
+            problem: null,
+          })),
+          joinRequests: [],
+        },
+      });
+    };
+    const outcome = await env(['ls']);
+    assert.equal(outcome.code, 0, outcome.stderr);
+    const params = agent.lastParams<EnvListParams>();
+    assert.deepEqual(
+      params.files.map((entry) => path.basename(entry.path)),
+      ['acme-api.env', 'web.env'],
+    );
+    assert.equal(
+      outcome.stdout,
+      [
+        'SET       VARS  MEMBERS  YOU    ON THIS COMPUTER',
+        'acme-api     3        2  owner  asks each time',
+        'huge         0        0  -      refused: The set is too large',
+        'web          3        2  owner  asks each time',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('lists an oversized set file even when it is the only set in the repo', async () => {
+    repo.write('.authdeck/huge.env', 'x'.repeat(ENV_LIMITS.fileBytes + 1));
+    const outcome = await env(['ls']);
+    assert.equal(outcome.code, 0, outcome.stderr);
+    assert.equal(agent.requests.length, 0);
+    assert.equal(
+      outcome.stdout,
+      ['SET   VARS  MEMBERS  YOU  ON THIS COMPUTER', 'huge     0        0  -    refused: The set is too large', ''].join('\n'),
+    );
+  });
+
+  it('batches multiple large valid set files so no socket request exceeds ENV_SOCKET_MAX_LINE_BYTES', async () => {
+    const body = 'a'.repeat(350 * 1024);
+    for (let i = 1; i <= 7; i++) repo.write(`.authdeck/set-${i}.env`, body);
+    agent.answer = (c) => {
+      const params = c.request.params as EnvListParams;
+      c.send({
+        ok: true,
+        result: {
+          sets: params.files.map((entry) => ({
+            name: path.basename(entry.path, '.env'),
+            setId: `s_${path.basename(entry.path, '.env')}`,
+            path: entry.path,
+            variables: 1,
+            members: 1,
+            yourRole: 'member',
+            grantEndsAt: null,
+            problem: null,
+          })),
+          joinRequests: [{ setName: 'set-1', label: 'Chen Wei · iPhone 16' }],
+        },
+      });
+    };
+    const outcome = await env(['ls']);
+    assert.equal(outcome.code, 0, outcome.stderr);
+    assert.ok(agent.requests.length >= 2, `expected batched requests, got ${agent.requests.length}`);
+    for (const req of agent.requests) {
+      assert.ok(Buffer.byteLength(JSON.stringify(req), 'utf8') <= ENV_SOCKET_MAX_LINE_BYTES);
+    }
+    for (let i = 1; i <= 7; i++) assert.match(outcome.stdout, new RegExp(`^set-${i}\\s+1\\s+1\\s+member`, 'm'));
+    assert.equal(outcome.stdout.match(/Chen Wei/g)?.length, 1, 'join requests are deduplicated across batches');
+  });
+
+  it('refuses symlink and directory entries in .authdeck/ locally without reading or sending them to the agent', async () => {
+    repo.addSet('acme-api');
+    const outsideSecret = path.join(makeFolder(), 'secret.txt');
+    fs.writeFileSync(outsideSecret, 'TOP_SECRET_OUTSIDE_REPO\n');
+    fs.symlinkSync(outsideSecret, path.join(repo.root, '.authdeck', 'linked.env'));
+    fs.mkdirSync(path.join(repo.root, '.authdeck', 'folder.env'));
+    agent.answer = (c) => {
+      const params = c.request.params as EnvListParams;
+      c.send({
+        ok: true,
+        result: {
+          sets: params.files.map((entry) => ({
+            name: path.basename(entry.path, '.env'),
+            setId: `s_${path.basename(entry.path, '.env')}`,
+            path: entry.path,
+            variables: 2,
+            members: 1,
+            yourRole: 'owner',
+            grantEndsAt: null,
+            problem: null,
+          })),
+          joinRequests: [],
+        },
+      });
+    };
+    const outcome = await env(['ls']);
+    assert.equal(outcome.code, 0, outcome.stderr);
+    const params = agent.lastParams<EnvListParams>();
+    assert.deepEqual(
+      params.files.map((entry) => path.basename(entry.path)),
+      ['acme-api.env'],
+    );
+    assert.equal(JSON.stringify(agent.requests).includes('TOP_SECRET_OUTSIDE_REPO'), false);
+    assert.match(outcome.stdout, /^folder\s+0\s+0\s+-\s+refused:/m);
+    assert.match(outcome.stdout, /^linked\s+0\s+0\s+-\s+refused:/m);
+    assert.match(outcome.stdout, /^acme-api\s+2\s+1\s+owner/m);
   });
 });
 

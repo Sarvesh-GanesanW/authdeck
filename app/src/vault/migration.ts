@@ -6,7 +6,7 @@
 
 import { base32Encode } from './base32';
 import { fromBase64, utf8Decode } from './bytes';
-import { DEFAULT_DIGITS, DEFAULT_PERIOD, type OtpAlgorithm, type OtpType } from './otp';
+import { DEFAULT_DIGITS, DEFAULT_PERIOD, MAX_SECRET_BYTES, validateOtpParams, type OtpAlgorithm, type OtpType } from './otp';
 import { parseUriQuery, type OtpAccount } from './otpauth';
 
 export interface MigrationBatchInfo {
@@ -47,6 +47,10 @@ const MAX_VARINT_BYTES = 10;
 const TWO_POW_32 = 0x1_0000_0000;
 /** Largest high word of a 64-bit value that still fits a safe integer (2^53 - 1). */
 const MAX_SAFE_HIGH_WORD = 0x1f_ffff;
+/** Sign bit of the high 32-bit word of a two's-complement 64-bit signed integer. */
+const SIGN_BIT = 0x8000_0000;
+/** Matches open.ts MAX_TEXT: the longest issuer or label a vault account record allows. */
+const MAX_TEXT = 256;
 /** Real exports hold ten accounts per code; this only stops a damaged size from driving a huge loop. */
 const MAX_BATCH_SIZE = 1000;
 
@@ -134,9 +138,10 @@ function int32(value: Varint): number {
   return value.low | 0;
 }
 
-function uint64(value: Varint): number {
-  if (value.high > MAX_SAFE_HIGH_WORD) throw new Error('An HOTP counter in the export is too large to use.');
-  return value.high * TWO_POW_32 + value.low;
+function parseCounter(value: Varint): { value: number; error: string | null } {
+  if ((value.high & SIGN_BIT) !== 0) return { value: 0, error: 'This account has a negative HOTP counter, which cannot be used.' };
+  if (value.high > MAX_SAFE_HIGH_WORD) return { value: 0, error: 'The HOTP counter for this account is too large to use.' };
+  return { value: value.high * TWO_POW_32 + value.low, error: null };
 }
 
 /** Reads every field of a message, handing known ones to `onField` and skipping the rest. */
@@ -156,10 +161,11 @@ interface RawOtpParameters {
   digits: number;
   type: number;
   counter: number;
+  counterError: string | null;
 }
 
 function readOtpParameters(bytes: Uint8Array): RawOtpParameters {
-  const raw: RawOtpParameters = { secret: new Uint8Array(0), name: '', issuer: '', algorithm: 0, digits: 0, type: 0, counter: 0 };
+  const raw: RawOtpParameters = { secret: new Uint8Array(0), name: '', issuer: '', algorithm: 0, digits: 0, type: 0, counter: 0, counterError: null };
   readMessage(bytes, (field, wireType, reader) => {
     if (wireType === WIRE_LENGTH_DELIMITED) {
       if (field === 1) raw.secret = reader.lengthDelimited();
@@ -172,8 +178,11 @@ function readOtpParameters(bytes: Uint8Array): RawOtpParameters {
       if (field === 4) raw.algorithm = int32(reader.varint());
       else if (field === 5) raw.digits = int32(reader.varint());
       else if (field === 6) raw.type = int32(reader.varint());
-      else if (field === 7) raw.counter = uint64(reader.varint());
-      else return false;
+      else if (field === 7) {
+        const parsed = parseCounter(reader.varint());
+        raw.counter = parsed.value;
+        raw.counterError = parsed.error;
+      } else return false;
       return true;
     }
     return false;
@@ -203,7 +212,13 @@ function toAccount(raw: RawOtpParameters): OtpAccount | SkippedAccount {
   if (!algorithm) return { name, reason: 'This account uses an unknown algorithm. Set it up again on the website.' };
   if (!digits) return { name, reason: 'This account uses an unknown code length. Set it up again on the website.' };
   if (!type) return { name, reason: 'This account uses an unknown code type. Set it up again on the website.' };
-  return {
+  if (type === 'hotp' && raw.counterError !== null) return { name, reason: raw.counterError };
+  if (issuer.length > MAX_TEXT) return { name, reason: `The issuer name is longer than ${MAX_TEXT} characters.` };
+  if (label.length > MAX_TEXT) return { name, reason: `The account name is longer than ${MAX_TEXT} characters.` };
+  if (raw.secret.length > MAX_SECRET_BYTES) {
+    return { name, reason: 'The secret is longer than any site uses. Check that you copied only the setup key.' };
+  }
+  const account: OtpAccount = {
     issuer,
     label,
     type,
@@ -213,6 +228,12 @@ function toAccount(raw: RawOtpParameters): OtpAccount | SkippedAccount {
     period: DEFAULT_PERIOD,
     counter: type === 'hotp' ? raw.counter : 0,
   };
+  try {
+    validateOtpParams(account);
+  } catch (err) {
+    return { name, reason: (err as Error).message };
+  }
+  return account;
 }
 
 function isSkipped(entry: OtpAccount | SkippedAccount): entry is SkippedAccount {

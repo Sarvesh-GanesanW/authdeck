@@ -235,4 +235,20 @@ describe('integration pass 3', () => {
     assert.equal(r.neverSet, true);
     assert.equal(r.afterCheck, false);
   });
+
+  it('ackRestore serializes appendOwn with a concurrent vault.changed sync', () => {
+    const r = run('ack-restore-serialized');
+    assert.deepEqual(r.restored, { replacedAt: null, warning: null });
+    assert.equal(r.sawRenameWrite, true);
+    assert.equal(r.overlap, false);
+    assert.equal(r.renameInFolder, true);
+    assert.deepEqual(r.ownSeqs, [0, 1]);
+  });
+
+  it('concurrent typeCode calls for an HOTP account emit distinct codes and advance the counter once per call', () => {
+    const r = run('concurrent-hotp-type');
+    assert.deepEqual(r.firstBurst, r.expectedFirst);
+    assert.deepEqual(r.secondBurst, r.expectedSecond);
+    assert.equal(r.nextCode, r.expectedNext);
+  });
 });

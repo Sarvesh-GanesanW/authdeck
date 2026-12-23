@@ -228,6 +228,7 @@ export class EnvEngine implements EnvActions {
   private wrapsChecked = new Set<string>();
   /** Sets whose header gives someone a wrap that doesn't rebuild: refused until the owner fixes it. */
   private badWraps = new Map<string, string[]>();
+  private loading: Promise<void> | null = null;
   private opening: Promise<void> | null = null;
   private computer: EnvComputer | null = null;
   private outside = new Map<string, { summary: EnvSetSummary; location: EnvLocation }>();
@@ -265,21 +266,34 @@ export class EnvEngine implements EnvActions {
 
   /** Reads the stored copies. Call once before anything else. */
   async load(): Promise<void> {
-    const prefs = await this.host.store.loadPrefs();
-    this.memberId = prefs.memberId;
-    this.ownRequests = prefs.ownRequests;
-    this.personName = prefs.personName;
-    const { sets, damaged } = await this.host.store.loadSets();
-    // Counts only: ids of damaged copies aren't logged. They are dropped, and read again from the computer.
-    if (damaged.length > 0) console.warn(`Env sets: ${damaged.length} stored copy(ies) failed their check and were set aside.`);
-    for (const set of sets) this.copies.set(set.setId, set);
-    for (const { floor } of damaged) if (floor) this.setAside.set(floor.setId, floor);
-    this.loaded = true;
-    this.changed();
+    if (!this.loading) {
+      this.loading = this.exclusive(async () => {
+        try {
+          const prefs = await this.host.store.loadPrefs();
+          this.memberId = prefs.memberId;
+          this.ownRequests = prefs.ownRequests;
+          this.personName = prefs.personName;
+          const { sets, damaged } = await this.host.store.loadSets();
+          // Counts only: ids of damaged copies aren't logged. They are dropped, and read again from the computer.
+          if (damaged.length > 0) console.warn(`Env sets: ${damaged.length} stored copy(ies) failed their check and were set aside.`);
+          this.copies.clear();
+          this.verified.clear();
+          this.setAside.clear();
+          for (const set of sets) this.copies.set(set.setId, set);
+          for (const { floor } of damaged) if (floor) this.setAside.set(floor.setId, floor);
+          this.loaded = true;
+        } finally {
+          this.loading = null;
+        }
+        this.changed();
+      });
+    }
+    await this.loading;
   }
 
   /** Follows the vault's lock: env keys open with it and are dropped when it locks. */
   async vaultChanged(): Promise<void> {
+    if (this.loading) await this.loading.catch(() => undefined);
     if (this.host.vault.status() === 'open') {
       this.opening ??= this.openKeys().finally(() => {
         this.opening = null;
@@ -357,7 +371,17 @@ export class EnvEngine implements EnvActions {
    * renew its keys (a join, a restore), while a set's member list keeps naming the keys it added.
    */
   private async openKeys(): Promise<void> {
-    if (this.identity) return;
+    if (this.identity) {
+      await this.loadMissingDataKeys();
+      const identity = this.identity;
+      if (this.host.vault.status() !== 'open' || !identity) return;
+      if (this.loaded && this.memberId !== identity.deviceId) {
+        this.memberId = identity.deviceId;
+        await this.savePrefs();
+        if (this.computer?.hasEnv) void this.sync().catch(() => undefined);
+      }
+      return;
+    }
     let identity = await this.host.store.loadIdentity();
     if (!identity) {
       identity = await this.host.vault.deviceKeys();
@@ -365,17 +389,44 @@ export class EnvEngine implements EnvActions {
     }
     const keys = new Map<string, Record<number, Uint8Array>>();
     for (const setId of this.copies.keys()) keys.set(setId, await this.host.store.loadDataKeys(setId));
-    if (this.host.vault.status() !== 'open') return;
+    const vaultRecovery = await this.host.vault.recovery();
+    if (this.host.vault.status() !== 'open') {
+      keys.forEach(wipe);
+      return;
+    }
     this.identity = identity;
     this.dataKeys = keys;
-    this.vaultRecovery = await this.host.vault.recovery();
-    if (this.memberId !== identity.deviceId) {
+    this.vaultRecovery = vaultRecovery;
+    if (this.loaded && this.memberId !== identity.deviceId) {
       this.memberId = identity.deviceId;
       await this.savePrefs();
       // The agent routes requests by member id: tell it the one this device now holds.
       if (this.computer?.hasEnv) void this.sync().catch(() => undefined);
+    } else if (!this.loaded) {
+      this.memberId = identity.deviceId;
     }
     this.refreshIncoming();
+  }
+
+  /** Loads stored data keys for copies that arrived after the env identity was already opened. */
+  private async loadMissingDataKeys(): Promise<void> {
+    for (const setId of [...this.copies.keys()]) {
+      if (this.dataKeys.has(setId)) continue;
+      const loaded = await this.host.store.loadDataKeys(setId);
+      if (this.host.vault.status() !== 'open' || !this.identity) {
+        wipe(loaded);
+        return;
+      }
+      const existing = this.dataKeys.get(setId);
+      if (!existing) {
+        this.dataKeys.set(setId, loaded);
+      } else {
+        for (const [epoch, key] of Object.entries(loaded)) {
+          if (existing[Number(epoch)]) key.fill(0);
+          else existing[Number(epoch)] = key;
+        }
+      }
+    }
   }
 
   private lockKeys(): void {

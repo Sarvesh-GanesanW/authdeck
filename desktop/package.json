@@ -44,7 +44,11 @@
     "extraResources": [
       {
         "from": "out/cli",
-        "to": "cli"
+        "to": "cli",
+        "filter": [
+          "authdeck",
+          "authdeck.cmd"
+        ]
       }
     ],
     "artifactName": "AuthDeck-Agent-${version}-${os}-${arch}.${ext}",

@@ -37,6 +37,7 @@ export const core = {
   entry: await imp(path.join(APP, 'src/vault/entry.ts')),
   open: await imp(path.join(APP, 'src/vault/open.ts')),
   build: await imp(path.join(APP, 'src/vault/build.ts')),
+  otp: await imp(path.join(APP, 'src/vault/otp.ts')),
 };
 /** The agent's vault test helpers (MemoryVault, soloRestoreLines). */
 export const helpers = await imp(path.join(AGENT, 'test/helpers/vault.ts'));
@@ -50,6 +51,10 @@ export const AGENT_ID = 'test-agent-1';
 export interface Hooks {
   /** Before each vault.append reaches the store: 'refuse' answers bad_request without storing, 'drop' stores nothing and answers ok. */
   beforeAppend?: (entries: any[]) => 'pass' | 'refuse' | 'drop';
+  /** Runs before any connection.request completes; may delay a call to test concurrency. */
+  beforeRequest?: (method: string, params: any) => Promise<void> | void;
+  /** Runs before connection.run finishes typing text on the computer. */
+  beforeRun?: (action: any, label?: string) => Promise<void> | void;
   /** Seal proofs served on vault.forks.read besides the stored ones. */
   extraSealProofs?: any[];
 }
@@ -60,6 +65,8 @@ export function bootComputer(tag: string) {
   const hooks: Hooks = {};
   const retires: any[] = [];
   const forkWrites: any[] = [];
+  const typed: { text: string; label?: string }[] = [];
+  const eventListeners = new Set<(msg: any) => void>();
   const call = (method: string, params: any): any => {
     switch (method) {
       case 'vault.list':
@@ -94,6 +101,7 @@ export function bootComputer(tag: string) {
     }
   };
   connection.request = async (method: string, params: any) => {
+    await hooks.beforeRequest?.(method, params);
     try {
       return JSON.parse(JSON.stringify(call(method, params)));
     } catch (err: any) {
@@ -102,7 +110,20 @@ export function bootComputer(tag: string) {
       throw err;
     }
   };
-  connection.onEvent = () => () => {};
+  connection.run = async (action: any, _cwd?: string, label?: string) => {
+    await hooks.beforeRun?.(action, label);
+    if (action?.type === 'text') typed.push({ text: action.text, label });
+    return { durationMs: 1 };
+  };
+  connection.onEvent = (listener: (msg: any) => void) => {
+    eventListeners.add(listener);
+    return () => {
+      eventListeners.delete(listener);
+    };
+  };
+  const emitEvent = (msg: any) => {
+    eventListeners.forEach((listener) => listener(msg));
+  };
   useLive.setState({ status: 'online', agent: { name: 'Laptop', agentId: AGENT_ID }, showToast: (t: any) => toasts.push(t.title) });
   const toasts: string[] = [];
   const logsOf = (vaultId: string): Record<string, string[]> =>
@@ -118,7 +139,7 @@ export function bootComputer(tag: string) {
     fs.mkdirSync(path.join(vaultDir(vaultId), 'forks'), { recursive: true });
     fs.writeFileSync(path.join(vaultDir(vaultId), 'forks', `${proof.deviceId}.json`), `${JSON.stringify(proof)}\n`);
   };
-  return { home, store, hooks, retires, forkWrites, toasts, logsOf, stateOf, writeLog, writeForkFile, cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
+  return { home, store, hooks, retires, forkWrites, typed, toasts, emitEvent, logsOf, stateOf, writeLog, writeForkFile, cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

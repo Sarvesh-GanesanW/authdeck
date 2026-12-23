@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { base32Decode, base32Encode } from '../src/vault/base32';
 import { toBase64, utf8Encode } from '../src/vault/bytes';
 import { combineMigrationBatches, parseMigrationUri, type MigrationBatch } from '../src/vault/migration';
+import { validateAccountRecord } from '../src/vault/open';
 import { generateCode, hotp, secondsRemaining, steamGuard, totp, validateOtpParams, type OtpParams } from '../src/vault/otp';
 import { formatOtpAuthUri, parseOtpAuthUri, type OtpAccount } from '../src/vault/otpauth';
 
@@ -205,7 +206,7 @@ interface TestOtp {
   algorithm: number;
   digits: number;
   type: number;
-  counter?: number;
+  counter?: number | bigint;
 }
 
 function encodeOtp(otp: TestOtp): number[] {
@@ -295,5 +296,60 @@ describe('Google Authenticator export', () => {
   it('rejects links that are not exports', () => {
     assert.throws(() => parseMigrationUri('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP'), /not a Google Authenticator export/);
     assert.throws(() => parseMigrationUri('otpauth-migration://offline?foo=1'), /no data/);
+  });
+
+  it('skips accounts with secrets outside 10..128 bytes or names over 256 characters instead of passing invalid records', () => {
+    const tooShort: TestOtp = { secret: 'short-key', name: 'Legacy:old', issuer: 'Legacy', algorithm: 1, digits: 1, type: 2 };
+    const tooLongSecret: TestOtp = { secret: 'k'.repeat(129), name: 'Huge:key', issuer: 'Huge', algorithm: 1, digits: 1, type: 2 };
+    const longIssuer: TestOtp = { secret: 'valid-secret-001', name: 'alice', issuer: 'I'.repeat(257), algorithm: 1, digits: 1, type: 2 };
+    const longLabel: TestOtp = { secret: 'valid-secret-002', name: 'L'.repeat(257), issuer: 'Site', algorithm: 1, digits: 1, type: 2 };
+    const maxAllowed: TestOtp = { secret: 's'.repeat(128), name: 'b'.repeat(256), issuer: 'a'.repeat(256), algorithm: 1, digits: 1, type: 2 };
+
+    const parsed = parseMigrationUri(migrationUri(encodePayload([github, tooShort, tooLongSecret, longIssuer, longLabel, maxAllowed], { id: 42, index: 0, size: 1 })));
+    assert.equal(parsed.accounts.length, 2);
+    assert.deepEqual(parsed.accounts.map((a) => a.issuer), ['GitHub', 'a'.repeat(256)]);
+    for (const account of parsed.accounts) {
+      assert.doesNotThrow(() => validateAccountRecord(account));
+    }
+    assert.equal(parsed.skipped.length, 4);
+    assert.match(parsed.skipped[0]!.reason, /too short/);
+    assert.match(parsed.skipped[1]!.reason, /longer than any site uses/);
+    assert.match(parsed.skipped[2]!.reason, /256/);
+    assert.match(parsed.skipped[3]!.reason, /256/);
+  });
+
+  it('skips HOTP accounts with negative or out-of-range counters and ignores bad counters on TOTP accounts', () => {
+    const negHotp: TestOtp = { secret: 'valid-hotp-0001', name: 'neg', issuer: 'NegHotp', algorithm: 1, digits: 1, type: 1, counter: -1n };
+    const hugeHotp: TestOtp = { secret: 'valid-hotp-0002', name: 'big', issuer: 'HugeHotp', algorithm: 1, digits: 1, type: 1, counter: 1n << 53n };
+    const maxSafeHotp: TestOtp = { secret: 'valid-hotp-0003', name: 'ok', issuer: 'MaxHotp', algorithm: 1, digits: 1, type: 1, counter: BigInt(Number.MAX_SAFE_INTEGER) };
+    const totpWithNegCounter: TestOtp = { secret: 'valid-totp-0004', name: 'totp-neg', issuer: 'TotpNeg', algorithm: 1, digits: 1, type: 2, counter: -5n };
+    // Put field 7 (counter) before field 6 (type) to ensure field order does not matter.
+    const counterFirstTotpBytes = [
+      ...bytesField(1, ascii('valid-totp-0005')),
+      ...textField(2, 'counter-first'),
+      ...textField(3, 'TotpHuge'),
+      ...varintField(7, 1n << 60n),
+      ...varintField(4, 1),
+      ...varintField(5, 1),
+      ...varintField(6, 2),
+    ];
+    const payload = Uint8Array.from([
+      ...encodePayload([github, negHotp, hugeHotp, maxSafeHotp, totpWithNegCounter], { id: 99, index: 0, size: 1 }),
+      ...bytesField(1, counterFirstTotpBytes),
+    ]);
+
+    const parsed = parseMigrationUri(migrationUri(payload));
+    assert.deepEqual(parsed.accounts.map((a) => [a.issuer, a.type, a.counter]), [
+      ['GitHub', 'totp', 0],
+      ['MaxHotp', 'hotp', Number.MAX_SAFE_INTEGER],
+      ['TotpNeg', 'totp', 0],
+      ['TotpHuge', 'totp', 0],
+    ]);
+    for (const account of parsed.accounts) {
+      assert.doesNotThrow(() => validateAccountRecord(account));
+    }
+    assert.deepEqual(parsed.skipped.map((s) => s.name), ['NegHotp (neg)', 'HugeHotp (big)']);
+    assert.match(parsed.skipped[0]!.reason, /negative/i);
+    assert.match(parsed.skipped[1]!.reason, /too large/i);
   });
 });

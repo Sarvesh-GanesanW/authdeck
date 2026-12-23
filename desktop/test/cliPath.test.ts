@@ -18,12 +18,15 @@ import {
 } from '../src/main/cliPath.ts';
 
 const MAC_APP = '/Applications/AuthDeck Agent.app/Contents/Resources/cli';
+const MAC_SCRIPT = `/Applications/AuthDeck Agent.app/Contents/Resources/app.asar/out/${CLI_SCRIPT}`;
 const MAC_LINK = '/usr/local/bin/authdeck';
 const LINUX_HOME = '/home/maya';
+const LINUX_SCRIPT = `/opt/AuthDeck Agent/resources/app.asar/out/${CLI_SCRIPT}`;
 const LINUX_LAUNCHER = '/home/maya/.local/bin/authdeck';
 const WIN_CLI = 'C:\\Users\\maya\\AppData\\Local\\Programs\\AuthDeck Agent\\resources\\cli';
+const WIN_SCRIPT = `C:\\Users\\maya\\AppData\\Local\\Programs\\AuthDeck Agent\\resources\\app.asar\\out\\${CLI_SCRIPT}`;
 
-type Entry = { text: string } | { link: string };
+type Entry = { text: string } | { link: string } | { unreadable: true };
 
 /** A file system in a map. Folders listed in `readOnly` refuse changes the way root's folders do. */
 function fakeSystem(entries: Record<string, Entry>, options: { readOnly?: string[]; userPath?: string; cancel?: boolean } = {}) {
@@ -42,7 +45,7 @@ function fakeSystem(entries: Record<string, Entry>, options: { readOnly?: string
       },
       readText: (file) => {
         const entry = fs.get(file);
-        if (!entry) return null;
+        if (!entry || 'unreadable' in entry) return null;
         if ('link' in entry) throw new Error('reading through links is not faked');
         return entry.text;
       },
@@ -88,10 +91,11 @@ function fakeSystem(entries: Record<string, Entry>, options: { readOnly?: string
 
 function layout(platform: CliLayout['platform'], overrides: Partial<CliLayout> = {}): CliLayout {
   const base: Record<CliLayout['platform'], CliLayout> = {
-    macos: { platform, name: 'authdeck', cliDir: MAC_APP, home: '/Users/maya', executable: '', appImage: false, dataDir: '', envPath: '/usr/local/bin:/usr/bin:/bin' },
+    macos: { platform, name: 'authdeck', scriptFile: MAC_SCRIPT, cliDir: MAC_APP, home: '/Users/maya', executable: '', appImage: false, dataDir: '', envPath: '/usr/local/bin:/usr/bin:/bin' },
     linux: {
       platform,
       name: 'authdeck',
+      scriptFile: LINUX_SCRIPT,
       cliDir: '/opt/AuthDeck Agent/resources/cli',
       home: LINUX_HOME,
       executable: '/opt/AuthDeck Agent/authdeck-agent',
@@ -99,20 +103,30 @@ function layout(platform: CliLayout['platform'], overrides: Partial<CliLayout> =
       dataDir: '/home/maya/.local/share/authdeck-agent',
       envPath: '/home/maya/.local/bin:/usr/bin:/bin',
     },
-    windows: { platform, name: 'authdeck', cliDir: WIN_CLI, home: 'C:\\Users\\maya', executable: '', appImage: false, dataDir: '', envPath: '' },
+    windows: { platform, name: 'authdeck', scriptFile: WIN_SCRIPT, cliDir: WIN_CLI, home: 'C:\\Users\\maya', executable: '', appImage: false, dataDir: '', envPath: '' },
   };
   return { ...base[platform], ...overrides };
 }
 
-const macShipped = { [`${MAC_APP}/${CLI_SCRIPT}`]: { text: 'cli' }, [`${MAC_APP}/authdeck`]: { text: '#!/bin/sh' } };
-const linuxShipped = { [`/opt/AuthDeck Agent/resources/cli/${CLI_SCRIPT}`]: { text: 'cli' } };
-const winShipped = { [`${WIN_CLI}\\${CLI_SCRIPT}`]: { text: 'cli' }, [`${WIN_CLI}\\authdeck.cmd`]: { text: '@echo off' } };
+const macShipped = { [MAC_SCRIPT]: { text: 'cli' }, [`${MAC_APP}/authdeck`]: { text: '#!/bin/sh' } };
+const linuxShipped = { [LINUX_SCRIPT]: { text: 'cli' } };
+const winShipped = { [WIN_SCRIPT]: { text: 'cli' }, [`${WIN_CLI}\\authdeck.cmd`]: { text: '@echo off' } };
 
 describe('authdeck on the PATH: macOS', () => {
   it('offers nothing when the build has no command', async () => {
     const { system } = fakeSystem({});
     assert.equal(await cliPathState(layout('macos'), system), null);
     await assert.rejects(installCli(layout('macos'), system), CliPathError);
+  });
+
+  it('requires the script inside app.asar and the thin wrapper in resources/cli', async () => {
+    const mac = layout('macos');
+    // Only an unverified resources/cli/authdeck.cjs + wrapper is not shipped.
+    const onlyResources = fakeSystem({ [`${MAC_APP}/${CLI_SCRIPT}`]: { text: 'cli' }, [`${MAC_APP}/authdeck`]: { text: '#!/bin/sh' } });
+    assert.equal(await cliPathState(mac, onlyResources.system), null);
+    // Missing wrapper is also not shipped.
+    const noWrapper = fakeSystem({ [MAC_SCRIPT]: { text: 'cli' } });
+    assert.equal(await cliPathState(mac, noWrapper.system), null);
   });
 
   it('links /usr/local/bin/authdeck to the wrapper in the bundle, without a prompt when the folder is writable', async () => {
@@ -191,14 +205,30 @@ describe('authdeck on the PATH: Linux', () => {
   });
 
   it('runs an AppImage itself, and removes the script copy older versions made', async () => {
-    const linux = layout('linux', { appImage: true, executable: '/home/maya/Apps/AuthDeck-Agent.AppImage', cliDir: '/tmp/.mount_AuthDeXY/resources/cli' });
+    const appImageScript = `/tmp/.mount_AuthDeXY/resources/app.asar/out/${CLI_SCRIPT}`;
+    const linux = layout('linux', {
+      appImage: true,
+      executable: '/home/maya/Apps/AuthDeck-Agent.AppImage',
+      scriptFile: appImageScript,
+      cliDir: '/tmp/.mount_AuthDeXY/resources/cli',
+    });
     const oldCopy = '/home/maya/.local/share/authdeck-agent/authdeck.cjs';
-    const { system, fs } = fakeSystem({ [`/tmp/.mount_AuthDeXY/resources/cli/${CLI_SCRIPT}`]: { text: 'cli v1' }, [oldCopy]: { text: 'cli v0' } });
+    const { system, fs } = fakeSystem({ [appImageScript]: { text: 'cli v1' }, [oldCopy]: { text: 'cli v0' } });
     await installCli(linux, system);
     assert.match(linuxLauncher(linux), /\nexec '\/home\/maya\/Apps\/AuthDeck-Agent\.AppImage' --authdeck-cli -- "\$@"\n$/);
     assert.equal(fs.has(oldCopy), false);
     await removeCli(linux, system);
     assert.equal(fs.has(LINUX_LAUNCHER), false);
+  });
+
+  it('reports taken when ~/.local/bin/authdeck exists but cannot be read as a regular file', async () => {
+    const linux = layout('linux');
+    const { system, log } = fakeSystem({ ...linuxShipped, [LINUX_LAUNCHER]: { unreadable: true } });
+    assert.deepEqual(await cliPathState(linux, system), { state: 'taken', location: LINUX_LAUNCHER });
+    await assert.rejects(installCli(linux, system), /belongs to another program/);
+    await assert.rejects(removeCli(linux, system), /belongs to another program/);
+    await refreshCli(linux, system);
+    assert.deepEqual(log, []);
   });
 
   it('rewrites our launcher at start when the app moved, and leaves others alone', async () => {
@@ -242,6 +272,20 @@ describe('authdeck on the PATH: Windows', () => {
 
   it('starts a PATH that was empty', () => {
     assert.equal(addPathEntry('', WIN_CLI), WIN_CLI);
+  });
+
+  it('writes an empty string when removing the last entry from user PATH', async () => {
+    const win = layout('windows');
+    const fake = fakeSystem(winShipped, { userPath: WIN_CLI });
+    await removeCli(win, fake.system);
+    assert.equal(fake.userPath(), '');
+    assert.deepEqual(fake.log, ['user PATH ']);
+  });
+
+  it('requires both the app.asar script and authdeck.cmd wrapper on Windows', async () => {
+    const win = layout('windows');
+    assert.equal(await cliPathState(win, fakeSystem({ [WIN_SCRIPT]: { text: 'cli' } }).system), null);
+    assert.equal(await cliPathState(win, fakeSystem({ [`${WIN_CLI}\\authdeck.cmd`]: { text: '@echo off' } }).system), null);
   });
 
   it('matches entries the way Windows does: any case, quotes, trailing slash', () => {

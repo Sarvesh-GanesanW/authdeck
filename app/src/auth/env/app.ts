@@ -8,7 +8,7 @@ import * as Device from 'expo-device';
 import { create } from 'zustand';
 
 import type { EnvSnapshot } from '../envContract';
-import { ENV_FEATURE, type EnvMethod, type EnvMethods } from '../../protocol';
+import { ENV_FEATURE, type EnvEventMessage, type EnvMethod, type EnvMethods } from '../../protocol';
 import { onEnvEvent } from '../../net/client';
 import { connection } from '../../net/connection';
 import { useLive } from '../../state/live';
@@ -117,47 +117,90 @@ export const envEngine = new EnvEngine(host);
 
 const report = (err: unknown) => console.warn('Env sets:', err instanceof Error ? err.message : String(err));
 
+export interface EnvWiring {
+  engine: Pick<EnvEngine, 'subscribe' | 'snapshot' | 'load' | 'vaultChanged' | 'vaultRecoveryChanged' | 'computerChanged' | 'handleEvent' | 'dispose'>;
+  publish: (snapshot: EnvSnapshot) => void;
+  onEvent: (listener: (message: EnvEventMessage) => void) => () => void;
+  vault: {
+    getState: () => { status: string; recovery: { savedAt: number | null } };
+    subscribe: (listener: (state: { status: string; recovery: { savedAt: number | null } }) => void) => () => void;
+  };
+  live: {
+    subscribe: (listener: () => void) => () => void;
+  };
+  activeComputer: () => EnvComputer | null;
+  report?: (err: unknown) => void;
+}
+
+/**
+ * Wires an env engine to the app's vault, live computer and event streams. Listeners are attached
+ * only after `load()` finishes so an online computer or open vault cannot race an empty store.
+ */
+export function startEnvEngine(wiring: EnvWiring): () => void {
+  const onError = wiring.report ?? report;
+  let disposed = false;
+  const cleanups: (() => void)[] = [wiring.engine.subscribe(() => wiring.publish(wiring.engine.snapshot()))];
+
+  wiring.engine
+    .load()
+    .then(async () => {
+      if (disposed) return;
+      cleanups.push(wiring.onEvent((message) => wiring.engine.handleEvent(message)));
+
+      let vaultStatus = wiring.vault.getState().status;
+      cleanups.push(
+        wiring.vault.subscribe((vault) => {
+          if (vault.status === vaultStatus) return;
+          vaultStatus = vault.status;
+          wiring.engine.vaultChanged().catch(onError);
+        }),
+      );
+
+      // A new recovery phrase (or the first one) moves the vault's recovery identity: owned sets follow it.
+      let recoverySavedAt = wiring.vault.getState().recovery.savedAt;
+      cleanups.push(
+        wiring.vault.subscribe((vault) => {
+          if (vault.recovery.savedAt === recoverySavedAt) return;
+          recoverySavedAt = vault.recovery.savedAt;
+          wiring.engine.vaultRecoveryChanged().catch(onError);
+        }),
+      );
+
+      let computerKey = '';
+      const followComputer = () => {
+        const computer = wiring.activeComputer();
+        const key = computer ? `${computer.agentId}:${computer.hasEnv}:${computer.name}` : '';
+        if (key === computerKey) return;
+        computerKey = key;
+        wiring.engine.computerChanged(computer).catch(onError);
+      };
+      cleanups.push(wiring.live.subscribe(followComputer));
+
+      await wiring.engine.vaultChanged().catch(onError);
+      if (disposed) return;
+      followComputer();
+    })
+    .catch(onError);
+
+  return () => {
+    disposed = true;
+    for (const off of cleanups.splice(0)) off();
+    wiring.engine.dispose();
+  };
+}
+
 let users = 0;
 let stop: (() => void) | null = null;
 
 function start(): () => void {
-  const offEngine = envEngine.subscribe(() => useEnvSnapshot.setState(envEngine.snapshot(), true));
-  const offEvents = onEnvEvent((message) => envEngine.handleEvent(message));
-  let vaultStatus = useEngineVault.getState().status;
-  const offVault = useEngineVault.subscribe((vault) => {
-    if (vault.status === vaultStatus) return;
-    vaultStatus = vault.status;
-    envEngine.vaultChanged().catch(report);
+  return startEnvEngine({
+    engine: envEngine,
+    publish: (snapshot) => useEnvSnapshot.setState(snapshot, true),
+    onEvent: onEnvEvent,
+    vault: useEngineVault,
+    live: useLive,
+    activeComputer,
   });
-  // A new recovery phrase (or the first one) moves the vault's recovery identity: owned sets follow it.
-  let recoverySavedAt = useEngineVault.getState().recovery.savedAt;
-  const offRecovery = useEngineVault.subscribe((vault) => {
-    if (vault.recovery.savedAt === recoverySavedAt) return;
-    recoverySavedAt = vault.recovery.savedAt;
-    envEngine.vaultRecoveryChanged().catch(report);
-  });
-  let computerKey = '';
-  const followComputer = () => {
-    const computer = activeComputer();
-    const key = computer ? `${computer.agentId}:${computer.hasEnv}:${computer.name}` : '';
-    if (key === computerKey) return;
-    computerKey = key;
-    envEngine.computerChanged(computer).catch(report);
-  };
-  const offLive = useLive.subscribe(followComputer);
-  envEngine
-    .load()
-    .then(() => envEngine.vaultChanged())
-    .then(followComputer)
-    .catch(report);
-  return () => {
-    offEngine();
-    offEvents();
-    offVault();
-    offRecovery();
-    offLive();
-    envEngine.dispose();
-  };
 }
 
 /** Starts the env engine for one user (a mounted useEnv); returns the release. The last release stops it. */

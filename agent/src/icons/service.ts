@@ -11,16 +11,33 @@ import { aumidShellPath, renderWindowsIcons } from './windows';
 
 const NO_ICON_SUFFIX = '.none';
 
+export interface IconRenderers {
+  renderMac?: typeof renderMacIcons;
+  renderWindows?: typeof renderWindowsIcons;
+}
+
+interface RenderJob {
+  app: InstalledApp;
+  cacheBase: string;
+  resolve: (icon: AppIcon | null) => void;
+  reject: (err: unknown) => void;
+}
+
 /** Serves app icons, caching rendered PNGs on disk keyed by app id and the app file's mtime. */
 export class IconService {
+  /** In-flight renders keyed by cacheBase, so concurrent callers share one render and never race on cache files. */
+  private readonly inFlight = new Map<string, Promise<AppIcon | null>>();
+
   constructor(
     private readonly cacheDir: string,
     private readonly linuxResolver: LinuxIconResolver | null,
+    private readonly renderers: IconRenderers = {},
   ) {}
 
   async icons(apps: Map<string, InstalledApp | undefined>): Promise<Record<string, AppIcon | null>> {
     const result: Record<string, AppIcon | null> = {};
-    const toRender: { id: string; app: InstalledApp; cacheBase: string }[] = [];
+    const candidates: { id: string; app: InstalledApp; cacheBase: string }[] = [];
+    const waiting: { id: string; promise: Promise<AppIcon | null> }[] = [];
     for (const [id, app] of apps) {
       result[id] = null;
       if (!app || !app.entry.hasIcon) continue;
@@ -29,20 +46,70 @@ export class IconService {
         continue;
       }
       const cacheBase = await this.cacheBase(app);
+      const pending = this.inFlight.get(cacheBase);
+      if (pending) {
+        waiting.push({ id, promise: pending });
+        continue;
+      }
       const cached = await readCached(cacheBase);
-      if (cached === undefined) toRender.push({ id, app, cacheBase });
+      if (cached === undefined) candidates.push({ id, app, cacheBase });
       else result[id] = cached;
     }
-    if (toRender.length > 0) {
-      await fs.mkdir(this.cacheDir, { recursive: true });
-      const rendered = await this.render(toRender);
-      for (const [index, job] of toRender.entries()) {
-        const png = await servable(rendered[index] ?? null, job.app.platform, `${job.cacheBase}.png`);
-        result[job.id] = png ? { mime: 'image/png', data: png.toString('base64') } : null;
-        await (png ? fs.writeFile(`${job.cacheBase}.png`, png) : fs.writeFile(job.cacheBase + NO_ICON_SUFFIX, ''));
+    // Register every uncached job synchronously so concurrent calls coalesce with this batch.
+    const toRender: RenderJob[] = [];
+    for (const candidate of candidates) {
+      const existing = this.inFlight.get(candidate.cacheBase);
+      if (existing) {
+        waiting.push({ id: candidate.id, promise: existing });
+        continue;
       }
+      let resolve!: (icon: AppIcon | null) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<AppIcon | null>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      this.inFlight.set(candidate.cacheBase, promise);
+      toRender.push({ app: candidate.app, cacheBase: candidate.cacheBase, resolve, reject });
+      waiting.push({ id: candidate.id, promise });
+    }
+    if (toRender.length > 0) void this.runBatch(toRender);
+    if (waiting.length > 0) {
+      const resolved = await Promise.all(waiting.map((item) => item.promise));
+      for (const [index, item] of waiting.entries()) result[item.id] = resolved[index]!;
     }
     return result;
+  }
+
+  private async runBatch(jobs: RenderJob[]): Promise<void> {
+    try {
+      await fs.mkdir(this.cacheDir, { recursive: true });
+      const rendered = await this.render(jobs);
+      await Promise.all(
+        jobs.map(async (job, index) => {
+          try {
+            const png = await servable(rendered[index] ?? null, job.app.platform, job.cacheBase);
+            const icon: AppIcon | null = png ? { mime: 'image/png', data: png.toString('base64') } : null;
+            if (png) {
+              await writeFileAtomically(`${job.cacheBase}.png`, png);
+            } else {
+              await fs.rm(`${job.cacheBase}.png`, { force: true });
+              await writeFileAtomically(job.cacheBase + NO_ICON_SUFFIX, '');
+            }
+            this.inFlight.delete(job.cacheBase);
+            job.resolve(icon);
+          } catch (err) {
+            this.inFlight.delete(job.cacheBase);
+            job.reject(err);
+          }
+        }),
+      );
+    } catch (err) {
+      for (const job of jobs) {
+        this.inFlight.delete(job.cacheBase);
+        job.reject(err);
+      }
+    }
   }
 
   private async cacheBase(app: InstalledApp): Promise<string> {
@@ -55,11 +122,18 @@ export class IconService {
   /** All jobs come from one platform's catalog. */
   private async render(jobs: { app: InstalledApp; cacheBase: string }[]): Promise<(Buffer | null)[]> {
     if (jobs[0]!.app.platform === 'macos') {
-      const ok = await renderMacIcons(jobs.map((job) => ({ src: renderSource(job.app), dest: `${job.cacheBase}.png` })));
-      // The script wrote the files itself; read them back.
-      return Promise.all(jobs.map((job, i) => (ok[i] ? fs.readFile(`${job.cacheBase}.png`) : null)));
+      const temps = jobs.map((job) => tempFilePath(job.cacheBase, 'render.png'));
+      const renderMac = this.renderers.renderMac ?? renderMacIcons;
+      try {
+        const ok = await renderMac(jobs.map((job, i) => ({ src: renderSource(job.app), dest: temps[i]! })));
+        // The script wrote the temp files itself; read them back before cleaning them up.
+        return await Promise.all(jobs.map((_, i) => (ok[i] ? fs.readFile(temps[i]!).catch(() => null) : null)));
+      } finally {
+        await Promise.all(temps.map((file) => fs.rm(file, { force: true })));
+      }
     }
-    const pngs = await renderWindowsIcons(jobs.map((job) => ({ path: renderSource(job.app) })));
+    const renderWindows = this.renderers.renderWindows ?? renderWindowsIcons;
+    const pngs = await renderWindows(jobs.map((job) => ({ path: renderSource(job.app) })));
     return pngs.map((png) => (png ? Buffer.from(png, 'base64') : null));
   }
 }
@@ -88,22 +162,40 @@ function iconSourceFile(app: InstalledApp): string | null {
   }
 }
 
+function tempFilePath(target: string, tag: string): string {
+  return path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${crypto.randomUUID()}.${tag}`);
+}
+
+/** Writes beside the target and renames, so concurrent readers never observe partial files. */
+async function writeFileAtomically(file: string, content: Buffer | string): Promise<void> {
+  const temp = tempFilePath(file, 'tmp');
+  try {
+    await fs.writeFile(temp, content);
+    await fs.rename(temp, file);
+  } catch (err) {
+    await fs.rm(temp, { force: true });
+    throw err;
+  }
+}
+
 /**
  * The rendered icon, cleaned (png.ts cleanIcon), if the app will take it (a PNG up to 256×256 and
  * 256 KB). macOS and Windows render at 128, so this is a guard: a bigger PNG on macOS is scaled
- * down with sips, and anything still unfit is sent as no icon.
+ * down with sips in a private temp file, and anything still unfit is sent as no icon.
  */
-async function servable(png: Buffer | null, platform: InstalledApp['platform'], file: string): Promise<Buffer | null> {
+async function servable(png: Buffer | null, platform: InstalledApp['platform'], cacheBase: string): Promise<Buffer | null> {
   if (!png) return null;
   const cleaned = cleanIcon(png);
   if (cleaned || platform !== 'macos') return cleaned;
-  await fs.writeFile(file, png);
-  const scaled = await runProcess('sips', ['-s', 'format', 'png', '-Z', String(MAX_ICON_PIXELS), file], { timeoutMs: 10_000 }).catch(() => null);
-  const again = scaled?.exitCode === 0 ? await fs.readFile(file).catch(() => null) : null;
-  const scaledIcon = again && cleanIcon(again);
-  if (scaledIcon) return scaledIcon;
-  await fs.rm(file, { force: true });
-  return null;
+  const temp = tempFilePath(cacheBase, 'scale.png');
+  try {
+    await fs.writeFile(temp, png);
+    const scaled = await runProcess('sips', ['-s', 'format', 'png', '-Z', String(MAX_ICON_PIXELS), temp], { timeoutMs: 10_000 }).catch(() => null);
+    const again = scaled?.exitCode === 0 ? await fs.readFile(temp).catch(() => null) : null;
+    return again && cleanIcon(again);
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
 }
 
 /** Cached icon, null when a previous render found none, undefined when not cached. */

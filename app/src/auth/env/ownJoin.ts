@@ -140,7 +140,8 @@ export class OwnJoins {
   }
 
   hasOffer(requestId: string): boolean {
-    return this.offers.has(requestId);
+    const offer = this.offers.get(requestId);
+    return offer !== undefined && offer.step !== 'done';
   }
 
   async accept(requestId: string): Promise<void> {
@@ -177,20 +178,32 @@ export class OwnJoins {
   /** Owner: the codes matched; adds the device, then tells it. */
   async approve(requestId: string): Promise<void> {
     const join = this.offers.get(requestId);
-    if (!join) throw new Error(JOIN_REQUEST_GONE);
+    if (!join || join.step === 'done') throw new Error(JOIN_REQUEST_GONE);
     const next = nextApproverStep(join.step, 'approve');
     if (!next || !join.code) throw new Error('Wait until both devices show the code, then approve.');
     const keys = readJoinRequest(join.request);
-    await this.host.addMember(join.setId, { edPublic: keys.edPublic, xPublic: keys.xPublic, label: join.request.name, form: null });
-    await this.host.link.request('env.join.finish', { requestId, approved: true });
-    this.offers.delete(requestId);
-    this.host.changed();
+    const previous = join.step;
+    join.step = next;
+    try {
+      await this.host.addMember(join.setId, { edPublic: keys.edPublic, xPublic: keys.xPublic, label: join.request.name, form: null });
+    } catch (err) {
+      if (this.offers.get(requestId) === join) join.step = previous;
+      throw err;
+    }
+    try {
+      await this.host.link.request('env.join.finish', { requestId, approved: true });
+    } finally {
+      if (this.offers.get(requestId) === join) {
+        this.offers.delete(requestId);
+        this.host.changed();
+      }
+    }
   }
 
   /** Owner: the codes didn't match, or the person declined before answering. */
   async decline(requestId: string): Promise<void> {
     const join = this.offers.get(requestId);
-    if (!join) throw new Error(JOIN_REQUEST_GONE);
+    if (!join || join.step === 'done') throw new Error(JOIN_REQUEST_GONE);
     this.offers.delete(requestId);
     this.host.changed();
     if (join.step === 'revealed') await this.host.link.request('env.join.finish', { requestId, approved: false }).catch(() => undefined);

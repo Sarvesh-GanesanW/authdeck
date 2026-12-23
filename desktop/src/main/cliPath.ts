@@ -18,7 +18,7 @@
 import path from 'node:path';
 import type { CliPathState, Platform } from '../shared/state';
 
-/** The command's bundled script, and the wrapper beside it that macOS links to and Windows runs. */
+/** The command's bundled script, inside app.asar beside out/main.cjs. */
 export const CLI_SCRIPT = 'authdeck.cjs';
 /**
  * The app's first argument when a launcher runs the command. The person's arguments follow a `--`,
@@ -38,7 +38,9 @@ export interface CliLayout {
   platform: Platform;
   /** The command's name: ENV_CLI_NAME. */
   name: string;
-  /** The packaged cli folder: CLI_SCRIPT and the wrapper named `name` (`name`.cmd on Windows). */
+  /** The bundled command script inside app.asar (verified by ASAR integrity). */
+  scriptFile: string;
+  /** The packaged cli wrapper folder: contains the launcher named `name` (`name`.cmd on Windows). */
   cliDir: string;
   home: string;
   /** Linux: what the launcher runs, the AppImage itself when the app runs from one. */
@@ -55,7 +57,7 @@ export interface CliFiles {
   exists(file: string): boolean;
   /** The link's target, or null when `file` is missing or not a symlink. */
   readLink(file: string): string | null;
-  /** Null when missing. */
+  /** Null when missing, not a regular file, or unreadable. */
   readText(file: string): string | null;
   /** Makes the folder too. */
   writeExecutable(file: string, text: string): void;
@@ -124,8 +126,7 @@ function wrapperFile(layout: CliLayout): string {
 
 /** Whether this build carries the command (a development build may not). */
 export function cliShipped(layout: CliLayout, files: CliFiles): boolean {
-  const script = pathFor(layout.platform).join(layout.cliDir, CLI_SCRIPT);
-  if (!files.exists(script)) return false;
+  if (!files.exists(layout.scriptFile)) return false;
   return layout.platform === 'linux' || files.exists(wrapperFile(layout));
 }
 

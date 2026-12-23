@@ -28,7 +28,7 @@ export function terminalScript(command: string, cwd: string, usePowerShell: bool
     return { ext: '.ps1', content: `﻿Set-Location -LiteralPath ${psQuote(cwd)}\r\n${command}\r\n` };
   }
   // Lines starting with @ are not echoed; the user's command is, like typing it at the prompt.
-  return { ext: '.cmd', content: `@chcp 65001 >nul\r\n@cd /d ${cmdQuotePath(cwd)}\r\n${command}\r\n` };
+  return { ext: '.cmd', content: `@chcp 65001 >nul\r\n@cd /d ${cmdBatchQuotePath(cwd)}\r\n${command}\r\n` };
 }
 
 export const windowsActions: PlatformActions = {
@@ -67,7 +67,7 @@ export const windowsActions: PlatformActions = {
     const scriptPath = win.join(ctx.scratchDir, `${ctx.newId()}${script.ext}`);
     const inner = psExe ? [psExe, '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', scriptPath] : ['cmd.exe', '/k', scriptPath];
     const open: OsStep = ctx.hasTool('wt.exe')
-      ? { kind: 'detach', cmd: 'wt.exe', args: ['-d', cwd, ...inner], purpose: 'open Windows Terminal', cwd }
+      ? { kind: 'detach', cmd: 'wt.exe', args: ['-d', wtEscape(cwd), ...inner.map(wtEscape)], purpose: 'open Windows Terminal', cwd }
       : {
           kind: 'detach',
           cmd: 'cmd.exe',
@@ -112,5 +112,15 @@ function isExePath(file: string): boolean {
 }
 
 function quoteIfNeeded(arg: string): string {
-  return /[\s&()^|<>]/.test(arg) ? cmdQuotePath(arg) : arg;
+  return /[\s&()^|<>;,=]/.test(arg) ? cmdQuotePath(arg) : arg;
+}
+
+/** Wraps a path for a .cmd batch file: % is doubled so cmd.exe does not expand %VAR% inside quotes. */
+function cmdBatchQuotePath(value: string): string {
+  return cmdQuotePath(value.replace(/%/g, '%%'));
+}
+
+/** Escapes semicolons for Windows Terminal (wt.exe treats unescaped `;` as a subcommand separator). */
+function wtEscape(value: string): string {
+  return value.replace(/;/g, '\\;');
 }

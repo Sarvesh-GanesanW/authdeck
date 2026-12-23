@@ -26,32 +26,75 @@ function notifyVaultRetired(info: { deviceName: string | null; keptUntil: number
   new Notification({ title: 'AuthDeck', body: vaultRetiredText(info) }).show();
 }
 
+export interface AgentHostDeps {
+  startAgent: typeof startAgent;
+  carryOverLegacyHome: typeof carryOverLegacyHome;
+  onVaultRetired: typeof notifyVaultRetired;
+  log: (line: string) => void;
+}
+
+const DEFAULT_DEPS: AgentHostDeps = {
+  startAgent,
+  carryOverLegacyHome,
+  onVaultRetired: notifyVaultRetired,
+  log: (line) => console.log(line),
+};
+
 /** Runs the agent in this process and keeps what the window and tray show about it. */
 export class AgentHost {
   private agent: RunningAgent | null = null;
+  private starting: Promise<void> | null = null;
+  private stopping = false;
   private status: AgentStatus = { state: 'starting' };
   private activity: ActivityItem[] = [];
   private readonly grants = new GrantTracker();
+  private readonly deps: AgentHostDeps;
 
   constructor(
     private readonly home: string,
     private readonly hostAppName: string,
     /** Called after every change; `event` is set when an agent event caused it. */
     private readonly onChange: (event?: AgentEvent) => void,
-  ) {}
+    deps: Partial<AgentHostDeps> = {},
+  ) {
+    this.deps = { ...DEFAULT_DEPS, ...deps };
+  }
 
   get running(): RunningAgent | null {
     return this.agent;
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    if (this.agent) return Promise.resolve();
+    if (this.starting) return this.starting;
+    let startPromise!: Promise<void>;
+    startPromise = Promise.resolve()
+      .then(() => this.runStart())
+      .finally(() => {
+        if (this.starting === startPromise) this.starting = null;
+      });
+    this.starting = startPromise;
+    return startPromise;
+  }
+
+  private async runStart(): Promise<void> {
     this.status = { state: 'starting' };
     try {
       // Before the first onChange, which reads (and would otherwise create) the config.
-      carryOverLegacyHome();
+      this.deps.carryOverLegacyHome();
       this.onChange();
-      const options = { dryRun: false, hostAppName: this.hostAppName, onEvent: (event: AgentEvent) => this.handle(event), onVaultRetired: notifyVaultRetired };
-      this.agent = await startAgent(withEnvEvents(options, (event) => this.handleEnv(event)), (line) => console.log(line));
+      const options = {
+        dryRun: false,
+        hostAppName: this.hostAppName,
+        onEvent: (event: AgentEvent) => this.handle(event),
+        onVaultRetired: this.deps.onVaultRetired,
+      };
+      const started = await this.deps.startAgent(withEnvEvents(options, (event) => this.handleEnv(event)), this.deps.log);
+      if (this.stopping) {
+        await started.stop();
+        return;
+      }
+      this.agent = started;
       this.grants.update(envControl(this.agent)?.grants() ?? [], undefined, Date.now());
     } catch (err) {
       this.status = err instanceof PortInUseError ? { state: 'port-in-use', port: err.port } : { state: 'failed', message: (err as Error).message };
@@ -60,9 +103,15 @@ export class AgentHost {
   }
 
   async stop(): Promise<void> {
-    await this.agent?.stop();
-    this.agent = null;
-    this.grants.clear();
+    this.stopping = true;
+    try {
+      await this.starting;
+      await this.agent?.stop();
+      this.agent = null;
+      this.grants.clear();
+    } finally {
+      this.stopping = false;
+    }
   }
 
   config(): AgentConfig {

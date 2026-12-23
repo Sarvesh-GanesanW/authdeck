@@ -73,6 +73,64 @@ describe('env socket protocol', () => {
   it('refuses a line longer than the socket allows', async () => {
     const lines = await rawSocket(agent.socketPath, 'x'.repeat(ENV_SOCKET_MAX_LINE_BYTES + 10));
     assert.equal(lines[0].error.code, 'failed');
+    assert.match(lines[0].error.detail, /longer than the socket allows/);
+  });
+
+  it('refuses a complete newline-terminated JSON line longer than the socket allows', async () => {
+    const set = makeSet();
+    const repo = makeRepo(set);
+    const base = JSON.stringify({ v: ENV_SOCKET_VERSION, id: 'abcdefgh-big', method: 'ls', params: { repoRoot: repo.root, remote: null, files: [] } });
+    const padded = `${' '.repeat(ENV_SOCKET_MAX_LINE_BYTES - base.length + 10)}${base}\n`;
+    const lines = await rawSocket(agent.socketPath, padded);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].id, '');
+    assert.equal(lines[0].ok, false);
+    assert.equal(lines[0].error.code, 'failed');
+    assert.match(lines[0].error.detail, /longer than the socket allows/);
+  });
+
+  it('refuses an oversized line split across chunks and ignores trailing chunks after rejection', async () => {
+    const socket = net.createConnection({ path: agent.socketPath, allowHalfOpen: true });
+    let text = '';
+    const reply = await new Promise<any[]>((resolve, reject) => {
+      socket.on('connect', () => {
+        socket.write('x'.repeat(ENV_SOCKET_MAX_LINE_BYTES - 5));
+        setTimeout(() => {
+          socket.write(`${'x'.repeat(20)}\n`);
+          socket.write('y'.repeat(1024));
+        }, 10);
+      });
+      socket.on('data', (chunk) => (text += chunk.toString('utf8')));
+      socket.on('error', () => {});
+      socket.on('end', () => {
+        // Send one more chunk after receiving the error reply to confirm the server ignores it and closes.
+        if (socket.writable) socket.write('z'.repeat(1024));
+        socket.end();
+      });
+      socket.on('close', () => {
+        try {
+          resolve(text.split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    assert.equal(reply.length, 1);
+    assert.equal(reply[0].ok, false);
+    assert.equal(reply[0].error.code, 'failed');
+    assert.match(reply[0].error.detail, /longer than the socket allows/);
+  });
+
+  it('accepts a line of exactly ENV_SOCKET_MAX_LINE_BYTES followed by a newline', async () => {
+    const set = makeSet();
+    const repo = makeRepo(set);
+    const base = JSON.stringify({ v: ENV_SOCKET_VERSION, id: 'abcdefgh-exact', method: 'ls', params: { repoRoot: repo.root, remote: null, files: [] } });
+    const exact = `${' '.repeat(ENV_SOCKET_MAX_LINE_BYTES - base.length)}${base}\n`;
+    assert.equal(Buffer.byteLength(exact, 'utf8'), ENV_SOCKET_MAX_LINE_BYTES + 1);
+    const lines = await rawSocket(agent.socketPath, exact);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].id, 'abcdefgh-exact');
+    assert.equal(lines[0].ok, true);
   });
 
   it('answers one request per connection with a reply line and closes', async () => {

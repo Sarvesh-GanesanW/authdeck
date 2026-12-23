@@ -5,7 +5,9 @@ import '../native';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { agentFeatures, isEnvComputerRequest, isMethodResult, readSessionMessage } from '../../src/net/messages';
+import { agentFeatures, isEnvComputerRequest, isEnvFileProblem, isMethodResult, readSessionMessage } from '../../src/net/messages';
+import type { EnvFileProblem } from '../../src/envcore/types';
+import type { EnvSetSummary } from '../../src/protocol';
 import { FakeAgent, createRequest } from './fakes';
 
 const event = (name: string, data: unknown) => readSessionMessage(JSON.stringify({ event: name, data }));
@@ -38,6 +40,70 @@ describe('env messages', () => {
     assert.equal(isMethodResult('env.file.write', {}), false);
     assert.equal(isMethodResult('env.history.read', { commits: [{ commit: 'c', time: 1, author: 'a', subject: 's', file: null }], more: false }), true);
     assert.equal(isMethodResult('ping', { time: 1 }), true);
+  });
+
+  it('accepts every EnvFileProblem kind including authority-fork and rejects malformed ones', () => {
+    const valid: EnvFileProblem[] = [
+      { kind: 'unreadable', line: 1, detail: 'bad line' },
+      { kind: 'conflict-markers', line: 3 },
+      { kind: 'newer-format', format: 2 },
+      { kind: 'too-large', limit: 'file' },
+      { kind: 'too-large', limit: 'value', name: 'API_KEY' },
+      { kind: 'bad-name', line: 4, name: '1BAD' },
+      { kind: 'duplicate-name', line: 5, name: 'API_KEY' },
+      { kind: 'header-unsigned' },
+      { kind: 'header-chain', rev: 2 },
+      { kind: 'older-header', seen: 3, found: 2 },
+      { kind: 'authority-fork', change: 1, ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 2, ours: 'takeover', theirs: 'recovery' },
+      { kind: 'authority-fork', change: 3, ours: 'takeover', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 4, ours: 'recovery', theirs: 'recovery' },
+      { kind: 'unsigned-line', line: 7, name: 'API_KEY' },
+      { kind: 'not-a-member', line: 8, name: 'API_KEY', author: 'dev1' },
+      { kind: 'older-value', line: 9, name: 'API_KEY', seen: 4, found: 3 },
+      { kind: 'wrong-epoch', line: 10, name: 'API_KEY', epoch: 1, current: 2 },
+    ];
+    for (const problem of valid) assert.equal(isEnvFileProblem(problem), true, JSON.stringify(problem));
+
+    const invalid: unknown[] = [
+      { kind: 'authority-fork', change: 0, ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: -1, ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 1.5, ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: '1', ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 1, ours: 'other', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 1, ours: 'recovery', theirs: 'other' },
+      { kind: 'authority-fork', ours: 'recovery', theirs: 'takeover' },
+      { kind: 'authority-fork', change: 1, ours: 'recovery' },
+      { kind: 'unknown-problem' },
+    ];
+    for (const problem of invalid) assert.equal(isEnvFileProblem(problem), false, JSON.stringify(problem));
+  });
+
+  it('env.sets.list accepts a set summary carrying an authority-fork problem', () => {
+    const summary: EnvSetSummary = {
+      setId: 'set1',
+      name: 'prod',
+      path: '/repo/.authdeck/prod.env',
+      repoRoot: '/repo',
+      remote: 'github.com/acme/api',
+      fileHash: 'hash1',
+      rev: 0,
+      epoch: 0,
+      variables: 0,
+      members: 0,
+      joinRequests: 0,
+      headCommit: 'abc1234',
+      uncommitted: false,
+      problem: { problem: { kind: 'authority-fork', change: 1, ours: 'recovery', theirs: 'takeover' }, commit: null },
+      lastReleaseAt: null,
+    };
+    assert.equal(isMethodResult('env.sets.list', { sets: [summary] }), true);
+    assert.equal(
+      isMethodResult('env.sets.list', {
+        sets: [{ ...summary, problem: { problem: { kind: 'authority-fork', change: 0, ours: 'recovery', theirs: 'takeover' }, commit: null } }],
+      }),
+      false,
+    );
   });
 
   it("only the env feature is read from an agent's features; anything else is ignored", () => {

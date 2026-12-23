@@ -28,6 +28,7 @@ import type { EnvPrefs, EnvSetAside, EnvStore, StoredEnvSet, StoredOwnRequest } 
 
 const ROOT = 'authdeck-env-v1';
 const SLOTS = ['a', 'b'] as const;
+type Slot = (typeof SLOTS)[number];
 const PREFS_KEY = 'authdeck-env-prefs-v1';
 const MAX_OWN_REQUESTS = 64;
 /** A name typed once for member labels; checked on save (engine), and again on load. */
@@ -154,8 +155,12 @@ function readSlot(text: string): { gen: number; set: StoredEnvSet } | null {
 }
 
 export class DeviceEnvStore implements EnvStore {
-  /** The generation last written per set, so the next save goes to the other slot. */
-  private generations = new Map<string, number>();
+  /**
+   * Highest generation seen per set and the slot the anchor currently vouches for (null until an
+   * anchor is written). Each save writes to the other slot with a higher generation so a crash
+   * before the anchor updates never overwrites the only anchored copy.
+   */
+  private slots = new Map<string, { gen: number; committed: Slot | null }>();
   /** Sets with a pin anchor written or read, so a request that went also takes its anchor. */
   private pinIds = new Set<string>();
 
@@ -206,23 +211,27 @@ export class DeviceEnvStore implements EnvStore {
   }
 
   async loadSets(): Promise<{ sets: StoredEnvSet[]; damaged: { setId: string; floor: EnvSetAside | null }[] }> {
-    const slots = new Map<string, { gen: number; set: StoredEnvSet }[]>();
+    this.slots.clear();
+    const bySet = new Map<string, { slot: Slot; gen: number; set: StoredEnvSet }[]>();
     for (const entry of this.folder().list()) {
       if (!(entry instanceof File)) continue;
-      const [setId, slot] = entry.name.split('.');
-      if (!setId || !isId(setId) || !SLOTS.includes(slot as (typeof SLOTS)[number])) continue;
+      const parts = entry.name.split('.');
+      const [setId, slot, ext] = parts;
+      if (parts.length !== 3 || ext !== 'json' || !setId || !isId(setId) || !SLOTS.includes(slot as Slot)) continue;
       // A slot that doesn't even read still names its set: the anchor decides what is set aside.
       const read = readSlot(await entry.text());
-      slots.set(setId, [...(slots.get(setId) ?? []), ...(read && read.set.setId === setId ? [read] : [])]);
+      const list = bySet.get(setId) ?? [];
+      if (read && read.set.setId === setId) list.push({ slot: slot as Slot, ...read });
+      bySet.set(setId, list);
     }
     const sets: StoredEnvSet[] = [];
     const damaged: { setId: string; floor: EnvSetAside | null }[] = [];
-    for (const [setId, found] of slots) {
+    for (const [setId, found] of bySet) {
       const anchor = readAnchor(setId, await secure(() => SecureStore.getItemAsync(anchorName(setId), STORE_OPTIONS)));
       // The newest slot the anchor vouches for: a slot written by a save that crashed before its
       // anchor, or edited on disk, is passed over.
-      const kept = found.sort((a, b) => b.gen - a.gen).find((slot) => anchor?.check === copyAnchor(slot.set));
-      this.generations.set(setId, Math.max(-1, ...found.map((slot) => slot.gen)));
+      const kept = found.sort((a, b) => b.gen - a.gen).find((entry) => anchor?.check === copyAnchor(entry.set));
+      this.slots.set(setId, { gen: Math.max(-1, ...found.map((entry) => entry.gen)), committed: kept?.slot ?? null });
       if (kept) sets.push(kept.set);
       else damaged.push({ setId, floor: anchor?.floor ?? null });
     }
@@ -230,13 +239,16 @@ export class DeviceEnvStore implements EnvStore {
   }
 
   async saveSet(set: StoredEnvSet): Promise<void> {
-    const gen = (this.generations.get(set.setId) ?? -1) + 1;
+    const state = this.slots.get(set.setId) ?? { gen: -1, committed: null };
+    const slot: Slot = state.committed === 'a' ? 'b' : 'a';
+    const gen = state.gen + 1;
     const body = JSON.stringify(set);
     // The slot first, then the anchor that vouches for it: a crash between the two leaves the
-    // previous slot, which the anchor still matches.
-    await new File(this.folder(), `${checkedId(set.setId)}.${SLOTS[gen % 2]}.json`).write(JSON.stringify({ gen, body, check: slotChecksum(gen, body) }));
-    this.generations.set(set.setId, gen);
+    // committed slot untouched, which the anchor still matches.
+    await new File(this.folder(), `${checkedId(set.setId)}.${slot}.json`).write(JSON.stringify({ gen, body, check: slotChecksum(gen, body) }));
+    this.slots.set(set.setId, { gen, committed: state.committed });
     await secure(() => SecureStore.setItemAsync(anchorName(set.setId), anchorRecord(set), STORE_OPTIONS));
+    this.slots.set(set.setId, { gen, committed: slot });
   }
 
   async deleteSet(setId: string): Promise<void> {
@@ -245,7 +257,7 @@ export class DeviceEnvStore implements EnvStore {
       const file = new File(folder, `${checkedId(setId)}.${slot}.json`);
       if (file.exists) file.delete();
     }
-    this.generations.delete(setId);
+    this.slots.delete(setId);
     await secure(() => SecureStore.deleteItemAsync(anchorName(setId), STORE_OPTIONS));
     await secure(() => SecureStore.deleteItemAsync(keysName(setId), STORE_OPTIONS));
   }

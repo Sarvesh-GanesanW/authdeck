@@ -11,6 +11,7 @@ import {
   type EnvEventMessage,
   type EnvEventName,
   type EnvMethod,
+  type EnvRequestKind,
   type EventMessage,
   type EventName,
   type FocusInfo,
@@ -20,7 +21,7 @@ import {
   type ProtocolError,
   type Response,
 } from '../protocol';
-import { ENV_LIMITS } from '../envcore/types';
+import { ENV_LIMITS, type EnvFileProblem } from '../envcore/types';
 import { sealProofShapeProblem } from '../vault/sealProof';
 import { MAX_ICON_BASE64_CHARS, isIconSizedPng } from './pngIcon';
 
@@ -250,8 +251,10 @@ const isForm = (v: unknown): boolean => v === null || v === 'phone' || v === 'ta
 const isPlainValue = (v: unknown): boolean => isFields(v) && isText(ENV_LIMITS.nameLength)(v.name) && isText(ENV_MESSAGE_LIMITS.value)(v.value);
 const isPlainValues = (v: unknown): boolean => isListOf(v, ENV_MESSAGE_LIMITS.names, isPlainValue);
 
+const AUTHORITY_CHANGE_KINDS = ['takeover', 'recovery'] as const;
+
 /** Every EnvFileProblem kind, with the fields it carries beside `kind`. */
-const PROBLEM_FIELDS: Record<string, (p: Fields) => boolean> = {
+const PROBLEM_FIELDS: Record<EnvFileProblem['kind'], (p: Fields) => boolean> = {
   unreadable: (p) => isCount(p.line) && isLabel(p.detail),
   'conflict-markers': (p) => isCount(p.line),
   'newer-format': (p) => isCount(p.format),
@@ -261,6 +264,7 @@ const PROBLEM_FIELDS: Record<string, (p: Fields) => boolean> = {
   'header-unsigned': () => true,
   'header-chain': (p) => isCount(p.rev),
   'older-header': (p) => isCount(p.seen) && isCount(p.found),
+  'authority-fork': (p) => isCount(p.change) && p.change >= 1 && isOneOf(AUTHORITY_CHANGE_KINDS)(p.ours) && isOneOf(AUTHORITY_CHANGE_KINDS)(p.theirs),
   'unsigned-line': (p) => isCount(p.line) && isLabel(p.name),
   'not-a-member': (p) => isCount(p.line) && isLabel(p.name) && isToken(p.author),
   'older-value': (p) => isCount(p.line) && isLabel(p.name) && isCount(p.seen) && isCount(p.found),
@@ -268,7 +272,7 @@ const PROBLEM_FIELDS: Record<string, (p: Fields) => boolean> = {
 };
 
 export const isEnvFileProblem = (v: unknown): boolean =>
-  isFields(v) && isString(v.kind) && Object.hasOwn(PROBLEM_FIELDS, v.kind) && PROBLEM_FIELDS[v.kind]!(v);
+  isFields(v) && isString(v.kind) && Object.hasOwn(PROBLEM_FIELDS, v.kind) && PROBLEM_FIELDS[v.kind as EnvFileProblem['kind']](v);
 
 const isEnvSetSummary = (v: unknown): boolean =>
   isFields(v) &&
@@ -314,7 +318,7 @@ const isSetFileFields = (v: Fields): boolean => isToken(v.setId) && isEnvFile(v.
 const isPullTarget = (v: unknown): boolean => v === null || (isFields(v) && isPath(v.path) && typeof v.gitignored === 'boolean');
 
 /** Each request kind's own fields. */
-const REQUEST_FIELDS: Record<string, (v: Fields) => boolean> = {
+const REQUEST_FIELDS: Record<EnvRequestKind, (v: Fields) => boolean> = {
   run: (v) => isReleaseRequest(v) && isListOf(v.command, ENV_MESSAGE_LIMITS.commandArgs, isText(ENV_MESSAGE_LIMITS.command)),
   pull: (v) => isReleaseRequest(v) && v.command === null,
   push: (v) => isSetFileFields(v) && isPath(v.source) && isPlainValues(v.values) && typeof v.prune === 'boolean',
@@ -334,7 +338,7 @@ function isReleaseRequest(v: Fields): boolean {
 }
 
 export const isEnvComputerRequest = (v: unknown): boolean =>
-  isFields(v) && isString(v.kind) && Object.hasOwn(REQUEST_FIELDS, v.kind) && isRequestBase(v) && REQUEST_FIELDS[v.kind]!(v);
+  isFields(v) && isString(v.kind) && Object.hasOwn(REQUEST_FIELDS, v.kind) && isRequestBase(v) && REQUEST_FIELDS[v.kind as EnvRequestKind](v);
 
 const isJoinRequestEntry = (v: unknown): boolean =>
   isFields(v) && isPath(v.path) && isText(ENV_MESSAGE_LIMITS.joinRequestText)(v.text) && isTokenOrNull(v.commit);

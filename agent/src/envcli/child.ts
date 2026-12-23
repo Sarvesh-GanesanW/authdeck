@@ -2,7 +2,9 @@
  * Starts the command with the set's values in its environment only, passes stdio and signals
  * through, and ends with its exit code (128 + n when a signal stopped it, as shells report).
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import type { EnvPlainValue } from '../envcore/types';
 import { holdBackCodeLoading, skippedWords, type LoadsCode } from './codeLoading';
@@ -13,6 +15,14 @@ import { signal128 } from './failure';
 export const COMMAND_NOT_FOUND_EXIT = 127;
 /** …and for one it found but can't run. */
 export const COMMAND_NOT_RUNNABLE_EXIT = 126;
+
+const DEFAULT_WIN_PATHEXT = '.COM;.EXE;.BAT;.CMD';
+const BATCH_EXTENSION = /\.(cmd|bat)$/i;
+const WINDOWS_PATH_PREFIX = /^[A-Za-z]:|[\\/]/;
+/** Characters cmd.exe interprets specially when parsing command lines and batch %* expansion. */
+const CMD_META_CHARS = /([()[\]%!^"`<>&|;, \t*?=])/g;
+const CMD_UNESCAPABLE = /[\r\n\0]/;
+const CMD_PATH_UNESCAPABLE = /[\r\n\0"]/;
 
 /** Signals passed on to the child. */
 const FORWARDED: NodeJS.Signals[] = ['SIGTERM', 'SIGHUP', 'SIGUSR2'];
@@ -38,33 +48,193 @@ export interface ChildOptions {
   stderr: { write(text: string): unknown };
 }
 
+export type SpawnPlan =
+  | { kind: 'spawn'; file: string; args: string[]; verbatimArgs: boolean }
+  | { kind: 'error'; code: 'ENOENT' | 'EINVAL'; message: string };
+
+export interface SpawnTargetDeps {
+  platform?: NodeJS.Platform;
+  /** Returns true when `filePath` is an existing non-directory file. */
+  isFile?: (filePath: string) => boolean;
+  /** Parent process environment used to locate ComSpec, separate from child set overrides. */
+  hostEnv?: NodeJS.ProcessEnv;
+}
+
+/** Merges set values onto the parent's env; on Windows, replaces keys case-insensitively so no case-colliding duplicates are passed. */
+export function buildChildEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  kept: readonly EnvPlainValue[],
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  if (platform !== 'win32') {
+    for (const { name, value } of kept) env[name] = value;
+    return env;
+  }
+  const existingByUpper = new Map<string, string[]>();
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    const list = existingByUpper.get(upper);
+    if (list) list.push(key);
+    else existingByUpper.set(upper, [key]);
+  }
+  for (const { name, value } of kept) {
+    const upper = name.toUpperCase();
+    const matches = existingByUpper.get(upper);
+    if (matches) {
+      for (const oldKey of matches) delete env[oldKey];
+    }
+    env[name] = value;
+    existingByUpper.set(upper, [name]);
+  }
+  return env;
+}
+
+/** Quotes a .cmd/.bat path for cmd.exe /d /v:off /s /c "...", neutralizing any `%` env expansion. */
+export function escapeCmdCommand(command: string): string {
+  // Double quotes keep spaces and cmd.exe operators (&, (, ), etc.) literal; splitting around `%`
+  // with `^%` outside quotes prevents `%VAR%` expansion even inside quoted paths.
+  return `"${command.replace(/%/g, '"^%"')}"`;
+}
+
+/**
+ * Escapes one argument passed through cmd.exe /d /v:off /s /c to a .cmd/.bat shim. Double-escaping
+ * metacharacters neutralizes both cmd.exe's initial parse and the batch shim's %* re-parse while
+ * preserving MSVCRT CommandLineToArgvW quoting for the program the shim invokes.
+ */
+export function escapeCmdArg(arg: string): string {
+  const crtQuoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  return crtQuoted.replace(CMD_META_CHARS, '^$1').replace(CMD_META_CHARS, '^$1');
+}
+
+/**
+ * Resolves a command on Windows using PATH and PATHEXT so direct executables (.exe, .com) spawn
+ * without cmd.exe, and only .cmd/.bat shims run through cmd.exe with escaped arguments.
+ */
+export function prepareSpawn(
+  command: readonly [string, ...string[]],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  deps: SpawnTargetDeps = {},
+): SpawnPlan {
+  const [file, ...args] = command;
+  const platform = deps.platform ?? process.platform;
+  if (platform !== 'win32') return { kind: 'spawn', file, args, verbatimArgs: false };
+
+  const resolved = resolveWindowsCommand(file, cwd, env, deps.isFile ?? isWindowsFile);
+  if (resolved !== null && BATCH_EXTENSION.test(resolved)) {
+    if (CMD_PATH_UNESCAPABLE.test(resolved) || args.some((arg) => CMD_UNESCAPABLE.test(arg))) {
+      return { kind: 'error', code: 'EINVAL', message: `Could not start ${file} (arguments to .cmd/.bat files cannot contain newlines).` };
+    }
+    const cmdLine = [escapeCmdCommand(resolved), ...args.map(escapeCmdArg)].join(' ');
+    const comspec = getEnvCaseInsensitive(deps.hostEnv ?? env, 'COMSPEC') || 'cmd.exe';
+    return { kind: 'spawn', file: comspec, args: ['/d', '/v:off', '/s', '/c', `"${cmdLine}"`], verbatimArgs: true };
+  }
+  if (resolved !== null) return { kind: 'spawn', file: resolved, args, verbatimArgs: false };
+  // Passing a missing .cmd/.bat directly to spawn without a shell throws EINVAL in Node; report not found cleanly.
+  if (BATCH_EXTENSION.test(file)) return { kind: 'error', code: 'ENOENT', message: `${file}: command not found.` };
+  return { kind: 'spawn', file, args, verbatimArgs: false };
+}
+
+function resolveWindowsCommand(
+  file: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  isFile: (filePath: string) => boolean,
+): string | null {
+  const pathExts = (getEnvCaseInsensitive(env, 'PATHEXT') ?? DEFAULT_WIN_PATHEXT).split(';').filter(Boolean);
+  const fileExt = path.win32.extname(file).toLowerCase();
+  const hasPathExt = fileExt !== '' && pathExts.some((ext) => ext.toLowerCase() === fileExt);
+
+  if (WINDOWS_PATH_PREFIX.test(file)) {
+    const base = path.win32.resolve(cwd, file);
+    const extensions = hasPathExt ? ['', ...pathExts] : [...pathExts, ''];
+    for (const ext of extensions) {
+      const candidate = base + ext;
+      if (isFile(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  const dirs = (getEnvCaseInsensitive(env, 'PATH') ?? '')
+    .split(';')
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  // Skip extensionless files on PATH when searching by bare name so POSIX shims (like `npm`) don't shadow `npm.cmd`.
+  const extensions = hasPathExt ? ['', ...pathExts] : pathExts;
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = path.win32.resolve(cwd, dir, file + ext);
+      if (isFile(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function getEnvCaseInsensitive(env: NodeJS.ProcessEnv, target: string): string | undefined {
+  const upper = target.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper) return value;
+  }
+  return undefined;
+}
+
+function isWindowsFile(filePath: string): boolean {
+  try {
+    return !fs.statSync(filePath).isDirectory();
+  } catch {
+    try {
+      // App execution aliases (e.g. WindowsApps\python.exe) are reparse points that statSync can't follow.
+      return !fs.lstatSync(filePath).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function runChild(options: ChildOptions): Promise<number> {
-  const [file, ...args] = options.command as [string, ...string[]];
+  const command = options.command as [string, ...string[]];
+  const [file] = command;
   const { kept, skipped } = holdBackCodeLoading(options.values, options.loadsCode ?? envCore.loadsCode, new Set(options.allowed ?? []));
   for (const name of skipped) options.stderr.write(`${skippedWords(name)}\n`);
-  const env = { ...options.env };
-  for (const { name, value } of kept) env[name] = value;
+  const env = buildChildEnv(options.env, kept);
+  const plan = prepareSpawn(command, options.cwd, env, { hostEnv: options.env });
+  if (plan.kind === 'error') {
+    options.stderr.write(`✗ ${plan.message}\n`);
+    return Promise.resolve(plan.code === 'ENOENT' ? COMMAND_NOT_FOUND_EXIT : COMMAND_NOT_RUNNABLE_EXIT);
+  }
   return new Promise((resolve) => {
-    // Windows needs a shell to find npm.cmd and friends; the argv is the person's own command.
-    const child = spawn(file, args, { cwd: options.cwd, env, stdio: 'inherit', shell: process.platform === 'win32' });
-    const relay = (signal: NodeJS.Signals) => {
-      if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-    };
+    let settled = false;
     const handled = [...FORWARDED, ...FROM_TERMINAL];
-    const onSignal = (signal: NodeJS.Signals) => {
-      if (FROM_TERMINAL.includes(signal) && options.hasTerminal) return;
-      relay(signal);
-    };
-    for (const signal of handled) process.on(signal, onSignal);
+    let child: ChildProcess;
     const done = (code: number) => {
+      if (settled) return;
+      settled = true;
       for (const signal of handled) process.off(signal, onSignal);
       resolve(code);
     };
-    child.on('error', (err: NodeJS.ErrnoException) => {
+    const onSpawnError = (err: NodeJS.ErrnoException) => {
       const notFound = err.code === 'ENOENT';
       options.stderr.write(`✗ ${notFound ? `${file}: command not found.` : `Could not start ${file} (${err.code ?? err.message}).`}\n`);
       done(notFound ? COMMAND_NOT_FOUND_EXIT : COMMAND_NOT_RUNNABLE_EXIT);
-    });
+    };
+    const onSignal = (signal: NodeJS.Signals) => {
+      if (FROM_TERMINAL.includes(signal) && options.hasTerminal) return;
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    };
+    try {
+      child = spawn(plan.file, plan.args, {
+        cwd: options.cwd,
+        env,
+        stdio: 'inherit',
+        windowsVerbatimArguments: plan.verbatimArgs,
+      });
+    } catch (err) {
+      onSpawnError(err as NodeJS.ErrnoException);
+      return;
+    }
+    for (const signal of handled) process.on(signal, onSignal);
+    child.on('error', onSpawnError);
     child.on('exit', (code, signal) => done(signal ? signal128(signal) : (code ?? 0)));
   });
 }

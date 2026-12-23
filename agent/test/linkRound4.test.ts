@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,13 +30,13 @@ import { clip, RESULT_LIMITS, sendableApps, sendableFocus, sendableListing } fro
 import { AgentError } from '../src/errors';
 import { isFocusInfo, isMethodResult, isProtocolError, LIMITS as APP_LIMITS } from '../../app/src/net/messages';
 import { PROTOCOL_VERSION, WS_PATH, type RunParams } from '../src/protocol';
-import { AgentServer, logSafe, MAX_PENDING_CONNECTIONS, MAX_SESSIONS_PER_DEVICE, MAX_SIGNED_IN, RESERVED_FOR_KNOWN } from '../src/server';
+import { AgentServer, logSafe, MAX_PENDING_CONNECTIONS, MAX_PENDING_PER_ADDRESS, MAX_SESSIONS_PER_DEVICE, MAX_SIGNED_IN, RESERVED_FOR_KNOWN, type ServerDeps } from '../src/server';
 import { connectDevice, newDeviceKey, pairByQr, type LinkedDevice } from './helpers/link';
 import { agentLinkKey, testConfig, testPairing } from './helpers/server';
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function startServer() {
+async function startServer(overrides: Partial<ServerDeps> = {}) {
   const catalog = new AppCatalog(async () => []);
   await catalog.rescan();
   const linkKey = agentLinkKey();
@@ -55,6 +56,7 @@ async function startServer() {
     vaults: {} as never,
     log: () => {},
     emit: (event) => events.push(event),
+    ...overrides,
   });
   const port = await server.listen();
   return { server, port, linkKey, store, events };
@@ -510,6 +512,108 @@ describe('WebSocket compression', () => {
       assert.match(answer, /^HTTP\/1\.1 101/);
       assert.doesNotMatch(answer, /sec-websocket-extensions/i);
     } finally {
+      await t.server.close();
+    }
+  });
+});
+
+describe('HTTP discovery responses and initial focus push', () => {
+  it('closes HTTP/1.1 keep-alive connections cleanly so sockets are not stranded in unfinishedRequests', async () => {
+    const t = await startServer();
+    const agent = new http.Agent({ keepAlive: true, maxSockets: MAX_PENDING_PER_ADDRESS + 4 });
+    const request = (method: string, reqPath: string) =>
+      new Promise<{ status: number; connection: string | undefined; body: string }>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: t.port, method, path: reqPath, agent }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.once('end', () => resolve({ status: res.statusCode ?? 0, connection: res.headers.connection, body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    try {
+      const calls: [string, string, number][] = [
+        ...Array.from({ length: MAX_PENDING_PER_ADDRESS + 2 }, (): [string, string, number] => ['GET', '/authdeck/hello', 200]),
+        ['OPTIONS', '/authdeck/hello', 204],
+        ['POST', '/authdeck/hello', 405],
+        ['GET', '/nope', 404],
+      ];
+      for (const [method, reqPath, expectedStatus] of calls) {
+        const res = await request(method, reqPath);
+        assert.equal(res.status, expectedStatus, `${method} ${reqPath}`);
+        assert.equal(res.connection, 'close', `${method} ${reqPath} must send Connection: close`);
+      }
+      await settle(100);
+      const unfinished = (t.server as unknown as { unfinishedRequests: Map<unknown, unknown> }).unfinishedRequests;
+      assert.equal(unfinished.size, 0, 'no HTTP sockets stranded in unfinishedRequests');
+    } finally {
+      agent.destroy();
+      await t.server.close();
+    }
+  });
+
+  it('reports the actual bound port in /hello when configured with port 0', async () => {
+    const t = await startServer();
+    try {
+      const res = await fetch(`http://127.0.0.1:${t.port}/authdeck/hello`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('connection'), 'close');
+      const hello = (await res.json()) as { port: number };
+      assert.ok(t.port > 0);
+      assert.equal(hello.port, t.port);
+    } finally {
+      await t.server.close();
+    }
+  });
+
+  it('guards the initial focus push when the session is already dead or focus throws', async () => {
+    let releaseFocus!: (info: { supported: boolean; appId: string | null; name: string }) => void;
+    let shouldThrowSync = false;
+    const focus: FocusTracker = {
+      clientConnected() {},
+      clientDisconnected() {},
+      current() {
+        if (shouldThrowSync) throw new Error('sync focus failure');
+        return new Promise((resolve) => {
+          releaseFocus = resolve;
+        });
+      },
+    } as unknown as FocusTracker;
+    const t = await startServer({ focus });
+    const watch = watchProcess();
+    try {
+      // Case 1: device is revoked and cut off before focus.current() resolves.
+      const phone = await pairByQr(t.port, t.linkKey.public, t.store.config().pairSecret, newDeviceKey(), { deviceId: 'gone', deviceName: 'Gone' });
+      await settle(30);
+      t.store.pairing.revoke('gone');
+      t.server.disconnectDevice('gone');
+      await phone.closed;
+      t.events.length = 0;
+      releaseFocus({ supported: true, appId: 'com.apple.Terminal', name: 'Terminal' });
+      await settle(50);
+      assert.deepEqual(
+        t.events.filter((e) => e.type === 'device.revoked'),
+        [],
+        'dead session must not re-run pairedOrCutOff or emit duplicate device.revoked',
+      );
+
+      // Case 2: focus.current() throws synchronously inside setImmediate.
+      shouldThrowSync = true;
+      const survivor = await pairByQr(t.port, t.linkKey.public, t.store.config().pairSecret, newDeviceKey(), { deviceId: 'ok', deviceName: 'Ok' });
+      await settle(50);
+      assert.equal((await survivor.request('ping', {})).ok, true);
+      survivor.close();
+
+      // Case 3: focus.current() resolves to malformed data that throws inside the .then callback.
+      shouldThrowSync = false;
+      const badFocus = await pairByQr(t.port, t.linkKey.public, t.store.config().pairSecret, newDeviceKey(), { deviceId: 'bad-focus', deviceName: 'Bad' });
+      await settle(30);
+      releaseFocus({ supported: true, appId: null, name: null as unknown as string });
+      await badFocus.closed;
+      await settle(30);
+      assert.deepEqual(watch.escaped, []);
+    } finally {
+      watch.stop();
       await t.server.close();
     }
   });

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ENV_CLI_NAME } from '../../../agent/src/envSocketContract';
 import type { Platform } from '../shared/state';
-import { CliPathCancelled, CliPathError, type CliFiles, type CliLayout, type CliSystem, type MacAdmin, type UserPathStore } from './cliPath';
+import { CLI_SCRIPT, CliPathCancelled, CliPathError, type CliFiles, type CliLayout, type CliSystem, type MacAdmin, type UserPathStore } from './cliPath';
 
 const run = promisify(execFile);
 const PROMPT_TIMEOUT_MS = 5 * 60_000;
@@ -15,6 +15,7 @@ const POWERSHELL_TIMEOUT_MS = 30_000;
 /** osascript's exit text when the person cancels the password prompt. */
 const USER_CANCELED = '(-128)';
 const LINUX_DATA_DIR = 'authdeck-agent';
+const UNREADABLE_TEXT_CODES = new Set(['ENOENT', 'EISDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENOTDIR']);
 
 const files: CliFiles = {
   exists: (file) => fs.existsSync(file) || isLink(file),
@@ -27,9 +28,10 @@ const files: CliFiles = {
   },
   readText(file) {
     try {
+      if (!fs.statSync(file).isFile()) return null;
       return fs.readFileSync(file, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (UNREADABLE_TEXT_CODES.has((err as NodeJS.ErrnoException).code ?? '')) return null;
       throw err;
     }
   },
@@ -88,8 +90,9 @@ const macAdmin: MacAdmin = {
  * variable, never inside the script.
  */
 const READ_USER_PATH = "(Get-Item -LiteralPath 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')";
-const WRITE_USER_PATH = [
-  "Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name Path -Value $env:AUTHDECK_USER_PATH -Type ExpandString",
+export const WRITE_USER_PATH = [
+  "$value = if ($null -eq $env:AUTHDECK_USER_PATH) { '' } else { $env:AUTHDECK_USER_PATH }",
+  "Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name Path -Value $value -Type ExpandString",
   "[Environment]::SetEnvironmentVariable('AUTHDECK_PATH_CHANGED', $null, 'User')",
 ].join('; ');
 
@@ -117,8 +120,10 @@ const userPath: UserPathStore = {
 export const cliSystem: CliSystem = { files, admin: macAdmin, userPath };
 
 /**
- * The packaged app keeps the command in resources/cli. Null under `npm start`: the wrappers find
- * the runtime relative to an installed app, so a link made from a development build would break.
+ * The packaged app keeps the bundled CLI script inside app.asar beside out/main.cjs (covered by
+ * ASAR integrity validation) and the thin OS launchers in resources/cli. Null under `npm start`:
+ * the wrappers find the runtime relative to an installed app, so a link made from a development
+ * build would break.
  */
 export function cliLayout(platform: Platform): CliLayout | null {
   if (!app.isPackaged) return null;
@@ -127,6 +132,7 @@ export function cliLayout(platform: Platform): CliLayout | null {
   return {
     platform,
     name: ENV_CLI_NAME,
+    scriptFile: path.join(__dirname, CLI_SCRIPT),
     cliDir: path.join(process.resourcesPath, 'cli'),
     home,
     executable: process.env.APPIMAGE || process.execPath,

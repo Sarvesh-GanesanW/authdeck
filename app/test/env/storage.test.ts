@@ -112,6 +112,99 @@ describe('env storage on the device', () => {
     const again = await fakes.rig({ store: fresh as never, device: r.device, computer: null });
     assert.equal(await again.engine.reveal(setId, 'API_KEY'), SECRET);
   });
+
+  it('after a crash between writing slot b and updating the anchor, restarting writes the next save to slot b and leaves committed slot a intact', async () => {
+    const { r, store, setId } = await madeOnDevice('env-crash-anchor');
+    // Go offline so saveVariable writes the new copy directly (no computer sync write first).
+    await r.engine.computerChanged(null);
+    const folder = path.join(fileSystem.root, 'document', 'env-crash-anchor');
+    const slotAPath = path.join(folder, `${setId}.a.json`);
+    const slotBPath = path.join(folder, `${setId}.b.json`);
+    assert.ok(fs.existsSync(slotAPath), 'initial save commits slot a');
+    assert.equal(fs.existsSync(slotBPath), false);
+    const committedSlotABytes = fs.readFileSync(slotAPath, 'utf8');
+    const anchorKey = `authdeck_env_trust_${setId}`;
+    const originalSetItem = (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync;
+
+    // Crash after writing slot b (gen 1, different text/anchor) and before updating the SecureStore anchor.
+    let failNextAnchor = true;
+    (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync = async (k, v) => {
+      if (k === anchorKey && failNextAnchor) {
+        failNextAnchor = false;
+        throw new Error('simulated crash before anchor update');
+      }
+      return originalSetItem(k, v);
+    };
+    try {
+      await assert.rejects(r.engine.saveVariable(setId, { name: 'UNCOMMITTED', value: 'v1' }));
+      assert.ok(fs.existsSync(slotBPath), 'slot b was written before the crash');
+      const slotB = JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number; body: string };
+      assert.equal(slotB.gen, 1);
+      assert.ok(slotB.body.includes('UNCOMMITTED'), 'slot b holds the uncommitted new copy');
+
+      // Restart: loadSets() keeps committed slot a (gen 0), ignoring uncommitted slot b (gen 1).
+      const restarted = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const loaded = await restarted.loadSets();
+      assert.deepEqual(loaded.damaged, []);
+      assert.equal(loaded.sets.length, 1);
+      const committedCopy = loaded.sets[0]!;
+      assert.ok(!committedCopy.text.includes('UNCOMMITTED'));
+
+      // Even if the next save ALSO crashes before updating the anchor, slot a must stay untouched!
+      failNextAnchor = true;
+      await assert.rejects(restarted.saveSet({ ...committedCopy, text: `${committedCopy.text}#v2`, syncedAt: 99_999 }));
+      assert.equal(fs.readFileSync(slotAPath, 'utf8'), committedSlotABytes, 'committed slot a must remain untouched');
+      assert.equal((JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number }).gen, 2, 'retry after restart writes slot b with higher gen');
+
+      // A second restart still loads committed slot a cleanly (no data loss!).
+      const restartedAgain = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const afterSecondCrash = await restartedAgain.loadSets();
+      assert.deepEqual(afterSecondCrash.damaged, []);
+      assert.equal(afterSecondCrash.sets.length, 1);
+
+      // A succeeding save now commits to slot b (gen 3), still leaving slot a untouched.
+      await restartedAgain.saveSet({ ...committedCopy, syncedAt: 123_456 });
+      assert.equal(fs.readFileSync(slotAPath, 'utf8'), committedSlotABytes);
+      assert.equal((JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number }).gen, 3);
+
+      const finalStore = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const finalLoaded = await finalStore.loadSets();
+      assert.deepEqual(finalLoaded.damaged, []);
+      assert.equal(finalLoaded.sets[0]!.syncedAt, 123_456);
+    } finally {
+      (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync = originalSetItem;
+    }
+  });
+
+  it('retrying saveSet in the same process after an anchor failure still writes to the uncommitted slot', async () => {
+    const { store, setId } = await madeOnDevice('env-anchor-retry');
+    const folder = path.join(fileSystem.root, 'document', 'env-anchor-retry');
+    const slotAPath = path.join(folder, `${setId}.a.json`);
+    const slotBPath = path.join(folder, `${setId}.b.json`);
+    const committedSlotABytes = fs.readFileSync(slotAPath, 'utf8');
+    const anchorKey = `authdeck_env_trust_${setId}`;
+    const originalSetItem = (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync;
+
+    const loaded = await store.loadSets();
+    const copy = loaded.sets[0]!;
+    let failOnce = true;
+    (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync = async (k, v) => {
+      if (k === anchorKey && failOnce) {
+        failOnce = false;
+        throw new Error('secure store unavailable');
+      }
+      return originalSetItem(k, v);
+    };
+    try {
+      await assert.rejects(store.saveSet({ ...copy, text: `${copy.text}#v1`, syncedAt: 111 }));
+      assert.equal(fs.readFileSync(slotAPath, 'utf8'), committedSlotABytes);
+      await store.saveSet({ ...copy, syncedAt: 222 });
+      assert.equal(fs.readFileSync(slotAPath, 'utf8'), committedSlotABytes, 'in-process retry must not overwrite committed slot a');
+      assert.equal((JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number }).gen, 2);
+    } finally {
+      (secureStore as unknown as { setItemAsync: (k: string, v: string) => Promise<void> }).setItemAsync = originalSetItem;
+    }
+  });
 });
 
 describe('join pins on the device', () => {

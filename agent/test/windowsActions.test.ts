@@ -102,6 +102,34 @@ describe('Windows action builders', () => {
     assert.equal(terminalScript('echo %PATH% & ver', 'D:\\x', false).content.split('\r\n')[2], 'echo %PATH% & ver');
   });
 
+  it('escapes % as %% in .cmd cwd without modifying the user command or PowerShell cwd', () => {
+    const cmd = terminalScript('echo %PATH%', 'C:\\Users\\100%TEMP%\\proj%1', false);
+    assert.equal(cmd.content, '@chcp 65001 >nul\r\n@cd /d "C:\\Users\\100%%TEMP%%\\proj%%1"\r\necho %PATH%\r\n');
+    const ps = terminalScript('echo $env:PATH', 'C:\\Users\\100%TEMP%\\proj%1', true);
+    assert.equal(ps.content, "\ufeffSet-Location -LiteralPath 'C:\\Users\\100%TEMP%\\proj%1'\r\necho $env:PATH\r\n");
+  });
+
+  it('escapes semicolons for wt.exe in both -d cwd and script path while keeping step.cwd raw', () => {
+    const wtCtx = buildContext('windows', { tools: ['wt.exe'], scratchDir: 'C:\\Users\\Ada;1\\.authdeck\\run' });
+    const cmdPlan = windowsActions.terminal('dir', 'C:\\Users\\Ada\\a;b;c', wtCtx);
+    const cmdOpen = cmdPlan[1] as Extract<OsStep, { kind: 'detach' }>;
+    assert.equal(cmdOpen.cmd, 'wt.exe');
+    assert.deepEqual(cmdOpen.args, ['-d', 'C:\\Users\\Ada\\a\\;b\\;c', 'cmd.exe', '/k', 'C:\\Users\\Ada\\;1\\.authdeck\\run\\fixed-id.cmd']);
+    assert.equal(cmdOpen.cwd, 'C:\\Users\\Ada\\a;b;c');
+
+    const psCtx = buildContext('windows', { shell: 'pwsh', tools: ['wt.exe'], scratchDir: 'C:\\Users\\Ada;1\\.authdeck\\run' });
+    const psPlan = windowsActions.terminal('Get-Location', 'C:\\Users\\Ada\\a;b', psCtx);
+    const psOpen = psPlan[1] as Extract<OsStep, { kind: 'detach' }>;
+    assert.deepEqual(psOpen.args, ['-d', 'C:\\Users\\Ada\\a\\;b', 'pwsh.exe', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\Users\\Ada\\;1\\.authdeck\\run\\fixed-id.ps1']);
+    assert.equal(psOpen.cwd, 'C:\\Users\\Ada\\a;b');
+  });
+
+  it('quotes a script path containing semicolons for the cmd start fallback', () => {
+    const semiCtx = buildContext('windows', { scratchDir: 'C:\\Users\\Ada;1\\.authdeck\\run' });
+    const open = windowsActions.terminal('dir', 'C:\\', semiCtx)[1] as Extract<OsStep, { kind: 'detach' }>;
+    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\" cmd.exe /k "C:\\Users\\Ada;1\\.authdeck\\run\\fixed-id.cmd"');
+  });
+
   it('opens links with url.dll and verbatim args (no cmd parsing)', () => {
     assert.deepEqual(windowsActions.url('https://example.com/?a=1&b=2', ctx), [
       { kind: 'detach', cmd: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', 'https://example.com/?a=1&b=2'], verbatimArgs: true, purpose: 'open the link' },

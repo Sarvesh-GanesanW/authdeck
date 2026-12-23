@@ -33,16 +33,18 @@ export function askAgent<M extends EnvSocketMethod>(method: M, params: EnvSocket
     const socket = net.createConnection(call.socketPath);
     let connected = false;
     let settled = false;
-    let pending = Buffer.alloc(0);
+    let pending: Buffer = Buffer.alloc(0);
 
     const finish = (outcome: () => void) => {
       if (settled) return;
       settled = true;
+      pending = Buffer.alloc(0);
       call.signal.removeEventListener('abort', onAbort);
       socket.destroy();
       outcome();
     };
     const fail = (detail: string) => finish(() => reject(new EnvCliFailure({ code: 'failed', detail })));
+    const failOversized = () => fail('AuthDeck Agent sent a line longer than the socket allows.');
     const onAbort = () => finish(() => reject(new EnvCliCancelled(abortSignalName(call.signal))));
 
     if (call.signal.aborted) return onAbort();
@@ -58,13 +60,22 @@ export function askAgent<M extends EnvSocketMethod>(method: M, params: EnvSocket
     });
     socket.on('close', () => fail('AuthDeck Agent closed the connection without answering.'));
     socket.on('data', (chunk: Buffer) => {
-      pending = Buffer.concat([pending, chunk]);
+      if (settled) return;
+      const firstNewline = chunk.indexOf(0x0a);
+      if (firstNewline < 0) {
+        if (pending.length + chunk.length > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
+        pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+        return;
+      }
+      if (pending.length + firstNewline > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       for (let end = pending.indexOf(0x0a); end >= 0 && !settled; end = pending.indexOf(0x0a)) {
+        if (end > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
         const line = pending.subarray(0, end).toString('utf8');
         pending = pending.subarray(end + 1);
         handleLine(line);
       }
-      if (pending.length > ENV_SOCKET_MAX_LINE_BYTES) fail('AuthDeck Agent sent a line longer than the socket allows.');
+      if (!settled && pending.length > ENV_SOCKET_MAX_LINE_BYTES) failOversized();
     });
 
     function handleLine(line: string): void {

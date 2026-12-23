@@ -1,8 +1,10 @@
 import './native';
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
+import type { SecureChannel } from '../src/link/channel';
 import { MAX_NOISE_MESSAGE } from '../src/link/noise';
-import { MAX_HANDSHAKE_FRAME_BYTES, RequestError, failureHint, openSession, pairWithPin, pairWithQr } from '../src/net/client';
+import { AgentSession, MAX_HANDSHAKE_FRAME_BYTES, RequestError, failureHint, openSession, pairWithPin, pairWithQr } from '../src/net/client';
+import { SOCKET_STATE, type FrameSocket } from '../src/net/linkSocket';
 import { type AgentInfo, type EventMessage, PROTOCOL_VERSION } from '../src/protocol';
 import { type TestServer, agentInfo, agentServer, binaryAnswerer, listen, newLinkKey, plainRefuser, sendSealed, waitFor } from './linkServers';
 
@@ -259,5 +261,88 @@ describe('a failure keeps the computer’s next step', () => {
     assert.equal(failureHint(new RequestError('permission', 'Could not type the code.', hint, true)), hint);
     assert.equal(failureHint(new RequestError('failed', 'Could not type the code.')), undefined);
     assert.equal(failureHint(new Error('The vault stayed locked.')), undefined);
+  });
+});
+
+describe('AgentSession handles sockets that close during or right after the handshake', () => {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  function fakeSocket(initialState: number): FrameSocket & { closedCalls: number } {
+    const ws: FrameSocket & { closedCalls: number; _state: number } = {
+      _state: initialState,
+      closedCalls: 0,
+      get readyState() {
+        return this._state;
+      },
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send() {},
+      close() {
+        this.closedCalls++;
+        this._state = SOCKET_STATE.closed;
+      },
+      setMessageLimit() {},
+    };
+    return ws;
+  }
+
+  function plainChannel(): SecureChannel {
+    return {
+      seal: (text: string) => [encoder.encode(text)],
+      open: (frame: Uint8Array) => decoder.decode(frame),
+    } as unknown as SecureChannel;
+  }
+
+  it('starts closed when constructed on an already-closed socket and still notifies late onClose listeners', async () => {
+    const ws = fakeSocket(SOCKET_STATE.closed);
+    const session = new AgentSession(ws, 'dead', plainChannel());
+    assert.equal(session.isOpen, false);
+    await assert.rejects(() => session.request('ping', {}), (e: unknown) => e instanceof RequestError && e.code === 'offline');
+    let closed = 0;
+    session.onClose = () => {
+      closed++;
+    };
+    await waitFor('late onClose delivery', () => closed === 1);
+    assert.equal(closed, 1);
+  });
+
+  it('starts closed when HandshakeReader buffered a close after sessionAccept', async () => {
+    const ws = fakeSocket(SOCKET_STATE.open);
+    const session = new AgentSession(ws, 'dead', plainChannel(), { frames: [], closed: true });
+    assert.equal(session.isOpen, false);
+    assert.equal(ws.closedCalls, 1);
+    let closed = 0;
+    session.onClose = () => {
+      closed++;
+    };
+    await waitFor('late onClose delivery', () => closed === 1);
+  });
+
+  it('delivers frames buffered by HandshakeReader after sessionAccept in order before later socket frames', async () => {
+    const ws = fakeSocket(SOCKET_STATE.open);
+    const first = encoder.encode('{"event":"focus","data":{"supported":true,"appId":null,"name":"First"}}');
+    const second = encoder.encode('{"event":"focus","data":{"supported":true,"appId":null,"name":"Second"}}');
+    const session = new AgentSession(ws, 'live', plainChannel(), { frames: [first], closed: false });
+    const names: string[] = [];
+    session.onEvent = (msg) => {
+      if (msg.event === 'focus') names.push((msg as EventMessage<'focus'>).data.name);
+    };
+    ws.onmessage?.({ data: second.buffer });
+    assert.deepEqual(names, ['First', 'Second']);
+    assert.equal(session.isOpen, true);
+    session.close();
+  });
+
+  it('openSession notices a server that closes immediately in afterOpen and fires onClose', async () => {
+    const server = await serve(agentServer(LOOPBACK, 0, { key: computer, info: agentInfo('mac'), afterOpen: (peer) => peer.close() }));
+    const { session } = await openSession(server.host, server.port, device, computer.public);
+    let closed = false;
+    session.onClose = () => {
+      closed = true;
+    };
+    await waitFor('session close', () => closed && !session.isOpen);
   });
 });

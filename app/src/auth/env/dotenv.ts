@@ -7,8 +7,8 @@ import { utf8Encode } from '../../vault/bytes';
 
 const NAME_HINT = envFileProblemWords({ kind: 'bad-name', line: 1, name: '' }, { file: '', set: '', where: 'phone' }).hint;
 const EXPORT_PREFIX = /^export\s+/;
-/** An unquoted value ends at " #": the rest is a comment, as dotenv loaders read it. */
-const TRAILING_COMMENT = /\s+#.*$/;
+const QUOTES = new Set(['"', "'", '`']);
+const DOUBLE_QUOTE_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '\\': '\\', '"': '"', "'": "'", $: '$', '`': '`' };
 
 /** Plain-sentence problems with a name and value; empty when both are fine. */
 export function checkVariable(name: string, value: string): string[] {
@@ -19,42 +19,90 @@ export function checkVariable(name: string, value: string): string[] {
   return problems;
 }
 
-/** A value as written after `=`: quotes removed ("\n" becomes a line break inside double quotes). */
-function unquote(raw: string): string {
-  const trimmed = raw.trim();
-  const quote = trimmed[0];
-  if ((quote === '"' || quote === "'") && trimmed.length >= 2 && trimmed.endsWith(quote)) {
-    const inner = trimmed.slice(1, -1);
-    return quote === '"' ? inner.replace(/\\n/g, '\n') : inner;
-  }
-  return trimmed.replace(TRAILING_COMMENT, '');
+/** `A=#x` keeps "#x"; `A= # note` and `A=x # note` drop the comment. */
+function bareValue(afterEquals: string): string {
+  const comment = afterEquals.search(/\s#/);
+  return (comment < 0 ? afterEquals : afterEquals.slice(0, comment)).trim();
+}
+
+function isOnlyComment(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed === '' || trimmed.startsWith('#');
 }
 
 /**
- * Reads NAME=value lines, skipping blanks and comments. A line without `=`, a bad name or a value
- * over the cap is left out with a sentence; a name given twice keeps the later line. Never throws.
+ * Reads a quoted value starting at `start` (just past the opening quote) on `startLine`,
+ * continuing onto later lines until the closing quote. Null when it never closes.
+ */
+function readQuoted(quote: string, start: string, lines: string[], startLine: number): { value: string; after: string; endLine: number } | null {
+  let value = '';
+  let text = start;
+  for (let line = startLine; line < lines.length; line++) {
+    if (line > startLine) {
+      value += '\n';
+      text = lines[line]!;
+    }
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i]!;
+      if (char === quote) return { value, after: text.slice(i + 1), endLine: line };
+      if (quote === '"' && char === '\\' && i + 1 < text.length) {
+        const next = text[++i]!;
+        value += DOUBLE_QUOTE_ESCAPES[next] ?? `\\${next}`;
+        continue;
+      }
+      value += char;
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads NAME=value lines, skipping blanks and comments. A line without `=`, a bad name, a broken
+ * quote or a value over the cap is left out with a sentence; a name given twice keeps the later
+ * line. Never throws.
  */
 export function parseDotenv(text: string): { values: { name: string; value: string }[]; problems: string[] } {
   const values: { name: string; value: string }[] = [];
   const problems: string[] = [];
-  text.split(/\r?\n/).forEach((line, index) => {
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
+  for (let index = 0; index < lines.length; index++) {
     const lineNumber = index + 1;
-    const body = line.trim().replace(EXPORT_PREFIX, '');
-    if (!body || body.startsWith('#')) return;
-    const eq = body.indexOf('=');
+    const trimmed = lines[index]!.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    // Only trim the start: a quoted value may end its first line in spaces that belong to it.
+    const assignment = lines[index]!.trimStart().replace(EXPORT_PREFIX, '');
+    const eq = assignment.indexOf('=');
     if (eq <= 0) {
       problems.push(`Line ${lineNumber} has no NAME=value, so it was left out.`);
-      return;
+      continue;
     }
-    const name = body.slice(0, eq).trim();
-    const value = unquote(body.slice(eq + 1));
+    const name = assignment.slice(0, eq).trim();
     if (!ENV_NAME_PATTERN.test(name)) {
       problems.push(`Line ${lineNumber}: ${name} can't be a variable name, so it was left out.`);
-      return;
+      continue;
+    }
+    const afterEquals = assignment.slice(eq + 1);
+    const rest = afterEquals.trimStart();
+    const quote = rest[0];
+    let value: string;
+    if (quote !== undefined && QUOTES.has(quote)) {
+      const quoted = readQuoted(quote, rest.slice(1), lines, index);
+      if (!quoted) {
+        problems.push(`Line ${lineNumber}: ${name} has an unclosed ${quote} quote, so it was left out.`);
+        continue;
+      }
+      index = quoted.endLine;
+      if (!isOnlyComment(quoted.after)) {
+        problems.push(`Line ${quoted.endLine + 1}: ${name} has text after its closing ${quote}, so it was left out.`);
+        continue;
+      }
+      value = quoted.value;
+    } else {
+      value = bareValue(afterEquals);
     }
     if (utf8Encode(value).length > ENV_LIMITS.valueBytes) {
       problems.push(`Line ${lineNumber}: ${name} is larger than ${ENV_LIMITS.valueBytes / 1024} KB, so it was left out.`);
-      return;
+      continue;
     }
     const earlier = values.findIndex((v) => v.name === name);
     if (earlier >= 0) {
@@ -62,7 +110,7 @@ export function parseDotenv(text: string): { values: { name: string; value: stri
       values.splice(earlier, 1);
     }
     values.push({ name, value });
-  });
+  }
   if (values.length > ENV_LIMITS.names) problems.push(`A set holds at most ${ENV_LIMITS.names} variables; only the first ${ENV_LIMITS.names} were kept.`);
   return { values: values.slice(0, ENV_LIMITS.names), problems };
 }

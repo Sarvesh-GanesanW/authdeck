@@ -236,3 +236,131 @@ describe('L5: looking for a computer whose address changed', () => {
     assert.equal(searching!.aborted, true);
   });
 });
+
+/**
+ * Intercepts WebSocket connections to `matchPort` so the first `times` connections close right
+ * after delivering the handshake accept frame (either synchronously in the same turn, queuing
+ * [sessionAccept, close] in HandshakeReader, or on the next microtask before tryHost attaches onClose).
+ */
+function closeAfterAccept(matchPort: number, mode: 'sync' | 'microtask', times = 1): () => void {
+  const Original = globalThis.WebSocket;
+  let remaining = times;
+  class InterceptedWebSocket {
+    binaryType = 'arraybuffer';
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onclose: ((ev: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    private readonly inner: WebSocket;
+    private dropped = false;
+
+    constructor(url: string) {
+      const intercept = remaining > 0 && url.includes(`:${matchPort}/`);
+      if (intercept) remaining--;
+      this.inner = new Original(url);
+      this.inner.binaryType = 'arraybuffer';
+      this.inner.onopen = () => this.onopen?.();
+      this.inner.onmessage = (ev) => {
+        if (this.dropped) return;
+        this.onmessage?.(ev);
+        if (!intercept) return;
+        const drop = () => {
+          if (this.dropped) return;
+          this.dropped = true;
+          this.inner.close();
+          this.onclose?.({ code: 1000, reason: '', wasClean: true });
+        };
+        if (mode === 'sync') drop();
+        else queueMicrotask(drop);
+      };
+      this.inner.onclose = (ev) => {
+        if (!this.dropped) this.onclose?.(ev);
+      };
+      this.inner.onerror = () => {
+        if (!this.dropped) this.onerror?.();
+      };
+    }
+
+    get readyState(): number {
+      return this.dropped ? Original.CLOSED : this.inner.readyState;
+    }
+
+    send(data: Uint8Array): void {
+      this.inner.send(data);
+    }
+
+    close(): void {
+      this.inner.close();
+    }
+  }
+  globalThis.WebSocket = InterceptedWebSocket as unknown as typeof WebSocket;
+  return () => {
+    globalThis.WebSocket = Original;
+  };
+}
+
+describe('a session that closes right after sessionAccept never strands the connection online', () => {
+  for (const mode of ['sync', 'microtask'] as const) {
+    it(`falls through to the next address when the first closes immediately after accept (${mode})`, async () => {
+      const deadFirst = await serve(agentServer(V4, 0, { key: computerKey, info: agentInfo(AGENT_ID) }));
+      const healthy = await serve(
+        agentServer(V6, deadFirst.port, {
+          key: computerKey,
+          info: agentInfo(AGENT_ID),
+          answer: (id) => JSON.stringify({ id, ok: true, result: { time: 42 } }),
+        }),
+      );
+      const seenHosts: (string | null)[] = [];
+      const unsub = useLive.subscribe((s) => {
+        if (s.status === 'online') seenHosts.push(s.host);
+      });
+      const restore = closeAfterAccept(deadFirst.port, mode, 1);
+      try {
+        const manager = connect([V4, V6], healthy.port);
+        await waitFor('online on V6', () => status() === 'online' && useLive.getState().host === V6);
+        assert.deepEqual([...new Set(seenHosts)], [V6], 'never marked online on the dead V4 session');
+        assert.deepEqual(savedComputer().hosts, [V6, V4]);
+        assert.deepEqual(await manager.request('ping', {}), { time: 42 });
+      } finally {
+        unsub();
+        restore();
+      }
+    });
+
+    it(`retries and reconnects on a single address when the first session closes right after accept (${mode})`, async () => {
+      const server = await serve(
+        agentServer(V4, 0, {
+          key: computerKey,
+          info: agentInfo(AGENT_ID),
+          answer: (id) => JSON.stringify({ id, ok: true, result: { time: 99 } }),
+        }),
+      );
+      const restore = closeAfterAccept(server.port, mode, 1);
+      try {
+        const manager = connect([V4], server.port);
+        await waitFor('second connection online', () => server.connections() >= 2 && status() === 'online');
+        assert.deepEqual(await manager.request('ping', {}), { time: 99 });
+      } finally {
+        restore();
+      }
+    });
+  }
+
+  it('reconnects when a real server closes the peer immediately inside afterOpen', async () => {
+    let opened = 0;
+    const server = await serve(
+      agentServer(V4, 0, {
+        key: computerKey,
+        info: agentInfo(AGENT_ID),
+        afterOpen: (peer) => {
+          opened++;
+          if (opened <= 2) peer.close();
+        },
+        answer: (id) => JSON.stringify({ id, ok: true, result: { time: 7 } }),
+      }),
+    );
+    const manager = connect([V4], server.port);
+    await waitFor('third live session online', () => opened >= 3 && status() === 'online');
+    assert.deepEqual(await manager.request('ping', {}), { time: 7 });
+  });
+});

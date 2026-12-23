@@ -4,8 +4,10 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, beforeEach, describe, it } from 'node:test';
 
+import { EnvAgent } from '../../src/env/envAgent';
 import { CLOCK_JUMP_MS, GRANT_CHECK_MS } from '../../src/env/grants';
 import { ENV_GRANT_MS, type EnvGrantEndReason } from '../../src/protocol';
 import type { LinkedDevice } from '../helpers/link';
@@ -17,9 +19,13 @@ import {
   oneTimeKey,
   openReleased,
   phoneRelease,
+  random,
   releaseParams,
   removeTemps,
+  sleep,
   startEnvAgent,
+  tempDir,
+  testClock,
   VALUES,
   type Repo,
   type TestAgent,
@@ -206,5 +212,61 @@ describe('env grants', () => {
     const { request } = await nthEvent(pixel, 'env.request');
     await pixel.request('env.request.answer', { requestId: request.requestId, answer: { kind: 'deny' } });
     assert.equal((await call.reply).error.code, 'denied');
+  });
+
+  it(
+    'ends an unreadable granted set file fail-closed without throwing or dropping other grants',
+    { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+    async () => {
+      const otherRepo = makeRepo(set);
+      await openGrant(agent, set, repo, pixel);
+      await openGrant(agent, set, otherRepo, pixel);
+      assert.equal(agent.env.grants().length, 2);
+
+      fs.chmodSync(repo.setPath, 0o000);
+      try {
+        assert.doesNotThrow(() => agent.env.checkGrants());
+      } finally {
+        fs.chmodSync(repo.setPath, 0o644);
+      }
+
+      const remaining = agent.env.grants();
+      assert.equal(remaining.length, 1);
+      assert.equal(remaining[0]!.path, otherRepo.setPath);
+      assert.equal((await endedOn(pixel)).ended.reason, 'set-changed');
+      assert.ok(agent.logLines.some((line) => line.includes('could not read granted set file') && line.includes('EACCES')));
+    },
+  );
+
+  it('catches unexpected errors in the periodic grant-check timer instead of crashing the process', async () => {
+    const home = tempDir();
+    const logs: string[] = [];
+    const clock = testClock();
+    const timerAgent = new EnvAgent({
+      home,
+      socketPath: path.join(home, 'agent.sock'),
+      platform: process.platform,
+      agentVersion: '0.4.0-test',
+      log: (line) => logs.push(line),
+      clock,
+      random,
+      grantCheckMs: 15,
+    });
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => uncaught.push(err);
+    process.on('uncaughtException', onUncaught);
+    try {
+      await timerAgent.start();
+      // Force the periodic check callback to throw and verify the timer catches and logs it.
+      timerAgent.checkGrants = () => {
+        throw new Error('simulated EBUSY');
+      };
+      await sleep(60);
+      assert.deepEqual(uncaught, []);
+      assert.ok(logs.some((line) => line.includes('grant check failed') && line.includes('simulated EBUSY')));
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      await timerAgent.stop();
+    }
   });
 });

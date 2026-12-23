@@ -230,23 +230,55 @@ function openSocket(host: string, port: number): Promise<FrameSocket> {
   });
 }
 
+/** Frames or close that arrived on the socket after the last handshake frame was taken. */
+export interface HandshakeTail {
+  frames: Uint8Array[];
+  closed: boolean;
+}
+
 /** Hands over handshake frames one at a time. A text frame is a refusal; so is a close. */
 class HandshakeReader {
   private readonly queue: (Uint8Array | RequestError)[] = [];
   private waiter: (() => void) | null = null;
   private queuedFrames = 0;
+  private ended = false;
 
   constructor(
     private readonly ws: FrameSocket,
     private readonly host: string,
   ) {
     ws.onmessage = (ev) => this.receive(ev.data);
-    ws.onclose = () => this.push(new RequestError('offline', `${host} closed the connection.`));
-    ws.onerror = (ev) => this.push(this.socketFailure(ev));
+    ws.onclose = () => {
+      this.ended = true;
+      this.push(new RequestError('offline', `${host} closed the connection.`));
+    };
+    ws.onerror = (ev) => {
+      this.ended = true;
+      this.push(this.socketFailure(ev));
+    };
   }
 
   send(frame: Uint8Array): void {
     this.ws.send(frame);
+  }
+
+  /** Hands the socket off to AgentSession, returning any frames or close queued after the handshake. */
+  detach(): HandshakeTail {
+    this.ws.onmessage = null;
+    this.ws.onclose = null;
+    this.ws.onerror = null;
+    const frames: Uint8Array[] = [];
+    let closed = this.ended;
+    for (const item of this.queue) {
+      if (item instanceof RequestError) {
+        closed = true;
+        break;
+      }
+      frames.push(item);
+    }
+    this.queue.length = 0;
+    this.queuedFrames = 0;
+    return { frames, closed };
   }
 
   async next(): Promise<Uint8Array> {
@@ -273,6 +305,7 @@ class HandshakeReader {
 
   private receive(data: unknown): void {
     if (this.queuedFrames >= MAX_QUEUED_HANDSHAKE_FRAMES) {
+      this.ended = true;
       closeQuietly(this.ws);
       return;
     }
@@ -284,6 +317,7 @@ class HandshakeReader {
     const frame = toBytes(data);
     if (!frame) return plainRefusal(String(data));
     if (frame.length <= MAX_HANDSHAKE_FRAME_BYTES) return frame;
+    this.ended = true;
     closeQuietly(this.ws);
     return this.tooLarge();
   }
@@ -347,19 +381,51 @@ export class AgentSession {
   private pending = new Map<string, Pending>();
   private seq = 0;
   private closed = false;
+  private closeNotified = false;
+  /** Frames received after sessionAccept before handoff, delivered in order before later socket frames. */
+  private bufferedFrames: Uint8Array[] = [];
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
   /** Why the session was ended by this app, when the computer sent something it could not read. */
   private failure: RequestError | null = null;
   onEvent: ((msg: EventMessage) => void) | null = null;
-  onClose: (() => void) | null = null;
+  private closeListener: (() => void) | null = null;
 
-  constructor(ws: FrameSocket, host: string, channel: SecureChannel) {
+  constructor(ws: FrameSocket, host: string, channel: SecureChannel, tail?: HandshakeTail) {
     this.ws = ws;
     this.host = host;
     this.channel = channel;
     ws.setMessageLimit(MAX_TRANSPORT_FRAME_BYTES);
-    ws.onmessage = (ev) => this.receive(ev.data);
+    ws.onmessage = (ev) => this.onSocketMessage(ev.data);
     ws.onclose = () => this.shutdown();
     ws.onerror = () => this.shutdown();
+    if (tail?.closed || ws.readyState !== SOCKET_STATE.open) {
+      this.close();
+      return;
+    }
+    if (tail && tail.frames.length > 0) {
+      this.bufferedFrames.push(...tail.frames);
+      this.drainTimer = setTimeout(() => {
+        this.drainTimer = null;
+        this.drainBuffered();
+      }, 0);
+    }
+  }
+
+  get onClose(): (() => void) | null {
+    return this.closeListener;
+  }
+
+  set onClose(listener: (() => void) | null) {
+    this.closeListener = listener;
+    // If the socket closed before the caller attached onClose, deliver the missed notification once.
+    if (listener && this.closed && !this.closeNotified) {
+      queueMicrotask(() => {
+        if (this.closeListener === listener && !this.closeNotified) {
+          this.closeNotified = true;
+          listener();
+        }
+      });
+    }
   }
 
   /** Set when the session ended because the computer sent something malformed. */
@@ -399,6 +465,21 @@ export class AgentSession {
       // already closed
     }
     this.shutdown();
+  }
+
+  private onSocketMessage(data: unknown): void {
+    this.drainBuffered();
+    if (!this.closed) this.receive(data);
+  }
+
+  private drainBuffered(): void {
+    if (this.drainTimer !== null) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+    while (!this.closed && this.bufferedFrames.length > 0) {
+      this.receive(this.bufferedFrames.shift()!);
+    }
   }
 
   /** Every frame must open in the channel; anything else (plain text, altered, replayed) ends the session. */
@@ -461,13 +542,21 @@ export class AgentSession {
   private shutdown(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.drainTimer !== null) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+    this.bufferedFrames.length = 0;
     const reason = this.failure ?? new RequestError('offline', 'The connection to the computer dropped.');
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(reason);
     }
     this.pending.clear();
-    this.onClose?.();
+    if (this.closeListener) {
+      this.closeNotified = true;
+      this.closeListener();
+    }
   }
 }
 
@@ -481,7 +570,7 @@ export function openSession(host: string, port: number, device: LinkKeyPair, age
       reader.send(client.hello());
       const accepted = client.accept(await reader.next(), MAX_MESSAGE_BYTES);
       const agent = checkedAgent(accepted.agent);
-      return { session: new AgentSession(ws, host, accepted.channel), agent };
+      return { session: new AgentSession(ws, host, accepted.channel, reader.detach()), agent };
     } catch (err) {
       closeQuietly(ws);
       throw linkFailure(err, host);

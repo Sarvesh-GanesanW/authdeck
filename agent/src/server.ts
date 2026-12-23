@@ -325,7 +325,7 @@ export class AgentServer {
       { headersTimeout: HEADERS_TIMEOUT_MS, requestTimeout: REQUEST_TIMEOUT_MS, connectionsCheckingInterval: CONNECTIONS_CHECK_MS },
       (req, res) =>
         this.guarded('an HTTP request', () => {
-          if (!res.headersSent) res.writeHead(500).end();
+          if (!res.headersSent) res.writeHead(500, { Connection: 'close' }).end();
           else res.destroy();
         }, () => this.handleHttp(req, res)),
     );
@@ -431,9 +431,12 @@ export class AgentServer {
   }
 
   private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
+    // Close every plain HTTP connection once answered so HTTP/1.1 keep-alive sockets are not held
+    // open in unfinishedRequests (where they count against the connection caps and hit the deadline).
+    const close = { Connection: 'close' };
     const pathname = new URL(req.url ?? '/', 'http://agent').pathname;
     if (pathname !== HELLO_PATH) {
-      res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
+      res.writeHead(404, { ...close, 'Content-Type': 'text/plain' }).end('Not found');
       return;
     }
     // The native app reads this without CORS; only the web build on localhost gets CORS headers,
@@ -450,15 +453,17 @@ export class AgentServer {
           }
         : { Vary: 'Origin' };
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, cors).end();
+      res.writeHead(204, { ...close, ...cors }).end();
       return;
     }
     if (req.method !== 'GET') {
-      res.writeHead(405, { ...cors, Allow: 'GET, OPTIONS' }).end();
+      res.writeHead(405, { ...close, ...cors, Allow: 'GET, OPTIONS' }).end();
       return;
     }
-    const hello: HelloResponse = { ...this.deps.agentInfo, app: 'authdeck-agent', port: this.deps.port, fingerprint: linkFingerprint(this.deps.linkKey.public) };
-    res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(hello));
+    const address = this.http.address();
+    const port = address && typeof address !== 'string' ? address.port : this.deps.port;
+    const hello: HelloResponse = { ...this.deps.agentInfo, app: 'authdeck-agent', port, fingerprint: linkFingerprint(this.deps.linkKey.public) };
+    res.writeHead(200, { ...close, ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(hello));
   }
 
   /**
@@ -690,6 +695,7 @@ export class AgentServer {
     );
     socket.on('close', () =>
       this.guarded('closing a connection', () => {}, () => {
+        session.dead = true;
         this.sessions.delete(session);
         this.endHandshake(session);
         if (session.deviceId === null) return;
@@ -1070,16 +1076,24 @@ export class AgentServer {
     this.deps.focus.clientConnected();
     this.deps.emit({ type: 'device.connected', deviceId, deviceName });
     // Sent after the handshake's last message goes out.
-    setImmediate(() => {
-      // The same rule as every other event: only to a device still paired, and a focus lookup that
-      // fails is just not sent.
-      this.deps.focus.current().then(
-        (info) => {
-          if (this.pairedOrCutOff(session)) this.send(session, { event: 'focus', data: sendableFocus(info) });
-        },
-        (err: unknown) => this.deps.log(`Could not read the focused window: ${errorName(err)}`),
-      );
-    });
+    setImmediate(() =>
+      this.guarded('reading the focused window', () => {}, () => {
+        if (session.dead) return;
+        // The same rule as every other event: only to a device still paired, and a focus lookup that
+        // fails is just not sent.
+        this.deps.focus.current().then(
+          (info) =>
+            this.guarded('sending an event', () => this.cutOff(session), () => {
+              if (session.dead) return;
+              if (this.pairedOrCutOff(session)) this.send(session, { event: 'focus', data: sendableFocus(info) });
+            }),
+          (err: unknown) =>
+            this.guarded('reading the focused window', () => {}, () => {
+              this.deps.log(`Could not read the focused window: ${errorName(err)}`);
+            }),
+        );
+      }),
+    );
   }
 
   private async icons(ids: unknown): Promise<Record<string, unknown>> {

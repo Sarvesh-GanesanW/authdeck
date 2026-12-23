@@ -310,6 +310,21 @@ export class ConnectionManager {
         session.close();
         return { kind: 'failed', host, error: new RequestError('failed', OTHER_ID.message, OTHER_ID.hint) };
       }
+      if (!session.isOpen) {
+        session.close();
+        return { kind: 'failed', host, error: session.failed ?? new RequestError('offline', `${host} closed the connection.`) };
+      }
+      // Remember what worked; take the name the computer reports unless it reads like another saved computer's.
+      const hosts = [host, ...computer.hosts.filter((h) => h !== host)].slice(0, 6);
+      const { computers } = useStore.getState();
+      const saved = computers.find((c) => c.agentId === computer.agentId) ?? computer;
+      const identity = acceptedIdentity(saved, agent, computers);
+      // Every store change is written to the device, so a reconnect that learned nothing writes nothing.
+      if (!sameSavedDetails(saved, { hosts, ...identity })) useStore.getState().updateComputer(computer.agentId, { hosts, ...identity });
+      if (gen !== this.generation || !session.isOpen) {
+        session.close();
+        return { kind: 'failed', host, error: session.failed ?? new RequestError('offline', `${host} closed the connection.`) };
+      }
       this.session = session;
       this.sessionOpenedAt = Date.now();
       session.onEvent = (msg) => {
@@ -322,24 +337,25 @@ export class ConnectionManager {
         if (gen !== this.generation || this.session !== session) return;
         this.session = null;
         if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = null;
+        if (this.retryTimer) clearTimeout(this.retryTimer);
         useLive.getState().setStatus('offline');
         this.retryTimer = setTimeout(() => this.connectLoop(gen), this.delayAfterClose(session.failed !== null));
       };
-      // Remember what worked; take the name the computer reports unless it reads like another saved computer's.
-      const hosts = [host, ...computer.hosts.filter((h) => h !== host)].slice(0, 6);
-      const { computers } = useStore.getState();
-      const saved = computers.find((c) => c.agentId === computer.agentId) ?? computer;
-      const identity = acceptedIdentity(saved, agent, computers);
-      // Every store change is written to the device, so a reconnect that learned nothing writes nothing.
-      if (!sameSavedDetails(saved, { hosts, ...identity })) useStore.getState().updateComputer(computer.agentId, { hosts, ...identity });
-      useLive.setState({ status: 'online', agent: { ...agent, ...identity }, host });
       this.refusalShown = false;
       this.pingTimer = setInterval(() => {
         session.request('ping', {}, 5000).catch(() => session.close());
       }, PING_EVERY);
+      useLive.setState({ status: 'online', agent: { ...agent, ...identity }, host });
       void this.listApps(false);
       return { kind: 'online' };
     } catch (e) {
+      if (this.session === session) {
+        this.session = null;
+        if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      session.onClose = null;
       session.close();
       return { kind: 'failed', host, error: e };
     }
