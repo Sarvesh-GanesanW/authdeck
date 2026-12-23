@@ -21,8 +21,12 @@ export interface Ask<T> {
   request: EnvComputerRequest;
   /** Whether a watching session gets this request. */
   routesTo(peer: EnvPeer & { members: readonly string[] }): boolean;
-  /** Checks and carries out an answer. Throws AgentError to refuse it; the request keeps waiting. Synchronous, so two answers can't race. */
-  handle(answer: EnvAnswer, peer: EnvPeer): AnswerHandled<T>;
+  /**
+   * Checks and carries out an answer. Throws AgentError to refuse it; the request keeps waiting.
+   * One that has to ask somewhere else first (Groundwork) returns a promise: until it settles no
+   * other answer is taken, so two can't race.
+   */
+  handle(answer: EnvAnswer, peer: EnvPeer): AnswerHandled<T> | Promise<AnswerHandled<T>>;
   /** The devices asked so far, by name, each time the list changes. */
   onDevices(devices: string[]): void;
   /** Aborted when the command closed its connection. */
@@ -33,7 +37,12 @@ interface Pending {
   ask: Ask<unknown>;
   recipients: Set<EnvPeer>;
   devices: string;
+  /** An answer is being carried out. The request runs out only if that fails. */
+  busy: boolean;
+  /** It ran out meanwhile. */
+  late: boolean;
   finish(outcome: AskOutcome<unknown>): void;
+  expire(): void;
 }
 
 export interface RelayDeps {
@@ -67,6 +76,9 @@ export class EnvRelay {
         ask: ask as Ask<unknown>,
         recipients: new Set(),
         devices: '',
+        busy: false,
+        late: false,
+        expire: () => close('expired'),
         finish: (outcome) => {
           clearTimeout(timer);
           ask.signal.removeEventListener('abort', onAbort);
@@ -76,6 +88,10 @@ export class EnvRelay {
       };
       const close = (reason: 'expired' | 'cancelled') => {
         if (!this.pending.has(requestId)) return;
+        if (reason === 'expired' && pending.busy) {
+          pending.late = true;
+          return;
+        }
         for (const peer of pending.recipients) peer.send('env.request.closed', { requestId, reason });
         pending.finish({ outcome: reason });
       };
@@ -116,13 +132,26 @@ export class EnvRelay {
   }
 
   /** A device's answer. `not_found` when the request ended or was never sent to this session. */
-  answer(peer: EnvPeer, requestId: unknown, raw: unknown): Record<string, never> {
+  answer(peer: EnvPeer, requestId: unknown, raw: unknown): Record<string, never> | Promise<Record<string, never>> {
     const pending = typeof requestId === 'string' ? this.pending.get(requestId) : undefined;
-    if (!pending || !pending.recipients.has(peer)) {
+    if (!pending || pending.busy || !pending.recipients.has(peer)) {
       throw new AgentError('not_found', 'That request was already answered, ran out, or the command stopped.', 'Run the command on the computer again.');
     }
     const answer = parseAnswer(raw);
     const handled = pending.ask.handle(answer, peer);
+    if (!(handled instanceof Promise)) return this.settle(pending, peer, handled);
+    pending.busy = true;
+    return handled.then(
+      (done) => this.settle(pending, peer, done),
+      (err: unknown) => {
+        pending.busy = false;
+        if (pending.late) pending.expire();
+        throw err;
+      },
+    );
+  }
+
+  private settle(pending: Pending, peer: EnvPeer, handled: AnswerHandled<unknown>): Record<string, never> {
     for (const other of pending.recipients) if (other !== peer) other.send('env.request.closed', { requestId: pending.ask.request.requestId, reason: 'answered', by: peer.deviceName });
     pending.finish({ outcome: 'answered', value: handled.value });
     if (handled.deviceError) throw handled.deviceError;

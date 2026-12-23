@@ -26,14 +26,18 @@ function state(over: Partial<ViewState> = {}): ViewState {
     transfers: [file('waits', {}), file('moves', { state: 'moving' }), file('here', { direction: 'receive', state: 'done', canShow: true }), file('gone', { state: 'failed' })],
     receivers: [{ deviceId: 'p', deviceName: 'Tom & Jo', connected: true }],
     receiveDir: { short: '~/Downloads', full: '/home/sam/Downloads' },
+    websites: { websites: [], asked: [], folders: [], editors: [], commandKeys: [] },
+    websitePin: null,
+    connectedBrowsers: [],
+    websitesRequested: false,
     ...over,
   };
 }
 
 function open(target: MenuTarget, over: Partial<ViewState> = {}) {
   const asked: string[] = [];
-  const note = (name: string) => (id?: string) => void asked.push(id === undefined ? name : `${name} ${id}`);
-  const actions: WindowMenuActions = { sendFiles: note('send'), unpair: note('unpair'), pairAnother: note('pair'), openDeck: note('deck'), resetDeck: note('reset'), cancelTransfer: note('cancel'), showReceived: note('show') };
+  const note = (name: string) => (id?: string | null) => void asked.push(id === undefined ? name : `${name} ${id}`);
+  const actions: WindowMenuActions = { sendFiles: note('send'), unpair: note('unpair'), pairAnother: note('pair'), openDeck: note('deck'), resetDeck: note('reset'), cancelTransfer: note('cancel'), showReceived: note('show'), showWebsitePin: note('pin'), removeWebsite: note('away'), addFolder: note('folder') };
   const items = windowMenuItems(target, state(over), actions);
   const press = (label: string) => (items.find((i) => i.label === label)!.click as () => void)();
   return { items, asked, press, labels: items.map((i: MenuItemConstructorOptions) => i.label ?? '-') };
@@ -79,6 +83,22 @@ describe('the menu of the right mouse button in the agent window', () => {
       assert.deepEqual(open(target).labels, ['Send files to Tom && Jo…', '-', 'Pair another device', 'Open deck']);
     }
     assert.deepEqual(open({}, { receivers: [], devices: [device('p', 'Pixel 8', 'phone')] }).labels, ['Pair another device', 'Open a deck here']);
+  });
+
+  it('shows and hides the PIN of a website, and takes it away', () => {
+    const site = (origin: string) => ({ origin, browsers: [], phoneKeys: 0 });
+    const over: Partial<ViewState> = { websitesRequested: true, websites: { websites: [site('https://groundwork.test'), site('http://localhost:3000')], asked: ['https://other.test'], folders: [], editors: [], commandKeys: [] } };
+    const closed = open({ site: 'https://groundwork.test' }, over);
+    assert.deepEqual(closed.labels, ['Show PIN', '-', 'Take away…']);
+    closed.press('Show PIN');
+    closed.press('Take away…');
+    assert.deepEqual(closed.asked, ['pin https://groundwork.test', 'away https://groundwork.test']);
+    const shown = open({ site: 'https://groundwork.test' }, { ...over, websitePin: { site: 'https://groundwork.test', pin: '482913', closesAt: 1 } });
+    shown.press('Hide PIN');
+    assert.deepEqual(shown.asked, ['pin null']);
+    assert.deepEqual(open({ site: 'http://localhost:3000' }, over).labels, ['Take away…'], 'a page on this computer has no PIN');
+    for (const target of [{}, { site: 'https://other.test' }, { deviceId: 'p' }]) assert.deepEqual(open(target, over).labels, ['Add a project folder…']);
+    assert.deepEqual(open({ site: 'https://groundwork.test' }, { ...over, websitesRequested: false }).labels[0], 'Send files to Tom && Jo…', 'only in the view that shows websites');
   });
 
   it('speaks as a Mac does on a Mac', () => {

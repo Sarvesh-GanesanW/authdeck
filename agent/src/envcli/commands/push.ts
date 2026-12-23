@@ -1,8 +1,9 @@
 /** `authdeck env push [<file>] [--prune]`: new values, encrypted and signed on a member's phone. */
 import type { EnvPushParams, EnvPushResult } from '../../envSocketContract';
 import { readCheckedSetFile, waitForAgent, type EnvCliDeps } from '../context';
-import { chooseSet, findRepo } from '../git';
+import { chooseSet } from '../git';
 import { readEnvInput } from '../input';
+import { findPlace, groundworkName, projectAt } from '../place';
 import { WAITING } from '../waiting';
 import { printable } from '../words';
 
@@ -11,12 +12,12 @@ const COMMIT_MESSAGE_NAMES = 3;
 
 export async function envPush(deps: EnvCliDeps, options: { file: string; prune: boolean; set: string | null; invocation: string }): Promise<number> {
   const say = deps.stdout;
-  const repo = await findRepo(deps.cwd);
-  const project = await chooseSet(repo, options.set);
+  const place = await findPlace(deps);
+  const project = await chooseSet(place, options.set);
   const checked = await readCheckedSetFile(deps, project, 'push');
   const values = await readEnvInput(deps, options.file);
   const params: EnvPushParams = {
-    project: { repoRoot: project.repoRoot, remote: project.remote, path: project.path },
+    project: projectAt(place, project.path),
     file: checked.text,
     source: options.file,
     values,
@@ -29,9 +30,9 @@ export async function envPush(deps: EnvCliDeps, options: { file: string; prune: 
     say.write(`✔ Nothing to change: ${options.file} matches ${project.setName}.\n`);
     return 0;
   }
-  say.write(`✔ Signed by ${printable(result.by)}. Wrote ${checked.shown}.\n`);
+  say.write(`✔ Signed by ${printable(result.by)}. ${place.groundwork ? `It is in ${groundworkName(place.groundwork)}, for everyone in ${project.setName}.` : `Wrote ${checked.shown}.`}\n`);
   say.write(diffLines(project.setName, result));
-  say.write(`Next: git commit -am ${JSON.stringify(commitMessage(project.setName, result))} && git push\n`);
+  if (!place.groundwork) say.write(`Next: git commit -am ${JSON.stringify(commitMessage(project.setName, result))} && git push\n`);
   return 0;
 }
 

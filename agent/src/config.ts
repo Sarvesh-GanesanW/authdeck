@@ -18,6 +18,29 @@ export interface PairedDevice {
   tokenSha256?: string;
   pairedAt: string;
   lastSeenAt: string;
+  /**
+   * Set only on a browser that shows the deck on a website: the site it belongs to. Such a device
+   * may press keys and nothing else. It is kept in AgentConfig.websiteDevices, never in `devices`,
+   * so an agent before 0.6 that reads the same agent.json never takes it for a full device.
+   */
+  site?: string;
+}
+
+/** A website the person at this computer put on the list. */
+export interface AllowedWebsite {
+  /** Exactly as the browser names it: "https://groundwork.example". */
+  origin: string;
+  addedAt: string;
+}
+
+/** A project folder Start work and Wrap up may use. Websites see its number and name only. */
+export interface ProjectFolder {
+  /** Never given to another folder, so an old number can't end up in the wrong project. */
+  number: number;
+  name: string;
+  path: string;
+  /** The app that opens the folder; without it, the first editor found on this computer. */
+  editorId?: string;
 }
 
 export type TerminalPreference = 'Terminal' | 'iTerm';
@@ -43,8 +66,19 @@ export interface AgentConfig {
   pairSecret: string;
   /** When the pairing window closes (ms since the epoch); 0 or missing while it is closed. */
   pairingOpenUntil?: number;
+  /** The website the open pairing window is for. Its PIN then works for that website and for nothing else. */
+  pairingFor?: string;
   pinGuard?: PinGuard;
   devices: PairedDevice[];
+  /** Websites that may show the deck. Empty until someone adds one in the agent's window. */
+  websites?: AllowedWebsite[];
+  /** Browsers paired from those websites (each has `site`). */
+  websiteDevices?: PairedDevice[];
+  projectFolders?: ProjectFolder[];
+  /** The number the next project folder gets. */
+  nextFolderNumber?: number;
+  /** Keys that ask on this computer before a website may press them, by the id websites know them by. */
+  askFirst?: string[];
   /** macOS only: which terminal app opens `command` actions in terminal mode. */
   terminal: TerminalPreference;
   /** Windows only: shell for `command` actions. Posix always uses $SHELL. */
@@ -440,6 +474,6 @@ function writeOwnerOnlyTemp(home: string, file: string, text: string): string {
 }
 
 /** Writes atomically with owner-only permissions. */
-function writeOwnerOnly(home: string, file: string, text: string): void {
+export function writeOwnerOnly(home: string, file: string, text: string): void {
   fs.renameSync(writeOwnerOnlyTemp(home, file, text), file);
 }

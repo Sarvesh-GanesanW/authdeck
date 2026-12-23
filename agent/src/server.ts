@@ -11,7 +11,9 @@ import type { ActionFailure, AgentEventListener } from './events';
 import type { EnvLinkHandler } from './env/envAgent';
 import type { EnvPeer } from './env/peers';
 import type { FileLinkHandler } from './transfer/service';
-import { AgentError, badRequest, rateLimited, toProtocolError } from './errors';
+import type { DeckLinkHandler } from './deck/deckAgent';
+import type { DeckPeer } from './deck/peers';
+import { AgentError, PlainError, badRequest, rateLimited, toProtocolError, toWebsiteError } from './errors';
 import { sendableApps, sendableFocus, sendableForks, sendableListing } from './resultLimits';
 import type { FocusTracker } from './focus';
 import { listFolder } from './fsList';
@@ -23,12 +25,18 @@ import { LinkResponder, type ResponderHost } from './link/handshakes';
 import { linkFingerprint, type LinkKeyPair } from './link/keys';
 import { MAX_NOISE_MESSAGE } from './link/noise';
 import { printableName, type Pairing } from './pairing';
+import { browserName, doorFor, isLoopbackAddress, isLoopbackOrigin, isWebsiteOrigin, websiteMayCall, websiteMayHear, type Door } from './websites';
 import {
-  COMPUTER_DECK_ORIGIN,
   HELLO_PATH,
+  DECK_FEATURE,
+  SITE_KEYS_FEATURE,
   PROTOCOL_VERSION,
+  WORK_FEATURE,
   WS_PATH,
   type AgentInfo,
+  type DeckEventMessage,
+  type DeckMethod,
+  type DeckResponse,
   type EnvEventMessage,
   type EnvEventName,
   type EnvEvents,
@@ -165,6 +173,12 @@ export interface ServerDeps {
   env?: EnvLinkHandler;
   /** File transfer. Without it file.* methods are unknown; agent.ts lists FILE_TRANSFER_FEATURE only when it passes one. */
   files?: FileLinkHandler;
+  /** The deck for websites (0.6). Without it deck.* and work.* are unknown methods, as on a 0.5 agent. */
+  deck?: DeckLinkHandler;
+  /** The websites on the list, read for every connection. Without it no website gets in. */
+  websites?: () => readonly string[];
+  /** A website that isn't on the list tried to connect from a browser on this computer. */
+  onWebsiteRefused?: (origin: string) => void;
   random?: RandomBytes;
 }
 
@@ -172,6 +186,10 @@ interface Session {
   socket: WebSocket;
   /** The peer's IP address, for the per-address limit on unfinished handshakes. */
   address: string;
+  /** Which door it came through, from its Origin header (websites.ts). */
+  door: Door;
+  /** The browser it says it is, as one of a few words. */
+  browser: string;
   /** Runs the handshake; null once the channel is up or the link failed. */
   responder: LinkResponder<PairedDevice> | null;
   /** Set when the handshake finishes; every frame after it goes through here. */
@@ -198,6 +216,13 @@ interface Session {
   firstFrame: string | null;
   /** The session as env sets see it, from sign-in; it gets env events only after env.watch. */
   envPeer: EnvPeer | null;
+  /** The session as the deck sees it, from sign-in. */
+  deckPeer: DeckPeer | null;
+}
+
+/** A session that may press keys and nothing else: it came from a website, or paired as one. */
+function isWebsite(session: Session): boolean {
+  return session.door.kind === 'website' || session.device?.site !== undefined;
 }
 
 /** A connection whose HTTP request (the upgrade, or GET /hello) hasn't finished. */
@@ -260,37 +285,7 @@ function asRefusal<T>(decide: () => T): T {
   }
 }
 
-/**
- * A browser page on localhost: the web build of the app while developing. Any other page is a
- * stranger; native apps send no Origin at all.
- */
-export function isLoopbackOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    const host = url.hostname;
-    return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A page that may reach the agent: the web build on localhost while developing, or the computer
- * deck inside AuthDeck Agent (COMPUTER_DECK_ORIGIN). Either still has to pair like any device.
- */
-export function isAllowedPageOrigin(origin: string): boolean {
-  return origin === COMPUTER_DECK_ORIGIN || isLoopbackOrigin(origin);
-}
-
-/**
- * A socket peer on this computer: 127.0.0.0/8, ::1, or 127.x mapped into IPv6. Takes the socket's
- * own remote address, never a header.
- */
-export function isLoopbackAddress(address: string): boolean {
-  const v4 = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address;
-  return address === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4);
-}
+export { isLoopbackAddress, isLoopbackOrigin };
 
 /** PIN runs one address left without a guess, and the pause they earned. */
 interface AbandonedRuns {
@@ -344,12 +339,16 @@ export class AgentServer {
       },
       connected: () => this.connectedDeviceIds(),
     });
+    deps.deck?.bind({
+      peers: () => [...this.sessions].filter((s) => !s.dead && s.deckPeer !== null).map((s) => s.deckPeer!),
+      nextActionId: () => this.nextActionId++,
+    });
     this.random = deps.random ?? nodeRandom;
     this.now = deps.now ?? Date.now;
     this.joins = new JoinRelay({
       now: deps.now ?? Date.now,
       sendTo: (deviceId, event, data) => this.sendTo(deviceId, event, data),
-      connected: () => this.connectedDeviceIds(),
+      connected: () => new Set([...this.sessions].filter((s) => s.deviceId !== null && !s.dead && !isWebsite(s)).map((s) => s.deviceId!)),
       deviceName: (deviceId) => [...this.sessions].find((s) => s.deviceId === deviceId)?.deviceName ?? 'A device',
     });
     // A peer that opens connections and never finishes its request is dropped within seconds.
@@ -437,7 +436,8 @@ export class AgentServer {
   }
 
   /** Events go only to a device still paired with its key, even if no one told this process it was unpaired. */
-  private sendEvent(session: Session, message: EventMessage | EnvEventMessage | FileEventMessage): void {
+  private sendEvent(session: Session, message: EventMessage | EnvEventMessage | FileEventMessage | DeckEventMessage): void {
+    if (isWebsite(session) && !websiteMayHear(message.event)) return;
     this.guarded('sending an event', () => this.cutOff(session), () => {
       if (session.dead) return;
       if (!this.pairedOrCutOff(session)) return;
@@ -471,16 +471,19 @@ export class AgentServer {
       res.writeHead(404, { ...close, 'Content-Type': 'text/plain' }).end('Not found');
       return;
     }
-    // The native app reads this without CORS; only the web build on localhost and the computer
-    // deck get CORS headers, so a page from any other site can't read the computer's name and key.
-    const origin = req.headers.origin;
+    // The native app reads this without CORS; only the web build on localhost, the computer deck and
+    // the websites on the list get CORS headers, so a page from any other site can't read the
+    // computer's name and key.
+    const door = this.doorOf(req);
     const cors: Record<string, string> =
-      origin !== undefined && isAllowedPageOrigin(origin)
+      door !== null && door.kind !== 'app'
         ? {
-            'Access-Control-Allow-Origin': origin,
+            'Access-Control-Allow-Origin': door.origin,
             'Access-Control-Allow-Methods': 'GET, OPTIONS',
             'Access-Control-Allow-Headers': 'Content-Type',
             'Access-Control-Max-Age': '600',
+            // A browser asks this before an https page may read from this computer.
+            ...(req.headers['access-control-request-private-network'] === 'true' ? { 'Access-Control-Allow-Private-Network': 'true' } : {}),
             Vary: 'Origin',
           }
         : { Vary: 'Origin' };
@@ -494,7 +497,7 @@ export class AgentServer {
     }
     const address = this.http.address();
     const port = address && typeof address !== 'string' ? address.port : this.deps.port;
-    const hello: HelloResponse = { ...this.deps.agentInfo, app: 'authdeck-agent', port, fingerprint: linkFingerprint(this.deps.linkKey.public) };
+    const hello: HelloResponse = { ...this.agentInfoFor(door?.kind === 'website'), app: 'authdeck-agent', port, fingerprint: linkFingerprint(this.deps.linkKey.public) };
     res.writeHead(200, { ...close, ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(hello));
   }
 
@@ -549,16 +552,34 @@ export class AgentServer {
     });
   }
 
+  /** Which door a request comes to, or null when it is refused. A website gets in only from this computer's own browser. */
+  private doorOf(req: http.IncomingMessage): Door | null {
+    const { origin } = req.headers;
+    const door = doorFor(origin, this.deps.websites?.() ?? []);
+    const here = isLoopbackAddress(req.socket.remoteAddress);
+    if (door === null && origin !== undefined && here && isWebsiteOrigin(origin)) {
+      this.guarded('noting a refused website', () => {}, () => this.deps.onWebsiteRefused?.(origin));
+    }
+    return door?.kind === 'website' && !here ? null : door;
+  }
+
+  /** What the agent says about itself. A website hears only of what it may use. */
+  private agentInfoFor(website: boolean): AgentInfo {
+    const { features, ...info } = this.deps.agentInfo;
+    const told = website ? features?.filter((f) => f === DECK_FEATURE || f === WORK_FEATURE || f === SITE_KEYS_FEATURE) : features;
+    return told ? { ...info, features: told } : info;
+  }
+
   private upgrade(req: http.IncomingMessage, socket: Socket, head: Buffer): void {
     if (new URL(req.url ?? '/', 'http://agent').pathname !== WS_PATH) {
       this.refuseHttp(socket, '404 Not Found');
       return;
     }
     // Native apps send no Origin; the web build in development runs on localhost, and the computer
-    // deck on its own scheme. A page from any other site, open in a browser on this network, may
-    // not reach the link at all.
-    const origin = req.headers.origin;
-    if (origin !== undefined && !isAllowedPageOrigin(origin)) {
+    // deck on its own scheme; a website must be on the list. A page from any other site, open in a
+    // browser on this network, may not reach the link at all.
+    const door = this.doorOf(req);
+    if (door === null) {
       this.refuseHttp(socket, '403 Forbidden');
       return;
     }
@@ -567,7 +588,7 @@ export class AgentServer {
       this.guarded('a new WebSocket', () => ws.terminate(), () => {
         // Counted from here on as a session.
         this.unfinishedRequests.delete(socket);
-        this.accept(ws, address);
+        this.accept(ws, address, door, browserName(req.headers['user-agent']));
       }),
     );
   }
@@ -634,10 +655,10 @@ export class AgentServer {
   private linkHostFor(session: Session): ResponderHost<PairedDevice> {
     const { pairing, log } = this.deps;
     return {
-      agentInfo: () => this.deps.agentInfo,
+      agentInfo: () => this.agentInfoFor(isWebsite(session)),
       session: (linkKey) =>
         asRefusal(() => {
-          const device = pairing.session(linkKey);
+          const device = pairing.session(linkKey, session.door);
           this.refuseDeckFromNetwork(session, device.form, 'sign-in');
           this.keyProven(session, toBase64Url(linkKey));
           return device;
@@ -645,12 +666,12 @@ export class AgentServer {
       pairWithSecret: (linkKey, request, secret) =>
         asRefusal(() => {
           this.refuseDeckFromNetwork(session, request.form, 'pairing');
-          return pairing.pairWithSecret(linkKey, request, secret);
+          return pairing.pairWithSecret(linkKey, request, secret, session.door);
         }),
       beginPin: () =>
         asRefusal(() => {
           this.checkPinPause(session.address);
-          const pin = pairing.beginPin();
+          const pin = pairing.beginPin(session.door);
           session.pinGuessTimer = setTimeout(
             () => this.guarded('the PIN guess deadline', () => session.socket.terminate(), () => this.breakLink(session, 'no PIN guess in time')),
             this.deps.pinGuessTimeoutMs ?? PIN_GUESS_TIMEOUT_MS,
@@ -660,7 +681,7 @@ export class AgentServer {
       pairWithPin: (linkKey, request) =>
         asRefusal(() => {
           this.refuseDeckFromNetwork(session, request.form, 'pairing');
-          return pairing.pairWithPin(linkKey, request);
+          return pairing.pairWithPin(linkKey, request, session.door, session.browser);
         }),
       endPin: (end) => {
         this.clearPinGuessTimer(session);
@@ -715,10 +736,12 @@ export class AgentServer {
     session.pinGuessTimer = null;
   }
 
-  private accept(socket: WebSocket, address: string): void {
+  private accept(socket: WebSocket, address: string, door: Door, browser: string): void {
     const session: Session = {
       socket,
       address,
+      door,
+      browser,
       responder: null,
       channel: null,
       handshakeTimer: setTimeout(() => this.guarded('the handshake deadline', () => socket.terminate(), () => this.breakLink(session, 'handshake timed out')), this.deps.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS),
@@ -732,6 +755,7 @@ export class AgentServer {
       provenKey: null,
       firstFrame: null,
       envPeer: null,
+      deckPeer: null,
     };
     session.responder = new LinkResponder(this.linkHostFor(session), this.deps.linkKey, this.random, MAX_MESSAGE_BYTES);
     this.sessions.add(session);
@@ -752,7 +776,7 @@ export class AgentServer {
         this.endHandshake(session);
         if (session.deviceId === null) return;
         if (session.envPeer) this.deps.env?.peerGone(session.envPeer);
-        this.deps.focus.clientDisconnected();
+        if (!isWebsite(session)) this.deps.focus.clientDisconnected();
         this.deps.emit({ type: 'device.disconnected', deviceId: session.deviceId });
         if (!this.connectedDeviceIds().has(session.deviceId)) this.joins.deviceGone(session.deviceId);
       }),
@@ -780,7 +804,7 @@ export class AgentServer {
   }
 
   /** Encrypts and sends; nothing is ever sent in the clear once a device is in. */
-  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage | FileEventMessage): void {
+  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage | FileEventMessage | DeckResponse | DeckEventMessage): void {
     if (!session.channel || session.socket.readyState !== session.socket.OPEN) return;
     for (const frame of session.channel.seal(JSON.stringify(message))) session.socket.send(frame);
   }
@@ -895,7 +919,7 @@ export class AgentServer {
     session.device = device;
     if (opened.paired) {
       this.deps.emit({ type: 'device.paired', deviceId: device.deviceId, deviceName: device.deviceName });
-      this.deps.log(`[${timestamp()}] paired ${printableName(device.deviceName)}`);
+      this.deps.log(`[${timestamp()}] paired ${printableName(device.deviceName)}${device.site === undefined ? '' : ` on ${device.site}, which may press keys`}`);
     }
   }
 
@@ -968,12 +992,14 @@ export class AgentServer {
       const result = await this.dispatch(session, method, params);
       this.send(session, { id, ok: true, result } as Response);
     } catch (err) {
-      this.send(session, { id, ok: false, error: toProtocolError(err) });
+      this.send(session, { id, ok: false, error: isWebsite(session) ? toWebsiteError(err) : toProtocolError(err) });
       if (!(err instanceof AgentError)) this.deps.log(`[${timestamp()}] internal error in ${method ?? 'request'}: ${(err as Error)?.stack ?? String(err)}`);
     }
   }
 
   private async dispatch(session: Session, method: Method, params: Params): Promise<unknown> {
+    // The allow list for websites, before anything looks at the request. Known and unknown requests get the same answer.
+    if (isWebsite(session) && !websiteMayCall(method)) throw new PlainError('not_allowed', 'A website may press the keys on this deck and nothing else.');
     switch (method) {
       case 'ping':
         return { time: Date.now() };
@@ -1039,6 +1065,7 @@ export class AgentServer {
       case 'vault.join.cancel':
         return this.joins.cancel(session.deviceId!, params);
       default:
+        if (this.deps.deck && session.deckPeer && /^(?:deck|work)\./.test(String(method))) return this.deps.deck.handleLink(session.deckPeer, method as string as DeckMethod, params);
         if (this.deps.env && session.envPeer && String(method).startsWith('env.')) return this.deps.env.handleLink(session.envPeer, method, params);
         if (this.deps.files && String(method).startsWith('file.')) return this.deps.files.handleLink(session.deviceId!, method, params);
         throw badRequest(`"${String(method)}" is not a method this agent knows. Update the AuthDeck agent on the computer.`);
@@ -1123,11 +1150,24 @@ export class AgentServer {
   private authenticated(session: Session, deviceId: string, deviceName: string): void {
     session.deviceId = deviceId;
     session.deviceName = deviceName;
-    if (this.deps.env) {
+    const website = isWebsite(session);
+    if (this.deps.deck) {
+      session.deckPeer = {
+        deviceId,
+        deviceName: printableName(deviceName),
+        site: website ? (session.device?.site ?? (session.door.kind === 'app' ? null : session.door.origin)) : null,
+        listens: website,
+        shares: false,
+        send: (event, data) => this.sendEvent(session, { event, data }),
+      };
+    }
+    if (this.deps.env && !website) {
       session.envPeer = { deviceId, deviceName, members: null, send: (event, data) => this.sendEnvEvent(session, event, data) };
     }
-    this.deps.focus.clientConnected();
+    if (!website) this.deps.focus.clientConnected();
     this.deps.emit({ type: 'device.connected', deviceId, deviceName });
+    // Which app is in front stays with phones and tablets.
+    if (website) return;
     // Sent after the handshake's last message goes out.
     setImmediate(() =>
       this.guarded('reading the focused window', () => {}, () => {

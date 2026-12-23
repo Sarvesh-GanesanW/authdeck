@@ -2,6 +2,7 @@
 import type { EnvActivityEntry } from '../envSocketContract';
 import type { RandomBytes } from '../vault/bytes';
 import type { GrantStore } from './grants';
+import type { GroundworkSets } from './groundwork';
 import type { EnvJoins } from './joins';
 import type { EnvLinkPort } from './peers';
 import type { ProjectRegistry } from './registry';
@@ -9,6 +10,8 @@ import type { EnvRelay } from './relay';
 
 export interface EnvState {
   registry: ProjectRegistry;
+  /** Projects whose sets Groundwork carries in place of a repo. */
+  groundwork: GroundworkSets;
   grants: GrantStore;
   relay: EnvRelay;
   joins: EnvJoins;

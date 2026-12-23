@@ -12,6 +12,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { AuthHost } from './auth/AuthHost';
 import { sounds } from './lib/sounds';
 import { connection } from './net/connection';
+import { startDeckShare } from './net/deckShare';
 import { sweepOrphanedIconCaches } from './net/iconCacheStorage';
 import { parsePairLink } from './net/discovery';
 import { computerLink } from './net/linkState';
@@ -331,6 +332,7 @@ function Root() {
   const url = Linking.useLinkingURL();
 
   // The look build draws a computer that looks connected and never connects anywhere.
+  useEffect(() => (TRANSFER_SHOTS ? undefined : startDeckShare()), []);
   useEffect(() => (TRANSFER_SHOTS ? undefined : connection.init()), []);
   useEffect(() => sounds.load(), []);
   useEffect(() => {

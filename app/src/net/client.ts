@@ -12,6 +12,8 @@ import type { LinkKeyPair } from '../link/keys';
 import { MAX_NOISE_MESSAGE } from '../link/noise';
 import {
   type AgentInfo,
+  type DeckEventMessage,
+  type DeckMethods,
   type EnvEventMessage,
   type EnvMethod,
   type EnvMethods,
@@ -362,10 +364,11 @@ function closeQuietly(ws: FrameSocket): void {
 
 /**
  * Every method a session sends: protocol 2's, the env sets extension's (only to an agent listing
- * ENV_FEATURE) and file transfer's (only to an agent listing FILE_TRANSFER_FEATURE).
+ * ENV_FEATURE), file transfer's (only to one listing FILE_TRANSFER_FEATURE) and the one that hands
+ * over this deck's keys (only to one listing DECK_FEATURE).
  */
-export type SessionMethods = Methods & EnvMethods & FileMethods;
-export type SessionMethod = Method | EnvMethod | FileMethod;
+export type SessionMethods = Methods & EnvMethods & FileMethods & Pick<DeckMethods, 'deck.share'>;
+export type SessionMethod = Method | EnvMethod | FileMethod | 'deck.share';
 
 /**
  * Env events from every session, for the env engine. connection.ts forwards only protocol 2
@@ -392,6 +395,17 @@ export function onFileEvent(listener: FileEventListener): () => void {
   fileEventListeners.add(listener);
   return () => {
     fileEventListeners.delete(listener);
+  };
+}
+
+type DeckEventListener = (msg: DeckEventMessage<'deck.wanted'>) => void;
+const deckEventListeners = new Set<DeckEventListener>();
+
+/** Subscribes to deck.wanted, for net/deckShare.ts; returns the unsubscribe function. */
+export function onDeckEvent(listener: DeckEventListener): () => void {
+  deckEventListeners.add(listener);
+  return () => {
+    deckEventListeners.delete(listener);
   };
 }
 
@@ -548,6 +562,9 @@ export class AgentSession {
         return;
       case 'file-event':
         fileEventListeners.forEach((listener) => listener(read.message, this));
+        return;
+      case 'deck-event':
+        deckEventListeners.forEach((listener) => listener(read.message));
         return;
       case 'response': {
         const msg = read.message;

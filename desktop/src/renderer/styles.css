@@ -339,6 +339,41 @@ svg { display: block; flex-shrink: 0; }
 .footer .note-short { display: none; }
 @media (max-width: 759px) { .footer .cli-state, .footer .note-long { display: none; } .footer .note-short { display: inline; } }
 
+/* Websites: the list and the field for a new one, beside them the project folders and the keys that ask.
+   A narrow window has them under each other. */
+.sites { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.sites-list { display: flex; flex-direction: column; background: var(--card); border-bottom: 1px solid var(--line2); }
+.part-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 13px 20px 14px; }
+.part-head p { max-width: 560px; color: var(--ink2); }
+.part-head .address-row { width: 100%; max-width: 560px; margin-top: 6px; }
+.part-head > .btn { margin-top: 6px; }
+.part-head > .field-problem { color: var(--red); }
+.field-problem:empty { display: none; }
+input.address { color: var(--ink); }
+input.address::placeholder { color: var(--ink3); }
+input.address[aria-invalid='true'] { border-color: var(--red); }
+.sites section + section { border-top: 1px solid var(--line2); }
+.site { padding: 9px 16px 9px 20px; border-top: 1px solid var(--line); }
+.site-row { display: flex; align-items: center; gap: 12px; }
+.site-row > .icon { color: var(--ink2); }
+.site .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.site .picker { max-width: 176px; min-width: 0; flex-shrink: 1; }
+.path { font: 400 12px/1.5 'Geist Mono', monospace; font-variant-ligatures: none; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-by { flex-shrink: 0; max-width: 40%; font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What belongs to one website starts under its name. */
+.site-pin { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 6px 32px; }
+.site-pin p { color: var(--ink2); }
+.site-browser { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-left: 32px; font-size: 12.5px; }
+.browser-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-state { margin-right: auto; color: var(--ink3); white-space: nowrap; }
+.browser-state.ok { color: var(--ok); }
+.sites .switch:disabled { opacity: .5; cursor: default; }
+.sites .empty { padding-block: 20px; border-top: 1px solid var(--line); }
+@media (min-width: 900px) {
+  .sites { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, auto); min-height: 0; }
+  .sites-list { border-bottom: 0; border-right: 1px solid var(--line2); }
+}
+
 /* File transfers: a thin line in sand while one is under way. */
 .what-title.transfer { display: flex; align-items: center; gap: 6px; }
 .what-title.transfer span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

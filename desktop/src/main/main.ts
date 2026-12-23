@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
-import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type MenuPoint, type MenuTarget, type ReceiverView, type ViewState } from '../shared/state';
+import { IPC, isComputerDeck, showsPairing, showsWebsites, type AnchorRect, type CliPathState, type MenuPoint, type MenuTarget, type ReceiverView, type ViewState } from '../shared/state';
 import type { TransferNotice } from '../shared/transfers';
 import { HEADER_HEIGHT, WINDOW_LOOK, type WindowLook } from '../shared/windowLook';
 import { AgentHost } from './agentHost';
@@ -12,6 +12,7 @@ import { cliLayout, cliSystem } from './cliPathSystem';
 import { applyCommandRunner, commandRunner } from './commandRunner';
 import { ComputerDeck } from './deck/computerDeck';
 import { DECK_SCHEME_PRIVILEGES } from './deck/scheme';
+import { textMenuItems } from './deck/textMenu';
 import { DeckRouting } from './deckRouting';
 import { PairingSync, type PairingControl } from './pairingSync';
 import { settingsMenuItems } from './settingsMenu';
@@ -23,6 +24,7 @@ import { notificationOptions } from './notificationText';
 import { registerTransferIpc } from './transferIpc';
 import { AgentTray } from './tray';
 import { escapeMenuLabel } from './trayTransfers';
+import { WebsiteWindow } from './websites';
 import { windowMenuItems } from './windowMenu';
 
 const platform = currentPlatform();
@@ -37,6 +39,8 @@ const PROGRESS_PUBLISH_MS = 250;
 /** A device menu item clicked as the menu closes still counts if it arrives within this. */
 const MENU_CLICK_GRACE_MS = 250;
 const MAX_IPC_ID_LENGTH = 256;
+/** The longest address the window hands over; websites.ts takes far shorter ones and says what is wrong. */
+const MAX_TYPED_LENGTH = 2048;
 
 let window: BrowserWindow | null = null;
 let windowReadyToShow = false;
@@ -44,6 +48,7 @@ let pendingShow = false;
 let tray: AgentTray | null = null;
 let quitting = false;
 let pairingRequested = false;
+let websitesRequested = false;
 let needsAccessibility = false;
 let cliPath: CliPathState | null = null;
 // Kept until clicked, closed or failed, so GC cannot drop a live notification's click listener.
@@ -62,6 +67,7 @@ const host = new AgentHost(
     else publishState();
   },
   (notice) => showTransferNotice(notice),
+  { onAsk: (question) => websites.ask(question) },
 );
 const progressPublish = new Throttle(() => publishState({ updateTray: false }), PROGRESS_PUBLISH_MS);
 
@@ -100,7 +106,9 @@ const deckRouting = new DeckRouting({
   agentWindow: {
     show: () => showWindow(),
     setPairingRequested: (requested) => {
+      // Called when the deck leaves: its devices list shows then, not the websites.
       pairingRequested = requested;
+      websitesRequested = false;
       publishState();
     },
     hideIfServingPairing: () => {
@@ -109,6 +117,24 @@ const deckRouting = new DeckRouting({
   },
   devices: () => host.config().devices,
   isQuitting: () => quitting,
+});
+const websites = new WebsiteWindow({
+  control: () => host.running?.websites ?? null,
+  closePin: () => {
+    if (host.websitePin()) host.running?.closePairing();
+  },
+  bringForward: () => showWindow(),
+  message: (options) => {
+    const parent = dialogParent(window);
+    return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+  },
+  chooseFolder: async () => {
+    const options = { title: isMac ? 'Choose a Project Folder' : 'Choose a project folder', buttonLabel: 'Choose', properties: ['openDirectory' as const] };
+    const parent = dialogParent(window);
+    const { canceled, filePaths } = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    return canceled ? null : (filePaths[0] ?? null);
+  },
+  changed: () => publishState(),
 });
 
 function viewState(): ViewState {
@@ -129,6 +155,10 @@ function viewState(): ViewState {
     transfers: host.transferRows(),
     receivers: host.receivers(),
     receiveDir: host.receiveDirView(),
+    websites: host.websites(),
+    websitePin: host.websitePin(),
+    connectedBrowsers: [...(host.running?.connectedDeviceIds() ?? [])],
+    websitesRequested,
   };
 }
 
@@ -152,12 +182,22 @@ function windowOnScreen(): boolean {
 }
 
 function pairingControl(agent: RunningAgent): PairingControl {
-  return { isOpen: () => agent.pairingWindow() !== null, open: () => void agent.openPairing(), close: () => agent.closePairing() };
+  return { isOpen: () => (agent.pairingWindow() ?? { site: '' }).site === undefined, open: () => void agent.openPairing(), close: () => agent.closePairing() };
 }
 
 /** Returns true when it changed the pairing window; the agent's event then publishes the new state. */
 function syncPairingWindow(state: ViewState): boolean {
   const agent = host.running;
+  // The PIN for a website works only while it is on screen, like the one for a phone.
+  if (state.websitePin && !(windowOnScreen() && showsWebsites(state))) {
+    try {
+      agent?.closePairing();
+    } catch (err) {
+      // The agent closes it when it runs out anyway.
+      console.error(`Could not take back the PIN for a website: ${(err as Error).message}`);
+    }
+    return host.websitePin() === null;
+  }
   return agent ? pairingSync.sync(pairingControl(agent), windowOnScreen(), showsPairing(state)) : false;
 }
 
@@ -213,6 +253,11 @@ function createWindow(): BrowserWindow {
   });
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   created.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Only for the field that takes an address; everything else asks for its own menu (openMenu).
+  created.webContents.on('context-menu', (_event, params) => {
+    const items = textMenuItems(params, isMac);
+    if (items.length > 0) Menu.buildFromTemplate(items).popup({ window: created, x: params.x, y: params.y });
+  });
   created.once('ready-to-show', () => {
     if (window !== created || created.isDestroyed()) return;
     windowReadyToShow = true;
@@ -278,6 +323,7 @@ async function startAgent(): Promise<void> {
 
 function showPairing(): void {
   pairingRequested = true;
+  websitesRequested = false;
   publishState();
   showWindow();
 }
@@ -434,6 +480,9 @@ function openMenu(target: MenuTarget, at: MenuPoint): void {
     resetDeck: () => void confirmResetDeck().catch(failed('Resetting the deck')),
     cancelTransfer: (rowId) => void sending.cancel(rowId).catch(failed('File transfer: cancel')),
     showReceived: (rowId) => void sending.showReceived(rowId).catch(failed('File transfer: showReceived')),
+    showWebsitePin: (origin) => websites.showPin(origin),
+    removeWebsite: (origin) => void websites.remove(origin).catch(failed('Taking a website away')),
+    addFolder: () => void websites.addFolder().catch(failed('Adding a folder')),
   });
   if (items.length > 0) Menu.buildFromTemplate(items).popup({ window, x: Math.round(at.x), y: Math.round(at.y) });
 }
@@ -451,6 +500,11 @@ function isNonEmptyId(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_IPC_ID_LENGTH;
 }
 
+/** What a person typed; an empty line gets an answer too. */
+function isShortText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_TYPED_LENGTH;
+}
+
 function isAnchorRect(value: unknown): value is AnchorRect {
   if (typeof value !== 'object' || value === null) return false;
   const { left, bottom } = value as { left?: unknown; bottom?: unknown };
@@ -465,17 +519,19 @@ function isMenuPoint(value: unknown): value is MenuPoint {
 
 function isMenuTarget(value: unknown): value is MenuTarget {
   if (typeof value !== 'object' || value === null) return false;
-  const { deviceId, rowId } = value as { deviceId?: unknown; rowId?: unknown };
-  return [deviceId, rowId].every((id) => id === undefined || isNonEmptyId(id));
+  const { deviceId, rowId, site } = value as { deviceId?: unknown; rowId?: unknown; site?: unknown };
+  return [deviceId, rowId, site].every((id) => id === undefined || isNonEmptyId(id));
+}
+
+/** Hears a request of the agent window's page, and of no other page or frame. */
+function onAgentWindow(channel: string, handle: (...args: unknown[]) => void): void {
+  ipcMain.on(channel, (event, ...args: unknown[]) => {
+    if (isFromAgentWindow(event)) handle(...args);
+  });
 }
 
 function registerIpc(): void {
-  const on = (channel: string, handle: (...args: unknown[]) => void) => {
-    ipcMain.on(channel, (event, ...args: unknown[]) => {
-      if (!isFromAgentWindow(event)) return;
-      handle(...args);
-    });
-  };
+  const on = onAgentWindow;
   on(IPC.ready, () => publishState());
   on(IPC.openPairing, () => openPairingAgain());
   on(IPC.copyAddress, () => {
@@ -628,6 +684,47 @@ function barIsDark(): boolean {
   return nativeTheme.shouldUseDarkColorsForSystemIntegratedUI;
 }
 
+function chooseEditor(number: number, anchor: AnchorRect): void {
+  const view = host.websites();
+  const folder = view?.folders.find((f) => f.number === number);
+  if (!window || !view || !folder) return;
+  const items: MenuItemConstructorOptions[] = view.editors.map((editor, index) => ({
+    label: editor.name,
+    type: 'radio',
+    checked: folder.editorId === undefined ? index === 0 : editor.id === folder.editorId,
+    click: () => websites.setEditor(number, editor.id),
+  }));
+  Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
+}
+
+function registerWebsiteIpc(): void {
+  onAgentWindow(IPC.setWebsitesRequested, (requested) => {
+    if (typeof requested !== 'boolean') return;
+    websitesRequested = requested;
+    publishState();
+  });
+  ipcMain.handle(IPC.addWebsite, (event, address: unknown) => (isFromAgentWindow(event) && isShortText(address) ? websites.add(address) : null));
+  onAgentWindow(IPC.removeWebsite, (origin) => {
+    if (isShortText(origin)) void websites.remove(origin);
+  });
+  onAgentWindow(IPC.removeBrowser, (deviceId) => {
+    if (isNonEmptyId(deviceId)) void websites.removeBrowser(deviceId);
+  });
+  onAgentWindow(IPC.showWebsitePin, (origin) => {
+    if (origin === null || isShortText(origin)) websites.showPin(origin);
+  });
+  onAgentWindow(IPC.addProjectFolder, () => void websites.addFolder());
+  onAgentWindow(IPC.removeProjectFolder, (number) => {
+    if (typeof number === 'number') websites.removeFolder(number);
+  });
+  onAgentWindow(IPC.chooseEditor, (number, anchor) => {
+    if (typeof number === 'number' && isAnchorRect(anchor)) chooseEditor(number, anchor);
+  });
+  onAgentWindow(IPC.setAskFirst, (keyId, asks) => {
+    if (isNonEmptyId(keyId) && typeof asks === 'boolean') websites.setAskFirst(keyId, asks);
+  });
+}
+
 function setApplicationMenu(): void {
   if (!isMac) {
     Menu.setApplicationMenu(null);
@@ -660,6 +757,7 @@ if (!app.requestSingleInstanceLock()) {
     setApplicationMenu();
     registerIpc();
     deck.registerIpc(ipcMain);
+    registerWebsiteIpc();
     checkAccessibility();
     tray = new AgentTray(resources, platform, {
       open: showWindow,

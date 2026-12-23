@@ -31,6 +31,7 @@ const EXAMPLES: Record<EnvCommandErrorCode, EnvCommandError> = {
   'several-receivers': { code: 'several-receivers', devices: ['Pixel 8', 'iPad mini'] },
   'unknown-receiver': { code: 'unknown-receiver', device: 'Pixel 9', devices: ['Pixel 8'] },
   'transfer-off': { code: 'transfer-off' },
+  groundwork: { code: 'groundwork', detail: 'work.example.test did not answer.', hint: 'Try again.' },
   failed: { code: 'failed', detail: 'Broke.' },
 };
 

@@ -1,8 +1,9 @@
 import type { ActionFailure } from '../../../agent/src/events';
+import type { WebsitesView } from '../../../agent/src/deck/control';
 import type { DeviceForm, EnvGrant, Platform } from '../../../agent/src/protocol';
 import type { TransferRowView } from './transfers';
 
-export type { EnvGrant, Platform };
+export type { EnvGrant, Platform, WebsitesView };
 
 export type AgentStatus =
   | { state: 'starting' }
@@ -39,9 +40,18 @@ export type ActivityOutcome =
   | { state: 'done'; durationMs: number; exitCode?: number }
   | { state: 'failed'; durationMs: number; failure: ActionFailure };
 
+/** A PIN that works for one website only, until `closesAt`. */
+export interface WebsitePin {
+  site: string;
+  pin: string;
+  closesAt: number;
+}
+
 export interface ActivityEntry {
   id: number;
   at: number;
+  /** The website that asked for it, when one did. */
+  site?: string;
   title: string;
   detail: string;
   outcome: ActivityOutcome;
@@ -102,6 +112,13 @@ export interface ViewState {
   receivers: ReceiverView[];
   /** Where received files are saved; null while file transfer is off. */
   receiveDir: ReceiveDirView | null;
+  /** The websites that may show the deck, with project folders and marked keys. Null while no agent runs. */
+  websites: WebsitesView | null;
+  websitePin: WebsitePin | null;
+  /** Browsers of websites with an open connection. */
+  connectedBrowsers: string[];
+  /** The person opened the Websites view. */
+  websitesRequested: boolean;
 }
 
 export interface ReceiverView {
@@ -110,10 +127,11 @@ export interface ReceiverView {
   connected: boolean;
 }
 
-/** What the right mouse button was pressed on: a device's row, a file's row, or neither. */
+/** What the right mouse button was pressed on: a row of a device, a file or a website, or none of them. */
 export interface MenuTarget {
   deviceId?: string;
   rowId?: string;
+  site?: string;
 }
 
 /** Where it was pressed, in the window. */
@@ -128,6 +146,11 @@ export interface ReceiveDirView {
   full: string;
 }
 
+/** Whether the window shows the Websites view. */
+export function showsWebsites(state: ViewState): boolean {
+  return state.agent.state === 'running' && state.websitesRequested && state.websites !== null;
+}
+
 /** Devices that can connect: those paired before the link was encrypted must pair again. */
 export function usableDevices(state: ViewState): number {
   return state.devices.filter((device) => !device.needsRepair).length;
@@ -135,7 +158,7 @@ export function usableDevices(state: ViewState): number {
 
 /** Whether the window shows the pairing view (no device can connect yet, or one was asked for). */
 export function showsPairing(state: ViewState): boolean {
-  return state.agent.state === 'running' && (usableDevices(state) === 0 || state.pairingRequested);
+  return state.agent.state === 'running' && !showsWebsites(state) && (usableDevices(state) === 0 || state.pairingRequested);
 }
 
 export interface AnchorRect {
@@ -176,6 +199,19 @@ export interface DesktopApi {
   openSettings(anchor: AnchorRect): void;
   /** The right mouse button: the menu of what lies under it. */
   openMenu(target: MenuTarget, at: MenuPoint): void;
+  setWebsitesRequested(requested: boolean): void;
+  /** Asks to be sure, then puts the website on the list. Resolves with what is wrong with the address, or null. */
+  addWebsite(address: string): Promise<string | null>;
+  /** Asks, then takes the website off the list with all its browsers. */
+  removeWebsite(origin: string): void;
+  /** Asks, then forgets one browser of a website. */
+  removeBrowser(deviceId: string): void;
+  /** Shows a PIN that only this website can use; with null, takes it back. */
+  showWebsitePin(origin: string | null): void;
+  addProjectFolder(): void;
+  removeProjectFolder(number: number): void;
+  chooseEditor(number: number, anchor: AnchorRect): void;
+  setAskFirst(keyId: string, asks: boolean): void;
 }
 
 export const IPC = {
@@ -200,6 +236,15 @@ export const IPC = {
   showReceivedFile: 'authdeck:show-received-file',
   openSettings: 'authdeck:open-settings',
   openMenu: 'authdeck:open-menu',
+  setWebsitesRequested: 'authdeck:set-websites-requested',
+  addWebsite: 'authdeck:add-website',
+  removeWebsite: 'authdeck:remove-website',
+  removeBrowser: 'authdeck:remove-browser',
+  showWebsitePin: 'authdeck:show-website-pin',
+  addProjectFolder: 'authdeck:add-project-folder',
+  removeProjectFolder: 'authdeck:remove-project-folder',
+  chooseEditor: 'authdeck:choose-editor',
+  setAskFirst: 'authdeck:set-ask-first',
 } as const;
 
 /** The computer deck pairs as form 'computer', and nothing else does. */

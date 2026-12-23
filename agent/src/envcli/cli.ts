@@ -2,6 +2,7 @@
 import packageJson from '../../package.json';
 import { ENV_CLI_NAME, ENV_EXIT } from '../envSocketContract';
 import { parseEnvArgs, ENV_HELP, SEND_HELP, type EnvCliCommand } from './args';
+import { envConnect, envDisconnect } from './commands/connect';
 import { envInit } from './commands/init';
 import { envLs } from './commands/ls';
 import { envMerge } from './commands/merge';
@@ -56,6 +57,10 @@ function runCommand(deps: EnvCliDeps, command: EnvCliCommand, run: EnvCliRun): P
       return envPull(deps, { file: command.file, force: command.force, set: command.set, invocation });
     case 'run':
       return envRun(deps, { set: command.set, allow: command.allow, command: command.command, invocation, hasTerminal: run.hasTerminal });
+    case 'connect':
+      return envConnect(deps, command);
+    case 'disconnect':
+      return envDisconnect(deps);
     case 'merge':
       return envMerge(deps, command);
     case 'send':

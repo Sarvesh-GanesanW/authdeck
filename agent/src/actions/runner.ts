@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { AppCatalog } from '../apps/catalog';
 import type { InstalledApp } from '../apps/types';
+import type { SiteKeys } from '../deck/siteKeys';
 import { AgentError } from '../errors';
 import type { ExecuteOptions, Executor } from '../executor';
 import type { FocusReturn } from '../focusReturn';
@@ -22,6 +23,8 @@ export interface RunnerDeps {
   executor: Executor;
   runBackground: (shell: ShellInvocation, cwd: string, timeoutSec: number) => Promise<BackgroundOutcome>;
   log: (line: string) => void;
+  /** Keys of allowed websites, which the phone opens like an app. */
+  siteKeys?: SiteKeys;
   /** Brings back the app the person was in before keys from the computer deck; absent in tests that don't need it. */
   focusReturn?: FocusReturn;
 }
@@ -115,6 +118,11 @@ export class ActionRunner {
     await focus.beforeStep(action);
     switch (action.type) {
       case 'launch':
+        if (this.deps.siteKeys?.has(action.appId)) {
+          const { url, note } = await this.deps.siteKeys.press(action.appId);
+          if (url) await this.execute(actions.url(normalizeUrl(url), ctx));
+          return note ? { note } : {};
+        }
         return this.execute(actions.launch(await this.app(action.appId, action.appName), ctx));
       case 'hotkey': {
         const focus = action.focusAppId ? actions.focus(await this.app(action.focusAppId), ctx, startWaitMs) : [];

@@ -3,6 +3,7 @@ import type { AgentConfig, PairedDevice, PinGuard } from './config';
 import { AgentError } from './errors';
 import type { PairRequest, PinRunEnd } from './link/handshakes';
 import { toBase64Url } from './vault/bytes';
+import { APP_DOOR, isLoopbackOrigin, isWebsiteOrigin, type Door } from './websites';
 
 /** Wrong PINs before the PIN is replaced. Each PIN pairing run is at most one guess. */
 export const MAX_PIN_FAILURES = 3;
@@ -15,6 +16,10 @@ export const PAIRING_WINDOW_MS = 10 * 60_000;
 export const LAST_SEEN_WRITE_MS = 60_000;
 const DEFAULT_DEVICE_NAME = 'Tablet';
 const MAX_DEVICE_NAME_LENGTH = 80;
+/** Ids of browsers on websites. The agent makes them, and a phone or tablet can't take one. */
+const WEBSITE_DEVICE_ID = 'web:';
+/** Browsers paired per website; pairing one more forgets the one unused for longest. */
+export const MAX_BROWSERS_PER_WEBSITE = 8;
 const NO_GUESSES: PinGuard = { failuresOnPin: 0, replacements: 0, lockedUntil: 0 };
 
 /** Constant-time string comparison (compares digests so differing lengths leak nothing). */
@@ -40,6 +45,20 @@ function pairingClosed(): AgentError {
     'Pairing is not open on this computer.',
     'On the computer, open pairing: click Pair a device in AuthDeck Agent, or run "authdeck-agent pair". Then use the PIN or QR code it shows.',
   );
+}
+
+function pairOnWebsite(): AgentError {
+  return new AgentError(
+    'locked',
+    'This computer is not waiting for this website.',
+    'On the computer, open AuthDeck Agent, choose Websites, then Show PIN next to this website. Then type the PIN it shows.',
+  );
+}
+
+/** The site a device from this door belongs to when it pairs with `request`; null for a full device. */
+function siteOf(door: Door, request: PairRequest): string | null {
+  if (door.kind === 'website') return door.origin;
+  return door.kind === 'local' && request.scope === 'press' ? door.origin : null;
 }
 
 export interface PairingDeps {
@@ -68,13 +87,15 @@ export interface PairingWindow {
   pairSecret: string;
   /** When it closes (ms since the epoch). */
   closesAt: number;
+  /** Set when it is open for one website only: nothing else can pair, and the QR secret doesn't work. */
+  site?: string;
 }
 
 /** The window open in this config at `now`, or null while pairing is closed. */
 export function openPairingWindow(config: AgentConfig, now: number): PairingWindow | null {
   const closesAt = config.pairingOpenUntil ?? 0;
   if (closesAt <= now || !config.pin || !config.pairSecret) return null;
-  return { pin: config.pin, pairSecret: config.pairSecret, closesAt };
+  return { pin: config.pin, pairSecret: config.pairSecret, closesAt, ...(config.pairingFor ? { site: config.pairingFor } : {}) };
 }
 
 /**
@@ -86,6 +107,9 @@ export function openPairingWindow(config: AgentConfig, now: number): PairingWind
  * - after MAX_PIN_FAILURES wrong guesses the PIN is replaced, so guesses never add up on one PIN;
  * - each replacement pauses PIN pairing, for longer each time, until a pairing succeeds.
  * Guess counts and the pause live in agent.json, so a restart forgets nothing.
+ *
+ * A website (websites.ts) pairs only by a PIN from a window opened for exactly that website, and
+ * becomes a device with `site`, which the server lets press keys and nothing else.
  */
 export class Pairing {
   private pinRunActive = false;
@@ -103,11 +127,12 @@ export class Pairing {
     return this.openWindowOf(this.deps.load());
   }
 
-  /** Opens pairing for `durationMs` with a new PIN and QR secret. */
-  openWindow(durationMs: number = PAIRING_WINDOW_MS): PairingWindow {
+  /** Opens pairing for `durationMs` with a new PIN and QR secret; with `site`, for that website alone. */
+  openWindow(durationMs: number = PAIRING_WINDOW_MS, site?: string): PairingWindow {
     const config = this.change((latest) => {
       this.replaceSecrets(latest);
       latest.pairingOpenUntil = this.now() + durationMs;
+      if (site !== undefined) latest.pairingFor = site;
     });
     return this.openWindowOf(config)!;
   }
@@ -131,10 +156,13 @@ export class Pairing {
   }
 
   /** Starts one PIN run and returns the PIN to run CPace with. */
-  beginPin(): string {
+  beginPin(door: Door = APP_DOOR): string {
     const config = this.deps.load();
     const window = this.openWindowOf(config);
-    if (!window) throw pairingClosed();
+    // Before anything that counts or pauses: a page on the wrong website can't use up a phone's tries.
+    if (door.kind === 'website') {
+      if (window?.site !== door.origin || !isListed(config, door.origin)) throw pairOnWebsite();
+    } else if (!window || window.site !== undefined) throw pairingClosed();
     const { lockedUntil } = config.pinGuard ?? NO_GUESSES;
     if (this.now() < lockedUntil) {
       const seconds = Math.ceil((lockedUntil - this.now()) / 1000);
@@ -148,7 +176,7 @@ export class Pairing {
       } catch {
         throw new AgentError('locked', 'Pairing by PIN is busy on this computer.', 'Wait a moment and try again.');
       }
-      return this.beginPin();
+      return this.beginPin(door);
     }
     this.pinRunActive = true;
     return window.pin;
@@ -185,27 +213,40 @@ export class Pairing {
   }
 
   /** The PIN was right: pairs the device and clears the guess count. */
-  pairWithPin(linkKey: Uint8Array, request: PairRequest): PairedDevice {
-    return this.pairIf(linkKey, request, (latest) => {
-      if (!this.openWindowOf(latest)) throw pairingClosed();
+  pairWithPin(linkKey: Uint8Array, request: PairRequest, door: Door = APP_DOOR, browser = ''): PairedDevice {
+    const check = (latest: AgentConfig) => {
+      const window = this.openWindowOf(latest);
+      if (door.kind === 'website') {
+        if (window?.site !== door.origin || !isListed(latest, door.origin)) throw pairOnWebsite();
+      } else if (!window || window.site !== undefined) throw pairingClosed();
       latest.pinGuard = { ...NO_GUESSES };
-    });
+    };
+    const site = siteOf(door, request);
+    return site === null ? this.pairIf(linkKey, request, check) : this.pairBrowser(linkKey, site, browser, check);
   }
 
   /** QR pairing: the secret must be the one the open window shows. It is used up, and pairing closes. */
-  pairWithSecret(linkKey: Uint8Array, request: PairRequest, secret: string): PairedDevice {
+  pairWithSecret(linkKey: Uint8Array, request: PairRequest, secret: string, door: Door = APP_DOOR): PairedDevice {
+    // A website pairs by the PIN a person reads off the agent's window, never by a secret it holds.
+    if (door.kind === 'website' || siteOf(door, request) !== null) throw pairOnWebsite();
     return this.pairIf(linkKey, request, (latest) => {
       const window = this.openWindowOf(latest);
-      if (!window || secret.length === 0 || !constantTimeEquals(secret, window.pairSecret)) {
+      if (!window || window.site !== undefined || secret.length === 0 || !constantTimeEquals(secret, window.pairSecret)) {
         throw new AgentError('unauthorized', 'This QR code has expired or was already used.', 'Open pairing on the computer and scan the QR code it shows now.');
       }
     });
   }
 
   /** A paired device reconnecting, named by the link key it proved in the handshake. Reads only. */
-  session(linkKey: Uint8Array): PairedDevice {
-    const device = this.deviceWithKey(this.deps.load(), toBase64Url(linkKey));
+  session(linkKey: Uint8Array, door: Door = APP_DOOR): PairedDevice {
+    const config = this.deps.load();
+    const encoded = toBase64Url(linkKey);
+    // A browser's key works only from the website it was paired on, and a phone's never from one.
+    const browser = door.kind === 'app' ? undefined : browserWithKey(config, encoded);
+    let device = door.kind !== 'app' && browser?.site === door.origin ? browser : undefined;
+    if (door.kind !== 'website') device ??= this.deviceWithKey(config, encoded);
     if (!device) {
+      if (door.kind === 'website') throw new AgentError('unauthorized', 'This browser is not connected with the computer anymore.', 'Connect it again with the PIN AuthDeck Agent shows under Websites.');
       throw new AgentError('unauthorized', 'This device is not paired with the computer anymore.', 'Pair again with the QR code or the PIN shown on the computer.');
     }
     return device;
@@ -218,7 +259,9 @@ export class Pairing {
 
   /** Whether this device is still paired with this key (it may have been unpaired, or paired again with another). */
   isPaired(deviceId: string, linkKey: string): boolean {
-    return this.deviceWithKey((this.deps.cached ?? this.deps.load)(), linkKey)?.deviceId === deviceId;
+    const config = (this.deps.cached ?? this.deps.load)();
+    if (deviceId.startsWith(WEBSITE_DEVICE_ID)) return browserWithKey(config, linkKey)?.deviceId === deviceId;
+    return this.deviceWithKey(config, linkKey)?.deviceId === deviceId;
   }
 
   /** Notes that the device is in use: writes lastSeenAt, at most once a minute per device. */
@@ -228,7 +271,7 @@ export class Pairing {
     if (last !== undefined && now - last < LAST_SEEN_WRITE_MS) return;
     this.lastSeenWrites.set(deviceId, now);
     this.deps.update((latest) => {
-      const device = latest.devices.find((d) => d.deviceId === deviceId);
+      const device = [...latest.devices, ...(latest.websiteDevices ?? [])].find((d) => d.deviceId === deviceId);
       if (device) device.lastSeenAt = new Date(now).toISOString();
     });
   }
@@ -238,8 +281,10 @@ export class Pairing {
     let removed = false;
     this.deps.update((latest) => {
       const remaining = latest.devices.filter((d) => d.deviceId !== deviceId);
-      removed = remaining.length !== latest.devices.length;
+      const browsers = (latest.websiteDevices ?? []).filter((d) => d.deviceId !== deviceId);
+      removed = remaining.length !== latest.devices.length || browsers.length !== (latest.websiteDevices ?? []).length;
       latest.devices = remaining;
+      if (latest.websiteDevices) latest.websiteDevices = browsers;
     });
     return removed;
   }
@@ -256,6 +301,7 @@ export class Pairing {
   private replaceSecrets(config: AgentConfig): void {
     config.pin = this.deps.newPin();
     config.pairSecret = this.deps.newPairSecret();
+    delete config.pairingFor;
     config.pinGuard = { ...NO_GUESSES, ...config.pinGuard, failuresOnPin: 0 };
   }
 
@@ -270,6 +316,7 @@ export class Pairing {
    * closes and the secrets are replaced, so whatever the screen showed works no more.
    */
   private pairIf(linkKey: Uint8Array, request: PairRequest, check: (config: AgentConfig) => void): PairedDevice {
+    if (request.deviceId.startsWith(WEBSITE_DEVICE_ID)) throw new AgentError('bad_request', 'That device id is kept for websites.');
     const encoded = toBase64Url(linkKey);
     const stamp = new Date(this.now()).toISOString();
     const device: PairedDevice = {
@@ -291,4 +338,40 @@ export class Pairing {
     this.lastSeenWrites.set(device.deviceId, this.now());
     return device;
   }
+
+  /**
+   * Pairs a browser on a website. Its id and name are the agent's own words: a page could name
+   * itself after the owner's phone.
+   */
+  private pairBrowser(linkKey: Uint8Array, site: string, browser: string, check: (config: AgentConfig) => void): PairedDevice {
+    const linkKeyText = toBase64Url(linkKey);
+    const stamp = new Date(this.now()).toISOString();
+    const device: PairedDevice = { deviceId: `${WEBSITE_DEVICE_ID}${crypto.randomUUID()}`, deviceName: browser || 'Browser', linkKey: linkKeyText, pairedAt: stamp, lastSeenAt: stamp, site };
+    this.change((latest) => {
+      check(latest);
+      const others = (latest.websiteDevices ?? []).filter((d) => d.linkKey !== linkKeyText);
+      const same = others.filter((d) => d.site === site).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+      const forgotten = new Set(same.slice(MAX_BROWSERS_PER_WEBSITE - 1));
+      latest.websiteDevices = [...others.filter((d) => !forgotten.has(d)), device];
+      this.replaceSecrets(latest);
+      latest.pairingOpenUntil = 0;
+    });
+    this.lastSeenWrites.set(device.deviceId, this.now());
+    return device;
+  }
+}
+
+/** The websites on the list: only entries that are the exact https address of one, however they got into the file. */
+export function allowedWebsites(config: AgentConfig): string[] {
+  return (Array.isArray(config.websites) ? config.websites : []).map((w) => w?.origin).filter((origin): origin is string => typeof origin === 'string' && isWebsiteOrigin(origin));
+}
+
+function isListed(config: AgentConfig, origin: string): boolean {
+  return allowedWebsites(config).includes(origin);
+}
+
+/** A paired browser whose website is still on the list (or a page on this computer). */
+function browserWithKey(config: AgentConfig, linkKey: string): PairedDevice | undefined {
+  const browser = (config.websiteDevices ?? []).find((d) => d.linkKey !== undefined && constantTimeEquals(d.linkKey, linkKey));
+  return browser?.site !== undefined && (isListed(config, browser.site) || isLoopbackOrigin(browser.site)) ? browser : undefined;
 }

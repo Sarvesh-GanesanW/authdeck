@@ -17,6 +17,7 @@ import { recoveryKeysFromPhrase } from '../vault/recovery';
 import { envSetIdOf, newEnvBirth } from './authority';
 import { EnvFileRefused } from './errors';
 import { checkEnvPlainValues, writeEnvFile } from './format';
+import type { EnvNewMember } from './joinRequest';
 import { signEnvHeader, signEnvValueLine } from './signing';
 import { ENV_FORMAT, ENV_SET_NAME_PATTERN, type EnvHeader, type EnvMember, type EnvPlainValue, type EnvRecovery, type EnvSetFile, type EnvSetId, type EnvValueLine } from './types';
 
@@ -32,14 +33,7 @@ export const ENV_RECOVERY_SCOPE = 'env/';
 /** Bytes of a data key. */
 export const ENV_DATA_KEY_BYTES = 32;
 
-/** A device to put in the member list: its public keys and how it is shown. */
-export interface EnvNewMember {
-  edPublic: Uint8Array;
-  xPublic: Uint8Array;
-  /** Cleaned with vault/approval cleanJoinName; ENV_LIMITS.memberLabelLength characters at most. */
-  label: string;
-  form: 'phone' | 'tablet' | null;
-}
+export type { EnvNewMember } from './joinRequest';
 
 /** What a value's box is bound to. */
 export interface EnvValueScope {

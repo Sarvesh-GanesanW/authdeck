@@ -12,7 +12,8 @@ import {
 } from '../../envSocketContract';
 import { ENV_LIMITS, envFileProblemWords } from '../../envcore/types';
 import { waitForAgent, type EnvCliDeps } from '../context';
-import { findRepo, listSetNames, setFilePath } from '../git';
+import { listSetNames, setFilePath } from '../git';
+import { findPlace, groundworkName } from '../place';
 import { WAITING } from '../waiting';
 import { clockTime, printable, shownPath } from '../words';
 
@@ -39,10 +40,11 @@ interface ReadableSetFile {
 }
 
 export async function envLs(deps: EnvCliDeps): Promise<number> {
-  const repo = await findRepo(deps.cwd);
+  const repo = await findPlace(deps);
+  if (repo.groundwork) deps.stdout.write(`${groundworkName(repo.groundwork)}\n`);
   const names = await listSetNames(repo.repoRoot);
   if (names.length === 0) {
-    deps.stdout.write(`There is no env set in ${repo.repoRoot}. Run authdeck env init to make one.\n`);
+    deps.stdout.write(`There is no env set in ${repo.groundwork ? 'this project' : repo.repoRoot}. Run authdeck env init to make one.\n`);
     return 0;
   }
   const readable: ReadableSetFile[] = [];

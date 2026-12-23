@@ -19,6 +19,7 @@ export type RequestEnd =
   | { kind: 'no-answer' }
   | { kind: 'cancelled' }
   | { kind: 'changed-meanwhile' }
+  | { kind: 'not-carried' }
   | { kind: 'file-refused' };
 
 /** What the request was, in the words of the row. */
@@ -74,6 +75,8 @@ export function activityOutcome(subject: ActivitySubject, end: RequestEnd): Acti
       return { text: 'Stopped before an answer', tone: 'warn' };
     case 'changed-meanwhile':
       return { text: 'The file changed meanwhile', tone: 'warn' };
+    case 'not-carried':
+      return { text: 'Groundwork did not take it', tone: 'warn' };
     case 'file-refused':
       return { text: 'Set file refused', tone: 'bad' };
   }

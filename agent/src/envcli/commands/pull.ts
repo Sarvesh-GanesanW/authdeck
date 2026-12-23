@@ -17,20 +17,22 @@ export async function envPull(deps: EnvCliDeps, options: { file: string; force: 
   const say = deps.stdout;
   const here = await checkedSetHere(deps, options.set, 'pull');
   const target = resolveFromCwd(deps, options.file);
-  await checkInsideRepo(target, here.project.repoRoot, options.file);
+  // The person's own folder, wherever the set itself lies.
+  const { folder, inGit } = here.place;
+  await checkInsideRepo(target, folder, options.file);
   if (!options.force && (await exists(target))) throw new EnvCliFailure({ code: 'target-exists', path: options.file });
-  const gitignored = await isGitIgnored(here.project.repoRoot, target);
+  const gitignored = !inGit || (await isGitIgnored(folder, target));
   if (!gitignored) deps.stderr.write(`! ${options.file} is not in .gitignore here. A commit could publish the values.\n`);
   const released = await askForValues(deps, { kind: 'pull', set: options.set, command: null, target: { path: target, gitignored }, invocation: options.invocation, stream: say }, here);
   const { written, skipped } = splitWritable(released.values);
   // Again: the folder could have become a link while the phone was asked.
-  await checkInsideRepo(target, here.project.repoRoot, options.file);
+  await checkInsideRepo(target, folder, options.file);
   await writeOwnerOnly(target, formatDotenv(written, [`Written by authdeck env pull from ${released.setName}. Secret: don't commit or share this file.`]));
   const allowed = released.result.via === 'once' ? 'Allowed once.' : allowedWords(released.setName, released.result);
   say.write(`✔ ${allowed} Wrote ${options.file} (${countWords(written)}${skippedSummary(skipped)}, mode 0600).\n`);
   for (const { name, reason } of skipped) deps.stderr.write(`Skipped ${name}: its value can't be written to a .env safely (${reason}). Use authdeck env run to pass it.\n`);
   for (const { name } of written.filter((value) => deps.core.loadsCode(value.name))) deps.stderr.write(`${writtenWords(options.file, name)}\n`);
-  const newer = newerCopyWords(deps, released);
+  const newer = newerCopyWords(deps, released, here.place.groundwork !== null);
   if (newer) say.write(`${newer}\n`);
   return 0;
 }

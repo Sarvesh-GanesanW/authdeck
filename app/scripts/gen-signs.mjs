@@ -110,6 +110,8 @@ const WINDOW_SIGNS = [
   'copy',
   'download',
   'external-link',
+  'folder',
+  'globe',
   'key-round',
   'laptop',
   'lock',

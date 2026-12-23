@@ -58,6 +58,8 @@ export interface EnvSetView {
   name: string;
   /** "acme/api", from the git remote; null for a repo without one. */
   repo: string | null;
+  /** The set is carried by that project in Groundwork, not by a repo. */
+  inGroundwork?: boolean;
   /** ".authdeck/acme-api.env" */
   file: string;
   computerName: string;

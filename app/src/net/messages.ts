@@ -4,11 +4,14 @@
  * single unchecked field read inside a WebSocket handler is a crash in a release build.
  */
 import {
+  DECK_FEATURE,
   ENV_FEATURE,
   FILE_TRANSFER_FEATURE,
+  WORK_FEATURE,
   type AgentFeature,
   type AgentInfo,
   type AppIcon,
+  type DeckEventMessage,
   type EnvEventMessage,
   type EnvEventName,
   type EnvMethod,
@@ -406,7 +409,7 @@ export function isEnvMethod(method: string): method is EnvMethod {
   return Object.prototype.hasOwnProperty.call(ENV_RESULTS, method);
 }
 
-const KNOWN_FEATURES: readonly AgentFeature[] = [ENV_FEATURE, FILE_TRANSFER_FEATURE];
+const KNOWN_FEATURES: readonly AgentFeature[] = [ENV_FEATURE, FILE_TRANSFER_FEATURE, DECK_FEATURE, WORK_FEATURE];
 
 /**
  * The features of an agent's info this app knows (KNOWN_FEATURES), in that order. Anything else in
@@ -509,6 +512,8 @@ export function isMethodResult(method: string, result: unknown): boolean {
   if (!isFields(result)) return false;
   if (isEnvMethod(method)) return ENV_RESULTS[method](result);
   if (isFileMethod(method)) return FILE_RESULTS[method](result);
+  // The only deck method a phone or tablet calls (net/deckShare.ts).
+  if (method === 'deck.share') return typeof result.wanted === 'boolean';
   if (!Object.prototype.hasOwnProperty.call(RESULTS, method)) return false;
   return RESULTS[method as Method](result);
 }
@@ -537,6 +542,8 @@ export type SessionMessage =
   | { kind: 'env-event'; message: EnvEventMessage }
   /** A file transfer event (protocol "File transfer"). */
   | { kind: 'file-event'; message: FileEventMessage }
+  /** The computer wants this deck's keys for a website, or no longer does. */
+  | { kind: 'deck-event'; message: DeckEventMessage<'deck.wanted'> }
   /** An event this app does not know (a newer agent): safe to ignore. */
   | { kind: 'unknown-event' }
   | { kind: 'response'; message: Response }
@@ -554,6 +561,10 @@ function readEvent(fields: Fields): SessionMessage {
   if (isFileEvent(event)) {
     if (!FILE_EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);
     return { kind: 'file-event', message: { event, data } as FileEventMessage };
+  }
+  if (event === 'deck.wanted') {
+    if (!isFields(data) || typeof data.wanted !== 'boolean') return malformed('a "deck.wanted" event with damaged data');
+    return { kind: 'deck-event', message: { event, data: { wanted: data.wanted } } };
   }
   if (!isKnownEvent(event)) return { kind: 'unknown-event' };
   if (!EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);

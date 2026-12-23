@@ -12,7 +12,7 @@ export async function envRun(deps: EnvCliDeps, options: { set: string | null; al
   const shown = commandLine(options.command);
   const after = released.result.via === 'grant' ? ` Running ${shown}.` : '\n  No file written.';
   say.write(`✔ ${allowedWords(released.setName, released.result)}${after}\n`);
-  const newer = newerCopyWords(deps, released);
+  const newer = newerCopyWords(deps, released, here.place.groundwork !== null);
   if (newer) say.write(`${newer}\n`);
   return runChild({
     command: options.command,

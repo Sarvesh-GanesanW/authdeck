@@ -16,6 +16,7 @@ import {
   ENV_SET_NAME_PATTERN,
 } from '../envcore/types';
 import { EnvCliFailure } from './failure';
+import { groundworkName, projectAt, type Place } from './place';
 
 const MERGE_DRIVER_NAME = 'AuthDeck env set';
 const SHORT_HASH_CHARS = 7;
@@ -36,10 +37,10 @@ function git(cwd: string, args: string[]): Promise<GitOutcome> {
   });
 }
 
-/** The repo around `cwd` and its origin remote. Fails with no-repo outside one. */
-export async function findRepo(cwd: string): Promise<{ repoRoot: string; remote: string | null }> {
+/** The repo around `cwd` and its origin remote; null outside one. */
+export async function gitTop(cwd: string): Promise<{ repoRoot: string; remote: string | null } | null> {
   const top = await git(cwd, ['rev-parse', '--show-toplevel']);
-  if (top.code !== 0) throw new EnvCliFailure({ code: 'no-repo', folder: cwd });
+  if (top.code !== 0) return null;
   const remote = await git(cwd, ['remote', 'get-url', 'origin']);
   return { repoRoot: path.resolve(top.stdout.trim()), remote: remote.code === 0 ? remote.stdout.trim() || null : null };
 }
@@ -68,11 +69,11 @@ export async function listSetNames(repoRoot: string): Promise<string[]> {
  * The set a command is about: the one named with --set, or the only one in the repo. Fails with
  * unknown-set, no-set or several-sets.
  */
-export async function chooseSet(repo: { repoRoot: string; remote: string | null }, requested: string | null): Promise<EnvProject & { setName: string }> {
-  const names = await listSetNames(repo.repoRoot);
-  const setName = requested ?? onlySet(names, repo.repoRoot);
+export async function chooseSet(place: Place, requested: string | null): Promise<EnvProject & { setName: string }> {
+  const names = await listSetNames(place.repoRoot);
+  const setName = requested ?? onlySet(names, place.groundwork ? groundworkName(place.groundwork) : place.repoRoot);
   if (!names.includes(setName)) throw new EnvCliFailure({ code: 'unknown-set', set: setName, sets: names });
-  return { ...repo, path: setFilePath(repo.repoRoot, setName), setName };
+  return { ...projectAt(place, setFilePath(place.repoRoot, setName)), setName };
 }
 
 function onlySet(names: string[], folder: string): string {

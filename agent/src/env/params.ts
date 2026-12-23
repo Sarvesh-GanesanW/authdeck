@@ -46,10 +46,10 @@ export function fileText(params: Params, name = 'file'): string {
   return stringField(params, name, ENV_LIMITS.fileBytes + 1);
 }
 
-export function project(params: Params): { repoRoot: string; remote: string | null; path: string } {
+export function project(params: Params): { repoRoot: string; remote: string | null; path: string; folder?: string } {
   const value = params.project;
   if (!isObject(value)) throw malformed('project');
-  return { repoRoot: stringField(value, 'repoRoot'), remote: nullableString(value, 'remote'), path: stringField(value, 'path') };
+  return { repoRoot: stringField(value, 'repoRoot'), remote: nullableString(value, 'remote'), path: stringField(value, 'path'), ...(value.folder === undefined ? {} : { folder: stringField(value, 'folder') }) };
 }
 
 export function argv(params: Params): string[] | null {

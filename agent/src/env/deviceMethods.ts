@@ -11,6 +11,7 @@ import { mapLimit } from '../proc';
 import { RateLimiter, type RateLimit } from '../rateLimit';
 import { isId } from '../vault/entry';
 import { blameLines, COMMIT_HASH_PATTERN, commitThatAdded, fileHistory, HistoryUnreadable } from './git';
+import { GroundworkError } from './groundwork';
 import type { EnvPeer } from './peers';
 import type { KnownSetFile } from './registry';
 import { joinRequestFiles, lineCount, summarize, verifySetText } from './sets';
@@ -92,13 +93,22 @@ export class EnvDeviceMethods {
   }
 
   private async listSets(): Promise<EnvMethods['env.sets.list']['result']> {
+    await this.state.groundwork.refreshAll();
     const known = [...this.state.registry.files()];
-    const summaries = await mapLimit(known, SUMMARY_CONCURRENCY, (file) => summarize(this.state.registry, file));
+    const summaries = await mapLimit(known, SUMMARY_CONCURRENCY, (file) => summarize(this.state.registry, file, this.state.groundwork));
     return { sets: summaries.filter((summary) => summary !== null) };
   }
 
   private async readFile(params: Params): Promise<EnvMethods['env.file.read']['result']> {
     const { location } = this.known(params);
+    const link = this.state.groundwork.at(location.repoRoot);
+    if (link) {
+      // The list was read a moment ago as a rule; one that doesn't answer leaves the last copy.
+      await this.state.groundwork.refresh(link).catch(() => {});
+      const text = this.readOrNotFound(location);
+      const requests = this.state.groundwork.requests(location).map((request): EnvJoinRequestEntry => ({ path: request.relPath, text: request.text, commit: null }));
+      return { file: text, fileHash: envFileHash(text), commits: new Array<null>(lineCount(text)).fill(null), requests };
+    }
     const text = this.readOrNotFound(location);
     const requests = await joinRequestFiles(location.repoRoot, new Set([params.setId as string]));
     const [commits, added] = await Promise.all([
@@ -114,7 +124,7 @@ export class EnvDeviceMethods {
    * what the device read (`conflict`) and that its change passes every check against what this
    * computer accepted. The agent never commits.
    */
-  private writeFile(params: Params): EnvMethods['env.file.write']['result'] {
+  private async writeFile(params: Params): Promise<EnvMethods['env.file.write']['result']> {
     const { location, setId } = this.known(params);
     if (typeof params.baseHash !== 'string') throw badRequest('"baseHash" is missing.');
     const removals = params.removeRequests ?? [];
@@ -122,6 +132,7 @@ export class EnvDeviceMethods {
     const current = this.readOrNotFound(location);
     if (envFileHash(current) !== params.baseHash) throw new AgentError('conflict', 'The set file changed since this device read it.', 'Read it again and redo the change.');
     let fileHash = params.baseHash;
+    const inGroundwork = this.state.groundwork.at(location.repoRoot) !== null;
     if (params.file !== undefined) {
       if (typeof params.file !== 'string') throw badRequest('"file" must be the whole set file.');
       const checked = verifySetText(this.state.registry, params.file, location);
@@ -130,14 +141,25 @@ export class EnvDeviceMethods {
         throw badRequest(`The computer refused the file, so nothing was written: ${words.message}`);
       }
       if (checked.set.file.header.set !== setId) throw badRequest('The file is for another set.');
-      writeSetFile(location, params.file);
+      if (inGroundwork) await this.toGroundwork(location, { base: params.baseHash, file: params.file, removeRequests: removals as string[] });
+      else writeSetFile(location, params.file);
       this.state.registry.accept(checked.set);
       fileHash = checked.set.fileHash;
       this.state.grants.fileChanged(location.path, fileHash);
     }
-    for (const relPath of removals as string[]) removeRequestFile(location.repoRoot, relPath);
+    if (!inGroundwork) for (const relPath of removals as string[]) removeRequestFile(location.repoRoot, relPath);
+    else if (params.file === undefined && removals.length > 0) await this.toGroundwork(location, { base: params.baseHash, removeRequests: removals as string[] });
     if (params.file !== undefined || removals.length > 0) this.state.setsChanged(setId);
     return { fileHash };
+  }
+
+  private async toGroundwork(location: SetFileLocation, change: Parameters<EnvState['groundwork']['send']>[1]): Promise<void> {
+    try {
+      await this.state.groundwork.send(location, change);
+    } catch (err) {
+      if (err instanceof GroundworkError) throw err.forDevice();
+      throw err;
+    }
   }
 
   private async history(params: Params): Promise<EnvMethods['env.history.read']['result']> {
@@ -145,9 +167,11 @@ export class EnvDeviceMethods {
     const before = params.before;
     if (before !== undefined && (typeof before !== 'string' || !COMMIT_HASH_PATTERN.test(before))) throw badRequest('"before" must be a full commit hash.');
     try {
+      if (this.state.groundwork.at(location.repoRoot)) return await this.state.groundwork.history(location, (before as string | undefined) ?? null);
       return await fileHistory(location.repoRoot, location.relPath, (before as string | undefined) ?? null, HISTORY_PAGE);
     } catch (err) {
       if (err instanceof HistoryUnreadable) throw new AgentError('failed', err.message);
+      if (err instanceof GroundworkError) throw err.forDevice();
       throw err;
     }
   }

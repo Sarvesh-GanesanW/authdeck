@@ -1,10 +1,12 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
 import { formatBytes, formatRate, percentDone, timeLeftWords } from '../../../agent/src/transfer/progressWords.ts';
-import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type QrImage, type ReceiveDirView, type ViewState } from '../shared/state';
+import { isComputerDeck, showsPairing, showsWebsites, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type QrImage, type ReceiveDirView, type ViewState } from '../shared/state';
 import type { TransferRowView } from '../shared/transfers';
 import { icon, landDrawing, logo, shape, signDrawing } from './art';
+import { button, dot, h, key, pinDigits, textField, type Child } from './dom';
 import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, timeLeft, type OutcomeView, type Tone } from './format';
 import type { IconName } from './icons';
+import { websiteClock, websitesView } from './websites';
 
 declare global {
   interface Window {
@@ -15,42 +17,8 @@ declare global {
 const api = window.authdeck;
 const COPIED_FEEDBACK_MS = 1500;
 const COUNTDOWN_TICK_MS = 1000;
-/** Shown in the PIN slots while pairing is closed: nothing secret, nothing stale. */
-const CLOSED_PIN = '------';
 
-type Child = Node | string;
-
-interface Props {
-  class?: string;
-  attrs?: Record<string, string>;
-  onClick?: (event: Event) => void;
-}
-
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, children: Child[] = []): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (props.class) element.className = props.class;
-  for (const [name, value] of Object.entries(props.attrs ?? {})) element.setAttribute(name, value);
-  if (props.onClick) element.addEventListener('click', props.onClick);
-  element.append(...children);
-  return element;
-}
-
-/** Stable id so keyboard focus survives a re-render. */
-function key<T extends HTMLElement>(element: T, focusKey: string): T {
-  element.dataset.focusKey = focusKey;
-  return element;
-}
-
-/** A button with words is `btn`; `primary` fills the one button a view is for. */
-function button(label: Child[], props: Props & { focusKey: string }): HTMLButtonElement {
-  return key(h('button', { ...props, class: `btn ${props.class ?? ''}`.trim(), attrs: { type: 'button', ...props.attrs } }, label), props.focusKey);
-}
-
-function dot(tone: Tone): HTMLSpanElement {
-  return h('span', { class: `dot ${tone}` });
-}
-
-let latest: ViewState | null = null;
+export let latest: ViewState | null = null;
 let copiedUntil = 0;
 
 function renderHeader(state: ViewState): void {
@@ -59,7 +27,8 @@ function renderHeader(state: ViewState): void {
   chip.className = `status ${status.tone}`;
   chip.setAttribute('title', status.text);
   document.getElementById('status-text')!.textContent = status.text;
-  document.getElementById('back-slot')!.hidden = !(showsPairing(state) && usableDevices(state) > 0);
+  document.getElementById('back-slot')!.hidden = !(showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0));
+  document.getElementById('websites')!.hidden = state.agent.state !== 'running' || showsWebsites(state);
   renderSettings(state.receiveDir);
 }
 
@@ -71,14 +40,6 @@ function renderSettings(receiveDir: ReceiveDirView | null): void {
   const words = `Settings. Received files are saved to ${receiveDir.full}`;
   settings.title = words;
   settings.setAttribute('aria-label', words);
-}
-
-function pinDigits(pin: string | null): HTMLDivElement {
-  const digits = [...(pin ?? CLOSED_PIN)].map((digit) => h('span', { class: 'digit' }, [digit]));
-  const half = Math.ceil(digits.length / 2);
-  const children = [...digits.slice(0, half), h('span', { class: 'gap' }), ...digits.slice(half)];
-  const label = pin ? `PIN ${pin.slice(0, 3)} ${pin.slice(3)}` : 'No PIN: pairing is closed';
-  return h('div', { class: pin ? 'pin' : 'pin closed', attrs: { role: 'group', 'aria-label': label } }, children);
 }
 
 /** The QR code on white, so every camera reads it, or a drawing of the same size while pairing is closed. */
@@ -229,6 +190,7 @@ function activityRow(item: ActivityItem): HTMLLIElement {
     h('span', { class: 'time' }, [clockTime(item.at)]),
     h('span', { class: 'what' }, [
       h('span', { class: `what-title ${item.kind === 'env' ? 'env' : ''}`.trim(), attrs: { title: item.title } }, title),
+      ...(item.kind === 'action' && item.site ? [h('span', { class: 'what-detail', attrs: { title: item.site } }, [`Pressed on ${item.site}`])] : []),
       // What a key ran is read by the machine; what happened to an env set is a sentence.
       h('span', { class: `what-detail ${item.kind === 'action' ? 'code' : ''}`.trim(), attrs: { title: item.detail } }, [item.detail]),
     ]),
@@ -419,6 +381,7 @@ function mainView(state: ViewState): Child[] {
     case 'failed':
       return noticeView('The agent could not start', agent.message, true);
     case 'running':
+      if (state.websites && showsWebsites(state)) return websitesView(state, state.websites, api, render);
       return showsPairing(state) ? pairView(state) : pairedView(state);
   }
 }
@@ -535,18 +498,25 @@ function watchDrops(): void {
 
 function render(): void {
   if (!latest) return;
-  const focused = (document.activeElement as HTMLElement | null)?.dataset.focusKey;
+  const active = document.activeElement as HTMLElement | null;
+  const focused = active?.dataset.focusKey;
+  const field = textField(active);
+  const caret = field && ([field.selectionStart, field.selectionEnd] as const);
   const places = scrollPlaces();
   document.getElementById('app')!.dataset.platform = latest.platform;
   renderHeader(latest);
   document.getElementById('view')!.replaceChildren(...mainView(latest));
   document.getElementById('footer')!.replaceChildren(...footer(latest));
   for (const element of document.querySelectorAll<HTMLElement>('[data-scroll]')) element.scrollTop = places.get(element.dataset.scroll!) ?? 0;
-  if (focused) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  if (!focused) return;
+  const again = document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`);
+  again?.focus({ preventScroll: true });
+  if (caret) textField(again)?.setSelectionRange(...caret);
 }
 
 document.getElementById('logo')!.append(logo(22));
-document.getElementById('back')!.addEventListener('click', () => api.setPairingRequested(false));
+document.getElementById('back')!.addEventListener('click', () => (latest && showsWebsites(latest) ? api.setWebsitesRequested(false) : api.setPairingRequested(false)));
+document.getElementById('websites')!.addEventListener('click', () => api.setWebsitesRequested(true));
 document.getElementById('settings')!.append(icon('settings'));
 document.getElementById('settings')!.addEventListener('click', (event) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -555,16 +525,20 @@ document.getElementById('settings')!.addEventListener('click', (event) => {
 watchDrops();
 // The keyboard's menu key comes here too, with the place of what has the focus.
 document.addEventListener('contextmenu', (event) => {
-  event.preventDefault();
   const on = event.target as Element;
+  // A text field has the menu for cutting, copying and pasting (main.ts).
+  if (textField(on)) return;
+  event.preventDefault();
   const deviceId = on.closest<HTMLElement>('[data-device]')?.dataset.device;
   const rowId = on.closest<HTMLElement>('[data-file]')?.dataset.file;
-  api.openMenu({ ...(deviceId ? { deviceId } : {}), ...(rowId ? { rowId } : {}) }, { x: event.clientX, y: event.clientY });
+  const site = on.closest<HTMLElement>('[data-site]')?.dataset.site;
+  api.openMenu({ ...(deviceId ? { deviceId } : {}), ...(rowId ? { rowId } : {}), ...(site ? { site } : {}) }, { x: event.clientX, y: event.clientY });
 });
 setInterval(() => {
   const clock = document.getElementById('pairing-clock');
   if (clock && latest?.agent.state === 'running') clock.textContent = pairingClock(latest.agent.pairing?.closesAt ?? null);
   for (const grant of document.querySelectorAll<HTMLElement>('[data-ends-at]')) grant.textContent = grantLeft(Number(grant.dataset.endsAt));
+  for (const pin of document.querySelectorAll<HTMLElement>('[data-site-ends-at]')) pin.textContent = websiteClock(Number(pin.dataset.siteEndsAt));
 }, COUNTDOWN_TICK_MS);
 api.onState((state) => {
   latest = state;

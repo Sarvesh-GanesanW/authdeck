@@ -15,13 +15,16 @@ export type EnvCliCommand =
   | { kind: 'pull'; file: string; force: boolean; set: string | null }
   /** allow: names that change how programs start, injected anyway for this run. */
   | { kind: 'run'; set: string | null; allow: string[]; command: string[] }
+  /** This folder's sets come from a Groundwork project from now on. Without a code: one this computer is connected to already. */
+  | { kind: 'connect'; address: string; code: string | null }
+  | { kind: 'disconnect' }
   /** Git's merge driver: %O %A %B. The result goes into `ours`. */
   | { kind: 'merge'; base: string; ours: string; theirs: string }
   /** `authdeck send`: files to a phone or tablet; device null lets the agent pick the only one. */
   | { kind: 'send'; paths: string[]; device: string | null }
   | { kind: 'send-help' };
 
-export const ENV_HELP = `authdeck env: your project's .env, encrypted in its git repo. Your phone approves each use.
+export const ENV_HELP = `authdeck env: your project's .env, encrypted in its git repo or in Groundwork. Your phone approves each use.
 
 Usage
   authdeck env init [--from <file>] [--set <name>]
@@ -40,6 +43,11 @@ Usage
       Variables that change how programs start (NODE_OPTIONS, LD_PRELOAD, DYLD_*,
       BASH_ENV, PATH and the like) are skipped, since any member can set them;
       --allow NAME uses one for this run. pull writes them, with a warning.
+  authdeck env connect <address> [<code>]
+      Keep this folder's sets in a Groundwork project instead of the repo.
+      The page Secrets of the project shows the line to run, with its code.
+  authdeck env disconnect
+      Go back to the repo. The locked files can come with you.
   authdeck env --help | --version
 
   --set <name>  Which set, when the repo has more than one.
@@ -47,7 +55,7 @@ Usage
 Exit codes
   0 done (run: the command's own code)   64 bad usage or several sets
   65 set file or values refused          66 no set, no file, or not a git repo
-  69 AuthDeck Agent not running          70 something else failed
+  69 no AuthDeck Agent or Groundwork     70 something else failed
   73 pull: the file is already there     75 no member device answered
   77 denied on the phone                 130 stopped with Ctrl-C
 
@@ -121,6 +129,14 @@ export function parseEnvArgs(argv: readonly string[]): EnvCliCommand {
       const flags = parseFlags(command, rest, { values: ['--set', '--file'], switches: ['--force'], maxPositional: 1 });
       return { kind: 'pull', file: fileArgument(flags), force: flags.switches.has('--force'), set: setName(flags) };
     }
+    case 'connect': {
+      const { positional } = parseFlags(command, rest, { maxPositional: 2 });
+      if (positional.length === 0) throw usage('Name the project: authdeck env connect <address> <code>. The page Secrets of the project shows the whole line.');
+      return { kind: 'connect', address: positional[0]!, code: positional[1] ?? null };
+    }
+    case 'disconnect':
+      parseFlags(command, rest, { maxPositional: 0 });
+      return { kind: 'disconnect' };
     case 'run':
       return parseRun(rest);
     case 'merge': {

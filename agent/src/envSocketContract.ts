@@ -22,7 +22,10 @@ import type { EnvFileProblem, EnvJoinRequestFile, EnvPlainValue, EnvRole, EnvSea
 import { ENV_LIMITS, envFileProblemWords } from './envcore/types';
 import type { EnvGrant, EnvGrantEndReason, EnvRequestKind } from './protocol';
 
-/** Raised on any change to the messages below; the agent refuses other versions (`agent-version`). */
+/**
+ * Raised on any change to a message that is here; the agent refuses other versions (`agent-version`).
+ * A new method doesn't raise it: an older agent answers `agent-version` to one it doesn't know.
+ */
 export const ENV_SOCKET_VERSION = 1;
 export const ENV_SOCKET_MAX_LINE_BYTES = 2 * 1024 * 1024;
 /** The command's name, which AuthDeck Agent offers to put on the PATH. */
@@ -44,6 +47,8 @@ export interface EnvProject {
   remote: string | null;
   /** Absolute path of the set file. */
   path: string;
+  /** The person's own project folder, when `repoRoot` is the agent's copy of a Groundwork project. Shown, never read. */
+  folder?: string;
 }
 
 /** `authdeck env run` and `authdeck env pull`. */
@@ -202,7 +207,56 @@ export interface SendResult {
   files: SendFileProgress[];
 }
 
+/** Asked before every other method: whether a folder's sets are in its repo or in Groundwork. */
+export interface EnvWhereParams {
+  /** The repo's top folder, or outside a repo the folder the command runs in. */
+  folder: string;
+}
+
+/** A Groundwork project that carries a folder's sets. */
+export interface EnvGroundworkPlace {
+  /** The connected folder: the one asked about, or one above it. */
+  folder: string;
+  /** Holds the project's set files as a repo would, in `.authdeck/`: use it as `repoRoot`. */
+  repoRoot: string;
+  /** "https://work.example.com/acme/KIT". */
+  remote: string;
+  project: string;
+  projectName: string;
+  /** Whose rights this computer has there. */
+  person: string;
+}
+
+export interface EnvWhereResult {
+  groundwork: EnvGroundworkPlace | null;
+  /** Groundwork didn't answer just now, in a sentence; the files are the ones of the last time. */
+  stale: string | null;
+}
+
+/** `authdeck env connect`. Without a code: another folder for a project this computer has already. */
+export interface EnvConnectParams {
+  folder: string;
+  address: string;
+  project: string;
+  code: string | null;
+}
+
+/** A set that lies in a repo so far moves into Groundwork, as it is. */
+export interface EnvCarryParams {
+  project: EnvProject;
+  file: string;
+}
+
+export interface EnvDisconnectResult {
+  /** Null when the folder wasn't connected. `files`: the locked files, for the repo to carry again. */
+  left: { project: string; projectName: string; files: { name: string; file: string }[] } | null;
+}
+
 export interface EnvSocketMethods {
+  where: { params: EnvWhereParams; result: EnvWhereResult };
+  connect: { params: EnvConnectParams; result: EnvGroundworkPlace };
+  carry: { params: EnvCarryParams; result: { variables: number } };
+  disconnect: { params: { folder: string }; result: EnvDisconnectResult };
   release: { params: EnvReleaseParams; result: EnvReleaseResult };
   push: { params: EnvPushParams; result: EnvPushResult };
   create: { params: EnvCreateParams; result: EnvCreateResult };
@@ -260,7 +314,7 @@ export const ENV_EXIT = {
   fileRefused: 65,
   /** No set here, no file to read, or not a git repository. */
   noInput: 66,
-  /** AuthDeck Agent isn't running, or doesn't speak this socket version. */
+  /** AuthDeck Agent isn't running, or doesn't speak this socket version; or Groundwork, which carries the sets, didn't answer or said no. */
   unavailable: 69,
   internal: 70,
   /** No member device answered in time, the file changed while one was answering, or too many requests just now. */
@@ -312,6 +366,8 @@ export type EnvCommandError =
   | { code: 'unknown-receiver'; device: string; devices: string[] }
   /** File transfer couldn't start in the agent (its log says why). */
   | { code: 'transfer-off' }
+  /** Groundwork didn't answer, or said no: its sentence, and what to do. */
+  | { code: 'groundwork'; detail: string; hint: string }
   | { code: 'failed'; detail: string };
 
 export type EnvCommandErrorCode = EnvCommandError['code'];
@@ -339,6 +395,7 @@ export const ENV_EXIT_FOR: Record<EnvCommandErrorCode, EnvExitCode> = {
   'several-receivers': ENV_EXIT.usage,
   'unknown-receiver': ENV_EXIT.usage,
   'transfer-off': ENV_EXIT.unavailable,
+  groundwork: ENV_EXIT.unavailable,
   failed: ENV_EXIT.internal,
 };
 
@@ -384,7 +441,7 @@ export function envCommandErrorWords(error: EnvCommandError): { message: string;
     case 'unknown-set':
       return { message: `There is no set named ${error.set} here.`, hint: error.sets.length > 0 ? `Sets here: ${error.sets.join(', ')}.` : 'Run authdeck env init to make one.' };
     case 'no-repo':
-      return { message: `${error.folder} isn't inside a git repository.`, hint: 'Env sets live in the project\'s repo: run this in your project folder, or run git init first.' };
+      return { message: `${error.folder} isn't inside a git repository.`, hint: "Env sets live in the project's repo, or in its Groundwork project. Run this in your project folder, run git init first, or connect the folder: authdeck env connect." };
     case 'no-input':
       return { message: `${error.path} doesn't exist.`, hint: 'Name the file to read, for example authdeck env push .env.local.' };
     case 'bad-name':
@@ -422,6 +479,8 @@ export function envCommandErrorWords(error: EnvCommandError): { message: string;
       };
     case 'transfer-off':
       return { message: 'File transfer is off in AuthDeck Agent on this computer.', hint: "The agent's log says why. Restart AuthDeck Agent, then try again." };
+    case 'groundwork':
+      return error.hint ? { message: error.detail, hint: error.hint } : { message: error.detail };
     case 'failed':
       return { message: error.detail, hint: 'Try again. If it keeps failing, restart AuthDeck Agent.' };
   }

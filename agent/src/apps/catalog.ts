@@ -13,6 +13,8 @@ export class AppCatalog {
   constructor(
     private readonly scanner: AppScanner,
     private readonly onChange: () => void = () => {},
+    /** Keys of allowed websites (deck/siteKeys.ts). They stand first in the list and are no programs: get() does not know them. */
+    private readonly more: () => readonly AppEntry[] = () => [],
   ) {}
 
   /** Rescans; calls onChange when the list differs from the previous scan (not on the first one). */
@@ -35,7 +37,7 @@ export class AppCatalog {
   async list(refresh = false): Promise<AppEntry[]> {
     if (refresh || !this.scannedOnce) await this.rescan();
     else if (this.scanning) await this.scanning;
-    return this.apps.map((app) => app.entry);
+    return [...this.more(), ...this.apps.map((app) => app.entry)];
   }
 
   /** Looks an app up by id, waiting for the first scan if it is still running. */

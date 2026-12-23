@@ -4,13 +4,14 @@ import { startAgent, type RunningAgent } from '../../../agent/src/agent';
 import { lanAddresses, pairUrl } from '../../../agent/src/banner';
 import { carryOverLegacyHome, loadConfig, loadLinkKey, receiveDirFor, type AgentConfig } from '../../../agent/src/config';
 import { linkKeyWords } from '../../../agent/src/link/keys';
+import type { AskHere } from '../../../agent/src/deck/deckAgent';
 import type { EnvAgentEvent } from '../../../agent/src/envSocketContract';
 import type { AgentEvent } from '../../../agent/src/events';
 import { openPairingWindow } from '../../../agent/src/pairing';
 import { PortInUseError } from '../../../agent/src/server';
 import { receivingDevices } from '../../../agent/src/transfer/receivers';
 import { GrantTracker, envActivityItem, type DesktopEndReason } from '../shared/envView';
-import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, ReceiveDirView, ReceiverView } from '../shared/state';
+import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, ReceiveDirView, ReceiverView, WebsitePin, WebsitesView } from '../shared/state';
 import { TransferBook, shortFolder, type DeviceNames, type TransferNotice, type TransferRowView } from '../shared/transfers';
 import { envControl, withEnvEvents } from './envBridge';
 import { notificationOptions } from './notificationText';
@@ -34,6 +35,8 @@ export interface AgentHostDeps {
   carryOverLegacyHome: typeof carryOverLegacyHome;
   onVaultRetired: typeof notifyVaultRetired;
   log: (line: string) => void;
+  /** Asks at this computer before a marked key runs for a website. */
+  onAsk?: AskHere;
 }
 
 const DEFAULT_DEPS: AgentHostDeps = {
@@ -49,6 +52,7 @@ export class AgentHost {
   private starting: Promise<void> | null = null;
   private stopping = false;
   private status: AgentStatus = { state: 'starting' };
+  private sitePin: WebsitePin | null = null;
   private activity: ActivityItem[] = [];
   private readonly grants = new GrantTracker();
   private readonly transfers = new TransferBook(Date.now);
@@ -94,6 +98,7 @@ export class AgentHost {
         hostAppName: this.hostAppName,
         onEvent: (event: AgentEvent) => this.handle(event),
         onVaultRetired: this.deps.onVaultRetired,
+        onAsk: this.deps.onAsk,
       };
       const started = await this.deps.startAgent(withEnvEvents(options, (event) => this.handleEnv(event)), this.deps.log);
       if (this.stopping) {
@@ -158,6 +163,14 @@ export class AgentHost {
     }));
   }
 
+  websites(): WebsitesView | null {
+    return this.agent?.websites.view() ?? null;
+  }
+
+  websitePin(): WebsitePin | null {
+    return this.sitePin;
+  }
+
   /** Phones and tablets that can be sent files now, connected ones first. */
   receivers(): ReceiverView[] {
     if (this.agent?.transferPort == null) return [];
@@ -207,7 +220,9 @@ export class AgentHost {
     // The agent made the key before it started listening; this only reads it.
     const linkKey = loadLinkKey(this.home).public;
     const window = openPairingWindow(config, Date.now());
-    const pairing = window
+    // A PIN for a website is shown beside that website, never as the PIN for a phone.
+    this.sitePin = window?.site ? { site: window.site, pin: window.pin, closesAt: window.closesAt } : null;
+    const pairing = window && !window.site
       ? { pin: window.pin, qr: qrImage(pairUrl({ name: config.name, port, hosts, linkKey, pairSecret: window.pairSecret })), closesAt: window.closesAt }
       : null;
     this.status = { state: 'running', port, hosts, keyWords: linkKeyWords(linkKey), pairing };
@@ -238,7 +253,7 @@ export class AgentHost {
         if (this.status.state === 'running') this.showRunning(this.status.port, this.status.hosts);
         break;
       case 'action.started': {
-        this.addActivity([{ kind: 'action', id: event.actionId, at: event.at, title: event.title, detail: event.detail, outcome: { state: 'running' } }]);
+        this.addActivity([{ kind: 'action', id: event.actionId, at: event.at, title: event.title, detail: event.detail, outcome: { state: 'running' }, ...(event.site ? { site: event.site } : {}) }]);
         break;
       }
       case 'action.finished': {
@@ -252,6 +267,7 @@ export class AgentHost {
       case 'device.connected':
       case 'device.disconnected':
       case 'device.revoked':
+      case 'websites.changed':
         break;
       case 'transfer.offered':
       case 'transfer.offerEnded':

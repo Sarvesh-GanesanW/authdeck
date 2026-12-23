@@ -70,7 +70,11 @@ function AddMemberBody({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
       ) : (
         <>
           <Steps
-            steps={[
+            steps={set.inGroundwork ? [
+              `They open Secrets of the project in Groundwork (${set.repo ?? ''}), click Connect a computer and run the line it shows.`,
+              'They run authdeck env init in their project folder. Their phone makes its keys.',
+              'The request shows here. Compare their name and six key words on a call or side by side, then approve.',
+            ] : [
               `They clone ${set.repo ?? 'the repo'} and run authdeck env init in it. Their phone makes its keys and the command writes .authdeck/requests/<device>.json.`,
               'They commit it and push, or open a pull request.',
               `Once ${set.computerName} has the commit, the request shows here. Compare their name and six key words on a call or side by side, then approve.`,

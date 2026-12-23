@@ -156,6 +156,124 @@ so on GNOME install ydotool 1.x instead and start its service with
 Links and files open with `xdg-open` (in `xdg-utils`). If `gtk-launch` (part of GTK) is installed,
 the agent uses it to start apps.
 
+## Websites that show your deck
+
+From version 0.6.0 a website you allow, such as your own Groundwork, can show your keys in a browser
+on this computer and press them. No website can do that until you allow it: the list starts empty.
+
+To allow one, open AuthDeck Agent and click Websites:
+
+1. Type the address of the website, exactly as it is in the browser, and click Add. It has to start
+   with `https://`. A website that tried and was refused in the last 10 minutes is offered there too.
+   The agent asks you once more before it adds the address.
+2. A PIN appears beside the website. Type it on the website, in the browser you want to use. The PIN
+   works for that website only, once, for up to 10 minutes, and only while the Websites view is on
+   screen.
+3. Open the AuthDeck app on your phone or tablet while it is connected to this computer. It hands
+   its keys over, and the website shows them.
+
+The list can only be changed in this window. There is no command for it, and no request from a
+website or a phone changes it. One browser can be taken away on its own. Each website can have up to 8 browsers; pairing one more puts out the
+one that wasn't used for the longest time. Taking a website off the list cuts its browsers off at
+once, and `devices --revoke-all` unpairs them with everything else.
+
+The browser and the agent have to be on the same computer. Chrome and Edge ask you once whether the
+website may reach apps on this computer; the website needs that. Safari may refuse to connect a
+website to the agent at all. The browser also has to know X25519 keys in its Web Crypto: where it
+doesn't, pairing stops with a message instead of falling back to a weaker key.
+
+### The promise
+
+**A website on the list that has been taken over by an attacker can press the keys that are there,
+start and wrap up work in the folders you listed, and put names of its own keys in the phone's list
+of apps. It can do nothing more than that.**
+
+What such a website gets:
+
+- the label, the icon and the colour of each key, the name of its page, and whether it asks first;
+- whether a key it pressed worked, the exit code of a background command and the end of its output;
+- the names and numbers of your project folders, not where they are, and for a branch it started,
+  the commits on it and how much they changed;
+- the name of this computer.
+
+What it never gets:
+
+- what is behind a key: no command, folder, address or text. Error messages say only that something
+  didn't work; the reason is in the activity list of the agent;
+- any way to make or change a key, to send its own command, or to change what a key runs. A press
+  names a key, and everything else in the request is ignored;
+- your two-factor codes, your vaults, your env sets, the list of your apps or your files. It can
+  neither send a file nor take one. Keys that show a code or type a secret aren't handed over by the
+  phone or the computer deck at all;
+- keys that type or paste into whatever is in front, since that would be the website itself. They
+  are left out of its deck, unless they bring their own app to the front first.
+
+A page can press every key you see there, as often as the agent allows, so think about what your keys
+do before you allow a website. If a key deletes something, let it ask first.
+
+The tests go through every request the agent knows and try each of them as a website. A new request
+is closed to websites until somebody opens it on purpose: without a decision the agent doesn't build.
+
+### Keys of the website on your phone
+
+A website can offer keys of its own to your phone. Groundwork does it when you switch it on there: New
+item, My work, Start or stop the clock and so on. They stand first in the list under Open app, each
+with the name the website gives itself and its real address, so you can put them on any page of your
+deck. The phone needs no account on the website.
+
+When you press one, the agent sends the name of the key to the website that offered it, with a token
+that website made for this and nothing else. The website may answer with a sentence for the phone, and
+with one of its own pages, which the agent then opens in your browser. The agent never sends the
+token to another address, follows no redirect, and opens no page of another website. A website cannot
+name an app, a file or a command in such a key.
+
+The Websites view says how many keys a website has on the phone. Taking the website off the list takes
+them away and deletes the token. Each press is in the activity list like any other.
+
+### Ask here first
+
+Under Ask here first you can mark any key that runs a command. When a website presses it, the agent
+shows the website, the key and the real command on this computer, and runs it only if you click Run
+it. No answer within a minute is a no. After a no, that website can't ask again for 15 seconds. The
+command-line agent has no window to ask in, so there a marked key is refused. Your phone and tablet
+aren't asked.
+
+### Start work and Wrap up
+
+Under Project folders you choose git repos in which a website may start work. The website sends the
+number of a folder and the name of a branch. The agent has two fixed recipes for them:
+
+- **Start work** makes the branch from your main branch, or goes to it if it is there already, then
+  opens the folder in your editor. It downloads nothing, so it begins from the newest state of the
+  main branch that this computer has. If git can't change
+  branches because of work you haven't committed, it stops and leaves your files as they are. The
+  editor is one the agent knows by name; choose it beside the folder.
+- **Wrap up** shows the commits on that branch and how many files and lines changed. A website can
+  only wrap up a branch that Start work was used for.
+
+A branch name has letters, numbers, `-` and `/`, and starts with a letter or a number. The agent
+gives it to git as one argument, never through a shell, and with the repo's hooks turned off. Folders
+that are not on your list can't be named.
+
+### The key of the browser
+
+Each browser gets its own key when it pairs, made by the browser's Web Crypto and kept in its
+IndexedDB. It can't be exported: no script on the page can read it, not even the website's own. So
+someone who takes the website over can use the key while the page is open in your browser, but can't
+take it away and use it somewhere else. The agent also accepts these browsers only from this
+computer and only with the address of their website. Clearing the site's data in the browser deletes
+the key; pair again with a new PIN.
+
+### What is kept on this computer
+
+The list, its browsers, the project folders and the marks on keys are in `agent.json`. The keys your
+phone handed over are in `deck.json`, the branches that were started in `started-work.json`, and the
+keys websites put on your phone, with their tokens, in `site-keys.json`, all readable only by you. The phone hands its keys over only while a website is on the list, and the
+agent deletes them when the last website is taken off.
+
+An older AuthDeck app keeps working with this agent, but doesn't hand over its keys, so websites see
+an empty deck until you update the app. This version of the app works with older agents as before.
+
 ## Security
 
 Everything between the AuthDeck app and the agent is encrypted, and both ends prove who they are
@@ -209,10 +327,13 @@ name, platform and a fingerprint of its key, never the PIN or the QR secret. Eve
 the encrypted connection.
 
 The AuthDeck app sends no `Origin`. A web page does, and the agent refuses the WebSocket unless
-that page is on `localhost` (the browser build of the app while developing, on any port) or is the
-computer deck (`authdeck-deck://app`, see below). The discovery URL sends CORS headers only to
-those pages too, so a web page from any other site, open in a browser on your network, can't read
-the computer's name or key or start pairing.
+that page is on [the list of websites](#websites-that-show-your-deck) and open on this computer, on
+`localhost` (the browser build of the app while developing, on any port), or the computer deck
+(`authdeck-deck://app`, see below). The address has to match exactly: `http://`, another port, a
+subdomain or a page without an address (`null`) is refused. The discovery URL sends CORS headers only
+to the same pages, so a web page from any other site, open in a browser on your network, can't read
+the computer's name or key or start pairing. A website on the list can't use what a paired device can;
+see [the promise](#the-promise).
 
 A paired device can run commands as you. Only pair devices you own, and unpair one if you lose it.
 

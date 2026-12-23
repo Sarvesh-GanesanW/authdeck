@@ -22,7 +22,7 @@
  * Signatures and hashes never cover this text: they cover canonical JSON (signing.ts), so the
  * layout can't change what a signature means.
  */
-import { cleanJoinName } from '../vault/approval';
+import { cleanJoinName } from '../vault/joinName';
 import { fromBase64Url, toBase64Url, utf8Encode } from '../vault/bytes';
 import { deviceIdFor, isUsableEd25519Key, isUsableSealingKey, sha256Bytes, type Box, type SealedKey } from '../vault/crypto';
 import { isId } from '../vault/entry';

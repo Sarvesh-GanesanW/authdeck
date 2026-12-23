@@ -1,5 +1,7 @@
 # Env sets
 
+Since 0.6.0 a Groundwork project can carry the sets in place of the repo.
+
 An env set keeps a project's `.env` secrets in the project's own git repo, encrypted so that only
 member phones and tablets can open them: yours, and your teammates'. On the computer,
 `authdeck env run -- npm run dev` asks a member phone, and the values go straight into that one
@@ -31,7 +33,8 @@ compares them).
   them at their providers.
 - History is the git log of the file, checked on your phone against the signatures, so you see
   who changed what.
-- No server and no account. The repo carries the file; the phone talks to the computer over the
+- No server and no account needed. The repo carries the file (or a project in Groundwork does, see
+  [Groundwork instead of the repo](#groundwork-instead-of-the-repo)); the phone talks to the computer over the
   encrypted link AuthDeck already uses for the deck.
 
 Not in 0.4: service tokens for CI and headless machines, overrides per environment inside one set
@@ -618,6 +621,53 @@ list: 66 bits, too many for anyone in between to make a key whose words match.
 
 The owner device's "Share these steps" gives a teammate the steps above as text.
 
+## Groundwork instead of the repo
+
+[Groundwork](https://authdeck.in) is a work tracker that a company runs itself. A project there can
+carry the project's env sets, so the files need no repo, no commit and no merge. The phone, the keys,
+the signatures and every check stay as they are on this page; only the place where the file lies is
+another one, and it is trusted exactly as little.
+
+**Connect a folder.** The page Secrets of the project shows one line with a code that works once and
+for ten minutes:
+
+```
+~/code/kitchen $ authdeck env connect https://work.example.com/acme/p/KIT 7KQF-M2XD
+✔ This folder now uses the sets of Kitchen (KIT) in Groundwork, with the rights of Maya Rao.
+acme-api lies in this repo. Carry it in Groundwork from now on? [Y/n]
+```
+
+From then on every `authdeck env` command in that folder, and in every folder below it, uses the
+project. The folder need not be a git repo. A second folder on the same computer needs no code.
+`authdeck env disconnect` goes back: it offers to put the locked files into `.authdeck/`, and the last
+folder of a project ends the connection.
+
+**What the agent does.** It trades the code for a token that can carry the sets of this one project and
+do nothing else, and keeps it in `<AuthDeck folder>/env-groundwork.json` (owner-only). It goes only to
+the address it came from, over https (http is taken only for a Groundwork on this same computer), and
+never follows a redirect. The agent keeps a copy of the files in `<AuthDeck folder>/env/groundwork/`,
+laid out like a repo. It asks Groundwork for news before every command and when a phone reads the
+list. When Groundwork doesn't answer, the last copy is used and the command says so; a change then
+fails, and nothing is written.
+
+**What Groundwork gets.** The set file exactly as a member's phone wrote it, and signed join requests:
+what a repo would show (see "What's in clear, and why"). Never a value, a key or a `.env`. The agent
+checks a file before it sends one, so a plain file can't leave by mistake. Groundwork checks the
+signatures again and refuses an older file, a broken one and one of another set, but nobody has to
+trust it to: phones and the agent make the same checks on what it hands out.
+
+**Changing at the same time.** Every change names the file it was made from. If somebody was faster the
+phone reads the new file and makes its change again, so there is no merge.
+
+**Joining.** `authdeck env init` sends the signed request to Groundwork, and the owner's phone shows it
+the next time it reads the sets. The six words are compared as always, on a call or side by side.
+Groundwork doesn't show them: it could show the words of another key.
+
+**History.** Groundwork keeps every version. A phone that has never seen the set reads all of them, as
+it reads git's history. As with a repo, it trusts that history as it is shown: a Groundwork in the wrong
+hands can leave out newer versions for a phone that has no memory of the set. It starts when the set is
+moved in; what was in git before stays in git.
+
 ## Removal, re-keying and rotation
 
 Only the owner device removes a member, after its own unlock when app lock is on. A removal:
@@ -725,6 +775,8 @@ set at the same path.
 | `authdeck env run [--set <name>] [--allow <NAME>]… [--] <command> [<arg>…]` | Starts the command with the set's variables in its environment. Writes no file. Skips variables that make programs load code unless named with `--allow` (repeat it for several). Options for `run` come before the command; `--` or the first word that isn't an option starts it. |
 | `authdeck env pull [<file>] [--file <file>] [--force] [--set <name>]` | Writes the set to `<file>` (default `.env`) with mode 0600. Warns first when git doesn't ignore it. `--force` replaces a file that is already there. |
 | `authdeck env push [<file>] [--file <file>] [--prune] [--set <name>]` | Sends the variables in `<file>` (default `.env`) to a member device to sign. Adds and changes; `--prune` also removes names missing from the file. Prints what was added, changed and removed once the device signed. |
+| `authdeck env connect <address> [<code>]` | This folder's sets come from a project in Groundwork from now on, in place of the repo. The page Secrets of the project shows the line. Offers to move sets of the repo there. |
+| `authdeck env disconnect` | Goes back to the repo, and offers to put the locked files into `.authdeck/`. |
 | `authdeck env merge <base> <ours> <theirs>` | The merge driver. Git runs it; you don't. |
 | `authdeck env --help` (`-h`), `authdeck env --version` (`-v`) | Usage, and the version. |
 
@@ -792,7 +844,7 @@ From BSD sysexits where one fits. `run` otherwise exits with its child's code.
 | 64 | usage | Bad arguments, or several sets here and no `--set`, or no set by that name. |
 | 65 | file refused | The set file failed its checks, or the file you gave can't be read or breaks the rules (a bad name, a bad quote, over a cap). |
 | 66 | no input | No set here, no file to read, or not a git repository. |
-| 69 | unavailable | AuthDeck Agent isn't running, or doesn't speak this command's socket version. |
+| 69 | unavailable | AuthDeck Agent isn't running, or doesn't speak this command's socket version. Or Groundwork, which carries the sets, didn't answer or said no. |
 | 70 | internal | Anything else. |
 | 73 | can't create | `pull`: the file is already there and `--force` wasn't given. |
 | 75 | no answer | No member device answered in 60 seconds, the file changed while one was answering, or too many requests just now. |

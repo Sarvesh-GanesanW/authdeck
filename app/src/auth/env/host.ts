@@ -28,6 +28,8 @@ export interface EnvLocation {
   path: string;
   repoRoot: string;
   remote: string | null;
+  /** A project in Groundwork carries the set in place of a repo; `remote` names it. */
+  carrier?: 'groundwork';
 }
 
 /**

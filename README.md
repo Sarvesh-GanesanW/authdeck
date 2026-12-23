@@ -172,7 +172,7 @@ tools/     go through the screens of the app and of AuthDeck Agent in a browser 
 
 ## Security
 
-The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits). For the computer deck, see [its threat model](docs/computer-deck.md#threat-model). For file transfer, see [its threat model](docs/file-transfer.md#threat-model).
+The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. A website can press your keys only if you put it on the list in the agent window, and [can do nothing more than that](docs/agent.md#the-promise). For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits). For the computer deck, see [its threat model](docs/computer-deck.md#threat-model). For file transfer, see [its threat model](docs/file-transfer.md#threat-model).
 
 ## Credits
 

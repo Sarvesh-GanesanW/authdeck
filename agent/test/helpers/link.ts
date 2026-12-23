@@ -130,8 +130,8 @@ export class LinkedDevice {
   }
 }
 
-async function openRaw(port: number): Promise<RawSocket> {
-  const raw = new RawSocket(port);
+async function openRaw(port: number, options?: WebSocket.ClientOptions): Promise<RawSocket> {
+  const raw = new RawSocket(port, '127.0.0.1', options);
   await raw.opened();
   return raw;
 }
@@ -142,11 +142,13 @@ async function openRaw(port: number): Promise<RawSocket> {
  */
 export interface SessionOptions {
   signIn?: boolean;
+  /** For the WebSocket itself: `origin` makes it a page of that website. */
+  ws?: WebSocket.ClientOptions;
 }
 
 /** Signs in a paired device (Noise IK). Rejects with the refusal's message when the agent says no. */
 export async function connectDevice(port: number, device: LinkKeyPair, agentKey: Uint8Array, options: SessionOptions = {}): Promise<LinkedDevice> {
-  const raw = await openRaw(port);
+  const raw = await openRaw(port, options.ws);
   const client = new SessionClient(device, agentKey, random);
   raw.send(client.hello());
   return finishSession(raw, client, options);
@@ -154,7 +156,7 @@ export async function connectDevice(port: number, device: LinkKeyPair, agentKey:
 
 /** QR pairing: IK to the key in the QR code, carrying its secret. The channel stays open. */
 export async function pairByQr(port: number, agentKey: Uint8Array, secret: string, device: LinkKeyPair, request: PairRequest, options: SessionOptions = {}): Promise<LinkedDevice> {
-  const raw = await openRaw(port);
+  const raw = await openRaw(port, options.ws);
   const client = new SessionClient(device, agentKey, random, { ...request, secret });
   raw.send(client.hello());
   return finishSession(raw, client, options);
@@ -176,10 +178,12 @@ export interface PinOptions {
   host?: string;
   /** A slow phone or network: waits this long before sending the guess. */
   guessDelayMs?: number;
+  /** For the WebSocket itself: `origin` makes it a page of that website. */
+  ws?: WebSocket.ClientOptions;
 }
 
 export async function pairByPin(port: number, pin: string, device: LinkKeyPair, request: PairRequest, options: PinOptions = {}): Promise<{ agent: AgentInfo; agentKey: Uint8Array; raw: RawSocket }> {
-  const raw = new RawSocket(port, options.host);
+  const raw = new RawSocket(port, options.host, options.ws);
   await raw.opened();
   const client = new PinPairingClient(device, pin, request, random);
   raw.send(client.start());

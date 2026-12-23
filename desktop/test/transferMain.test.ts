@@ -1,6 +1,6 @@
 /**
  * End-to-end main-process and renderer regression tests (bugs 1-4, 6-7, 9-10):
- * - IPC sender/frame and payload validation on all 15 non-transfer Agent window channels
+ * - IPC sender/frame and payload validation on all 24 non-transfer Agent window channels
  * - clipboard.writeText and void sending.* rejection handling
  * - showWindow() ready-to-show state machine (never hangs, no duplicate listeners)
  * - dialogParent() hidden/minimized/destroyed window safety + Menu.popup destroyed guard
@@ -143,6 +143,21 @@ class FakeNotification extends EventEmitter {
 
 /** A phone seen just now with an app that takes files. */
 const DEVICES_THAT_RECEIVE = [{ deviceId: 'pixel', deviceName: 'Pixel 8', form: 'phone', linkKey: 'k1', pairedAt: '2026-01-01T00:00:00.000Z', lastSeenAt: new Date().toISOString() }];
+
+const SITE = 'https://groundwork.test';
+
+/** The websites of a running agent: one is on the list, and what is asked for is written down. */
+function websiteStandIn(calls: unknown[][]) {
+  const note = (name: string) => (...args: unknown[]) => void calls.push([name, ...args]);
+  const view = () => ({
+    websites: [{ origin: SITE, browsers: [{ deviceId: 'web:1', name: 'Chrome', pairedAt: '2026-01-01T00:00:00.000Z', lastSeenAt: '2026-01-01T00:00:00.000Z' }], phoneKeys: 0 }],
+    asked: [],
+    folders: [{ number: 3, name: 'garden', path: '/code/garden' }],
+    editors: [{ id: 'code', name: 'Visual Studio Code' }, { id: 'zed', name: 'Zed' }],
+    commandKeys: [],
+  });
+  return { view, add: note('add'), remove: note('remove'), removeBrowser: note('removeBrowser'), showPin: note('showPin'), addFolder: async (folder: string) => note('addFolder')(folder), removeFolder: note('removeFolder'), setEditor: note('setEditor'), setAskFirst: note('setAskFirst') };
+}
 
 interface MainHarnessOptions {
   platform?: Platform;
@@ -332,6 +347,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
     setTerminal: [] as string[],
     setShell: [] as string[],
     startCount: 0,
+    websites: [] as unknown[][],
   };
 
   const fakeAgent: RunningAgent = {
@@ -369,6 +385,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
       return { offerId: 'o1', name: path.basename(file), size: 1 };
     },
     cancelTransfer: async () => true,
+    websites: websiteStandIn(agentCalls.websites) as RunningAgent['websites'],
     setReceiveDir: (folder) => agentCalls.setReceiveDir.push(folder),
   };
 
@@ -474,6 +491,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
     receiveDir,
     appEvents,
     ipcListeners,
+    ipcHandlers,
     windows: agentWindows,
     deckWindows,
     mainWindow,
@@ -497,7 +515,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
 }
 
 describe('main.ts IPC sender, frame, and argument validation (Bug 1)', () => {
-  it('gates all 15 non-transfer IPC channels by agent window webContents and mainFrame', async () => {
+  it('gates all 24 non-transfer IPC channels by agent window webContents and mainFrame', async () => {
     const h = await bootMain();
     try {
       const win = h.mainWindow();
@@ -525,12 +543,21 @@ describe('main.ts IPC sender, frame, and argument validation (Bug 1)', () => {
         [IPC.endAllGrants],
         [IPC.chooseCliPath, { left: 10, bottom: 20 }],
         [IPC.openSettings, { left: 10, bottom: 20 }],
+        [IPC.setWebsitesRequested, true],
+        [IPC.removeWebsite, 'https://groundwork.test'],
+        [IPC.removeBrowser, 'web:1'],
+        [IPC.showWebsitePin, 'https://groundwork.test'],
+        [IPC.addProjectFolder],
+        [IPC.removeProjectFolder, 1],
+        [IPC.chooseEditor, 1, { left: 10, bottom: 20 }],
+        [IPC.setAskFirst, 'k1', true],
       ] as const;
 
       for (const badEvent of badSenders) {
         for (const [channel, ...args] of nonTransferChannels) {
           h.ipcListeners.get(channel)!(badEvent, ...args);
         }
+        assert.equal(await h.ipcHandlers.get(IPC.addWebsite)!(badEvent, 'https://evil.test'), null);
       }
       await h.settle();
 
@@ -543,6 +570,8 @@ describe('main.ts IPC sender, frame, and argument validation (Bug 1)', () => {
       assert.deepEqual(h.openExternalCalls, []);
       assert.deepEqual(h.agentCalls.endGrant, []);
       assert.deepEqual(h.agentCalls.endAllGrants, []);
+      assert.deepEqual(h.agentCalls.websites, []);
+      assert.deepEqual(h.openDialogCalls, []);
     } finally {
       h.restoreConsole();
     }
@@ -567,12 +596,23 @@ describe('main.ts IPC sender, frame, and argument validation (Bug 1)', () => {
       for (const badBool of [null, undefined, 'true', 1, {}]) {
         h.ipcListeners.get(IPC.setPairingRequested)!(good, badBool);
         h.ipcListeners.get(IPC.setStartAtSignIn)!(good, badBool);
+        h.ipcListeners.get(IPC.setWebsitesRequested)!(good, badBool);
+        h.ipcListeners.get(IPC.setAskFirst)!(good, 'k1', badBool);
+      }
+      for (const bad of [undefined, 42, {}, 'x'.repeat(3000)]) {
+        h.ipcListeners.get(IPC.removeWebsite)!(good, bad);
+        h.ipcListeners.get(IPC.removeBrowser)!(good, bad);
+        h.ipcListeners.get(IPC.showWebsitePin)!(good, bad);
+        h.ipcListeners.get(IPC.removeProjectFolder)!(good, String(bad));
+        h.ipcListeners.get(IPC.chooseEditor)!(good, String(bad), { left: 1, bottom: 1 });
+        assert.equal(await h.ipcHandlers.get(IPC.addWebsite)!(good, bad), null);
       }
       await h.settle();
 
       assert.deepEqual(h.popupCalls, [], 'malformed anchors must not pop up menus');
       assert.deepEqual(h.messageBoxCalls, [], 'malformed deviceId must not open unpair dialog');
       assert.deepEqual(h.agentCalls.endGrant, [], 'malformed grantId must not reach agent');
+      assert.deepEqual(h.agentCalls.websites, [], 'malformed website requests must not reach agent');
       assert.deepEqual(h.loginItemSettingsCalls, [], 'non-boolean setStartAtSignIn must be ignored');
 
       // Valid anchor works.
@@ -677,6 +717,69 @@ describe('the right mouse button in the agent window', () => {
       assert.equal(h.popupCalls.length, 0);
       listener(h.fromMainFrame(), {}, { x: 1, y: 1 });
       assert.equal(h.popupCalls.length, 1);
+    } finally {
+      h.restoreConsole();
+    }
+  });
+});
+
+describe('websites in the agent window', () => {
+  it('does what its view asks for, and asks before it adds or takes away', async () => {
+    const h = await bootMain({ platform: 'windows', openDialogPaths: ['/code/lamp'] });
+    try {
+      const win = h.mainWindow();
+      win.emit('ready-to-show');
+      const from = h.fromMainFrame();
+      const send = (channel: string, ...args: unknown[]) => h.ipcListeners.get(channel)!(from, ...args);
+      send(IPC.setWebsitesRequested, true);
+      const shown = () => win.webContents.sent.at(-1)!.args[0] as ViewState;
+      assert.equal(shown().websitesRequested, true);
+      assert.deepEqual(shown().websites!.websites.map((w) => w.origin), [SITE]);
+      assert.equal(await h.ipcHandlers.get(IPC.addWebsite)!(from, 'https://work.example.com/x'), null);
+      assert.match(await h.ipcHandlers.get(IPC.addWebsite)!(from, 'work.example.com') as string, /https:/);
+      send(IPC.removeWebsite, SITE);
+      send(IPC.removeBrowser, 'web:1');
+      send(IPC.showWebsitePin, SITE);
+      send(IPC.addProjectFolder);
+      send(IPC.removeProjectFolder, 3);
+      send(IPC.setAskFirst, 'k1', true);
+      send(IPC.chooseEditor, 3, { left: 5, bottom: 6 });
+      await h.settle();
+      (h.popupCalls.at(-1)!.template.find((item) => item.label === 'Zed')!.click as () => void)();
+      await h.settle();
+      const wanted = [['add', 'https://work.example.com'], ['showPin', 'https://work.example.com'], ['remove', SITE], ['removeBrowser', 'web:1'], ['showPin', SITE], ['addFolder', '/code/lamp'], ['removeFolder', 3], ['setAskFirst', 'k1', true], ['setEditor', 3, 'zed']];
+      const sorted = (calls: unknown[][]) => calls.map((call) => JSON.stringify(call)).sort();
+      assert.deepEqual(sorted(h.agentCalls.websites), sorted(wanted));
+      assert.equal(h.messageBoxCalls.length, 3, 'asked before adding a website and before taking one and a browser away');
+      assert.ok(h.messageBoxCalls.every(({ parent }) => parent === win), 'the questions belong to the window');
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('leaves the websites when the tray opens the pairing of a phone', async () => {
+    const h = await bootMain({ platform: 'windows' });
+    try {
+      const win = h.mainWindow();
+      win.emit('ready-to-show');
+      h.ipcListeners.get(IPC.setWebsitesRequested)!(h.fromMainFrame(), true);
+      const pair = h.trayMenus.at(-1)!.find((item) => String(item.label).startsWith('Pair'))!;
+      (pair.click as () => void)();
+      const state = win.webContents.sent.at(-1)!.args[0] as ViewState;
+      assert.deepEqual([state.websitesRequested, state.pairingRequested], [false, true]);
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('gives the field for an address the menu of a text field', async () => {
+    const h = await bootMain({ platform: 'windows' });
+    try {
+      const flags = { canCut: false, canCopy: false, canPaste: true, canSelectAll: true };
+      h.mainWindow().webContents.emit('context-menu', {}, { isEditable: false, editFlags: flags, x: 1, y: 1 });
+      assert.equal(h.popupCalls.length, 0);
+      h.mainWindow().webContents.emit('context-menu', {}, { isEditable: true, editFlags: flags, x: 1, y: 1 });
+      assert.deepEqual(h.popupCalls.at(-1)!.template.map((item) => item.label), ['Cut', 'Copy', 'Paste', undefined, 'Select all']);
     } finally {
       h.restoreConsole();
     }

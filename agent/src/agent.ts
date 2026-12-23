@@ -41,10 +41,24 @@ import { createFocusReturn, type FocusReturn } from './focusReturn';
 import { currentPlatform, type HostContext } from './host';
 import { LinuxIconResolver } from './icons/linux';
 import { IconService } from './icons/service';
-import { PAIRING_WINDOW_MS, Pairing, printableName, type PairingWindow } from './pairing';
+import { PAIRING_WINDOW_MS, Pairing, allowedWebsites, printableName, type PairingWindow } from './pairing';
 import { WinHelper } from './platform/winHelper';
 import { runProcess } from './proc';
-import { DEFAULT_TRANSFER_PORT, ENV_FEATURE, FILE_TRANSFER_FEATURE, PROTOCOL_VERSION, type AgentInfo, type AgentFeature, type Platform } from './protocol';
+import { DeckAgent, type AskHere } from './deck/deckAgent';
+import { WebsiteControl } from './deck/control';
+import { SiteKeys } from './deck/siteKeys';
+import {
+  DECK_FEATURE,
+  DEFAULT_TRANSFER_PORT,
+  ENV_FEATURE,
+  FILE_TRANSFER_FEATURE,
+  PROTOCOL_VERSION,
+  SITE_KEYS_FEATURE,
+  WORK_FEATURE,
+  type AgentFeature,
+  type AgentInfo,
+  type Platform,
+} from './protocol';
 import { handleSend, type SendDeps } from './transfer/sendCommand';
 import { FileTransfers, type FileTransfersDeps } from './transfer/service';
 import type { TransferFaults } from './transfer/routes';
@@ -53,6 +67,7 @@ import { createToolLookup } from './which';
 import { VaultAuthors } from './vaultAuthors';
 import { personalVaultRoot, VaultStore } from './vaultStore';
 import { VaultWatcher } from './vaultWatcher';
+import { WorkRecipes } from './work/recipes';
 
 export const AGENT_VERSION: string = packageJson.version;
 
@@ -81,6 +96,10 @@ export interface AgentOptions {
   transferPort?: number;
   /** Tests only: faults on the transfer port (reliability tests). */
   transferFaults?: TransferFaults;
+  /** Asks at this computer before a marked key runs for a website. Without it such a key is refused. */
+  onAsk?: AskHere;
+  /** Another address for the socket of env sets. On Windows it is one per user, so tests give their own and never meet an installed agent. */
+  envSocket?: string;
 }
 
 export interface RunningAgent {
@@ -100,6 +119,8 @@ export interface RunningAgent {
   setShell: (shell: ShellPreference) => void;
   /** Saves the shared folder for team vaults (null to stop using one) and watches it. */
   setTeamFolder: (folder: string | null) => void;
+  /** The websites that may show the deck, their browsers, the project folders and the marks on keys. */
+  websites: WebsiteControl;
   /** Env sets: open grants, End now, and ending every grant on lock or sleep. Inert when env sets couldn't start. */
   env: EnvAgentControl;
   /** The bound file-transfer port, or null when file transfer is off (the log says why). */
@@ -145,10 +166,19 @@ async function startFileTransfers(deps: FileTransfersDeps, log: (line: string) =
  * Starts env sets (the registry and the local socket). On failure the agent runs without them,
  * says why in the log, and doesn't list ENV_FEATURE.
  */
-async function startEnv(home: string, options: AgentOptions, log: (line: string) => void, handleSend: SocketHandler): Promise<EnvAgent | null> {
+async function startEnv(home: string, computerName: string, options: AgentOptions, log: (line: string) => void, handleSend: SocketHandler): Promise<EnvAgent | null> {
   let env: EnvAgent;
   try {
-    env = new EnvAgent({ home, socketPath: envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent, handleSend });
+    env = new EnvAgent({
+      home,
+      socketPath: options.envSocket ?? envSocketPath(home, process.platform, currentUserName()),
+      platform: process.platform,
+      agentVersion: AGENT_VERSION,
+      log,
+      onEvent: options.onEnvEvent,
+      handleSend,
+      computerName,
+    });
     await env.start();
   } catch (err) {
     log(`Env sets are off: ${(err as Error).message}`);
@@ -224,7 +254,20 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   };
 
   let server: AgentServer | null = null;
-  const catalog = new AppCatalog(scannerFor(host), () => server?.broadcast('apps.changed', {}));
+  // agent.json as last read or written. The pairing check before every request reads this, not the
+  // file: this process's writes land here at once, other processes' through the watch below.
+  let cachedConfig = config;
+  const readConfig = () => cachedConfig;
+  const siteKeys = new SiteKeys({
+    home,
+    config: readConfig,
+    changed: () => {
+      server?.broadcast('apps.changed', {});
+      emit({ type: 'websites.changed' });
+    },
+    log,
+  });
+  const catalog = new AppCatalog(scannerFor(host), () => server?.broadcast('apps.changed', {}), () => siteKeys.entries());
   const winHelper = host.platform === 'windows' ? new WinHelper(home) : null;
   const scratchDir = path.join(home, 'run');
   removeOldRunScripts(scratchDir);
@@ -248,6 +291,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
       : runBackgroundCommand,
     log,
     focusReturn,
+    siteKeys,
   });
 
   const focusDeps = { platform: host.platform, env: host.env, hasTool: host.hasTool, apps: () => catalog.snapshot(), winHelper };
@@ -279,8 +323,8 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     subscribe: (listener) => transfers.subscribe(listener),
     now: Date.now,
   });
-  const envAgent = await startEnv(home, options, log, async (request) => handleSendRequest(request));
-  const features: AgentFeature[] = envAgent ? [ENV_FEATURE] : [];
+  const envAgent = await startEnv(home, config.name, options, log, async (request) => handleSendRequest(request));
+  const features: AgentFeature[] = [...(envAgent ? [ENV_FEATURE] as const : []), DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE];
 
   const linkKey = loadLinkKey(home);
   let shownWindow: string | null = null;
@@ -307,9 +351,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     }
   };
   // The agent never waits long for agent.json: a write that can't get the lock fails at once.
-  // agent.json as last read or written. The pairing check before every request reads this, not the
-  // file: this process's writes land here at once, other processes' through the watch below.
-  let cachedConfig = config;
+  let deck: DeckAgent | null = null;
   const notifyRevoked = (deviceIds: Iterable<string>) => {
     for (const deviceId of deviceIds) {
       envAgent?.deviceUnpaired(deviceId);
@@ -326,8 +368,13 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
       for (const deviceId of server.dropUnpaired()) revoked.add(deviceId);
     }
     notifyRevoked(revoked);
+    deck?.settingsChanged();
   };
-  const update = (change: (config: AgentConfig) => void) => (cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS));
+  const update = (change: (config: AgentConfig) => void) => {
+    cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS);
+    deck?.settingsChanged();
+    return cachedConfig;
+  };
   const pairing = new Pairing({
     load: () => loadConfig(home),
     update,
@@ -362,7 +409,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     log,
   );
   if (files) features.push(FILE_TRANSFER_FEATURE);
-  if (features.length > 0) agentInfo.features = features;
+  agentInfo.features = features;
   // Cut it off first: even if agent.json can't be written right now, it is out at once.
   const revokeDevice = (deviceId: string): boolean => {
     server?.disconnectDevice(deviceId);
@@ -372,6 +419,22 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     emit({ type: 'device.revoked', deviceId });
     return true;
   };
+  const icons = new IconService(path.join(home, 'icons'), host.platform === 'linux' ? new LinuxIconResolver(host.env, host.home) : null);
+  const work = new WorkRecipes({ home, config: readConfig, catalog, runner, dryRun: options.dryRun, log });
+  deck = new DeckAgent({ home, platform: host.platform, config: readConfig, catalog, icons, runner, work, siteKeys, ask: options.onAsk, log, emit });
+  const websites = new WebsiteControl({
+    config: readConfig,
+    update,
+    catalog,
+    commandKeys: () => deck?.commandKeys() ?? [],
+    phoneKeys: (site) => siteKeys.countOf(site),
+    openPairing: (site) => pairing.openWindow(PAIRING_WINDOW_MS, site),
+    closePairing: () => pairing.closeWindow(),
+    dropUnpaired: () => {
+      for (const deviceId of server?.dropUnpaired() ?? []) emit({ type: 'device.revoked', deviceId });
+    },
+    changed: () => emit({ type: 'websites.changed' }),
+  });
   server = new AgentServer({
     agentInfo,
     port,
@@ -380,7 +443,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     pairing,
     linkKey,
     catalog,
-    icons: new IconService(path.join(home, 'icons'), host.platform === 'linux' ? new LinuxIconResolver(host.env, host.home) : null),
+    icons,
     runner,
     focus,
     vaults,
@@ -394,6 +457,9 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     emit,
     env: envAgent ?? undefined,
     files: files ?? undefined,
+    deck,
+    websites: () => allowedWebsites(cachedConfig),
+    onWebsiteRefused: (origin) => websites.refused(origin),
   });
   let boundPort: number;
   try {
@@ -468,6 +534,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
       });
       vaultWatcher.start();
     },
+    websites,
     env: envAgent ?? ENV_OFF,
     transferPort: files?.port ?? null,
     offerToDevice: (deviceId, path) => {

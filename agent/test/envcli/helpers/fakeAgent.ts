@@ -26,6 +26,8 @@ export class FakeAgent {
   readonly requests: EnvSocketRequest[] = [];
   /** Requests whose connection the command closed before the agent answered. */
   readonly cancelled: string[] = [];
+  /** What the command hears when it asks where the folder's sets are: in its repo, unless a test says so. Not among `requests`. */
+  where: Answer = (c) => c.send({ ok: true, result: { groundwork: null, stale: null } });
   answer: Answer = (c) => c.send({ ok: false, error: { code: 'failed', detail: 'No answer scripted.' } });
   private constructor(
     readonly home: string,
@@ -57,7 +59,8 @@ export class FakeAgent {
       const end = buffered.indexOf('\n');
       if (end < 0 || request) return;
       request = JSON.parse(buffered.slice(0, end)) as EnvSocketRequest;
-      this.requests.push(request);
+      const { method } = request;
+      if (method !== 'where') this.requests.push(request);
       const id = request.id;
       const connection: FakeConnection = {
         request,
@@ -71,7 +74,7 @@ export class FakeAgent {
         },
         end: () => socket.end(),
       };
-      void this.answer(connection);
+      void (method === 'where' ? this.where : this.answer)(connection);
     });
   }
 

@@ -17,7 +17,7 @@
  *   A text frame from the app is a protocol 1 client: it gets `unauthorized` saying to update and
  *   pair again. A text frame after the handshake is refused and closes the connection.
  *
- * Env sets (0.4) extend protocol 2 without changing it; see the section at the end.
+ * Env sets (0.4), file transfer (0.5) and websites (0.6) extend protocol 2 without changing it; see the sections at the end.
  */
 import type { EnvFileProblem, EnvJoinRequestFile, EnvPlainValue, EnvSealedValues } from './envcore/types';
 
@@ -462,6 +462,8 @@ export type ErrorCode =
   | 'timeout' // background command ran out of time
   | 'rate_limited' // too many calls of this kind from this device; wait and retry
   | 'conflict' // env sets: the file changed since the device read it; read it again and redo the change
+  | 'not_allowed' // websites: a website may press keys that exist, and nothing else
+  | 'refused' // websites: the key asks on the computer first, and nobody there said yes
   | 'failed'; // anything else
 
 export interface ProtocolError {
@@ -523,7 +525,7 @@ export type ServerMessage = Response | EventMessage;
 export const ENV_FEATURE = 'env-sets';
 /** File transfer (docs/file-transfer.md): the file.* methods and events at the end of this file. */
 export const FILE_TRANSFER_FEATURE = 'file-transfer';
-export type AgentFeature = typeof ENV_FEATURE | typeof FILE_TRANSFER_FEATURE;
+export type AgentFeature = typeof ENV_FEATURE | typeof FILE_TRANSFER_FEATURE | typeof DECK_FEATURE | typeof WORK_FEATURE | typeof SITE_KEYS_FEATURE;
 
 /** How long a computer's request waits for a member device to answer; then the CLI exits 75. */
 export const ENV_REQUEST_TTL_MS = 60 * 1000;
@@ -560,6 +562,8 @@ export interface EnvSetSummary {
   /** The agent's own check of the file failed, with the commit that brought the line in when git knows it. */
   problem: { problem: EnvFileProblem; commit: string | null } | null;
   lastReleaseAt: number | null;
+  /** 0.6: a project in Groundwork carries this set in place of a git repo. Then `remote` names that project, and there are no commits. */
+  carrier?: 'groundwork';
 }
 
 /** An open "Allow for 15 minutes". It lives only in the agent's memory. */
@@ -874,4 +878,183 @@ export type FileEventName = keyof FileEvents;
 export interface FileEventMessage<E extends FileEventName = FileEventName> {
   event: E;
   data: FileEvents[E];
+}
+
+// ---------------------------------------------------------------------------
+// The deck on a website (0.6, docs/agent.md "Websites")
+//
+// An extension of protocol 2, like env sets: an agent that has it lists DECK_FEATURE and
+// WORK_FEATURE, apps before 0.6 never call these methods, and events go only to sessions that
+// asked for them (deck.list, deck.share) or that belong to a website.
+//
+// A website the person at the computer allowed pairs by the PIN and gets the scope `press`: it
+// may call WEBSITE_METHODS and nothing else, whatever it sends. It never sees what a key does, only
+// its name, sign, colour and last run. The keys come from the person's own phone or tablet,
+// or from the computer deck (deck.share), which has every right a paired device had before; the computer keeps them only
+// while a website is allowed.
+// ---------------------------------------------------------------------------
+
+/** In AgentInfo.features: this agent keeps shared keys and shows them to allowed websites. */
+export const DECK_FEATURE = 'deck';
+/** In AgentInfo.features: this agent has the fixed recipes Start work and Wrap up. */
+export const WORK_FEATURE = 'start-work';
+/** In AgentInfo.features: a website may offer keys of its own to the phone (deck.offer). */
+export const SITE_KEYS_FEATURE = 'site-keys';
+
+/** What a paired device may do. A website is always `press`; every other device is `full`. */
+export type DeviceScope = 'full' | 'press';
+
+/** The sign on a key: one of the app's own drawings by name, the icon of an app, or none. */
+export type SharedIcon = { kind: 'glyph'; name: string } | { kind: 'app'; appId: string } | { kind: 'none' };
+
+/** A key as a phone or tablet shares it. A key that shows a two-factor code is never shared. */
+export interface SharedKey {
+  id: string;
+  label: string;
+  icon: SharedIcon;
+  /** The name of a tone, not a colour value: "alpha", "mod", "a", "b" or "c". */
+  color: string;
+  action: Action;
+  /** The person wants the computer to ask before a website may press this key. */
+  ask?: boolean;
+}
+
+export interface SharedPage {
+  id: string;
+  name: string;
+  /** Default folder for commands on this page. */
+  cwd?: string;
+  /** In order; null is an empty place, or a key that is not shared. */
+  slots: (SharedKey | null)[];
+}
+
+/** The last time a key was pressed through deck.press since the agent started. */
+export interface DeckRun {
+  state: 'running' | 'ok' | 'failed';
+  at: number;
+  /** Not set while it runs. */
+  durationMs?: number;
+  /** Commands that run in the background only. */
+  exitCode?: number;
+}
+
+/** A key as a website sees it: nothing in here says what it does beyond its own name. */
+export interface DeckKeyView {
+  /** Made by the agent; the same key keeps it. */
+  id: string;
+  label: string;
+  /** `app`: ask deck.icons for the picture. The app itself is not named. */
+  icon: { kind: 'glyph'; name: string } | { kind: 'app' } | { kind: 'none' };
+  color: string;
+  /** The computer asks its person before a website's press runs. */
+  asks: boolean;
+  last: DeckRun | null;
+}
+
+export interface DeckPageView {
+  id: string;
+  name: string;
+  /** The device whose page this is, by its pairing name. */
+  from: string;
+  slots: (DeckKeyView | null)[];
+}
+
+/** What a pressed key gave back: a background command's exit code and its last 8000 characters. */
+export interface DeckPressResult {
+  durationMs: number;
+  exitCode?: number;
+  output?: string;
+}
+
+/** A project folder from the computer's own list. Its path stays on the computer. */
+export interface WorkFolder {
+  /** Never used again for another folder. */
+  number: number;
+  name: string;
+  /** The editor Start work opens, or null when none is installed. */
+  editor: string | null;
+}
+
+/** What was done on a branch since Start work. */
+export interface WorkSummary {
+  branch: string;
+  /** Newest first, at most 50. */
+  commits: { hash: string; at: number; subject: string }[];
+  /** All of them. */
+  total: number;
+  files: number;
+  added: number;
+  removed: number;
+  /** Files changed and not committed, when the folder is on this branch. */
+  uncommitted: number;
+  /** When Start work was pressed for it; null when it never was. */
+  startedAt: number | null;
+}
+
+/** A branch name Start work takes: letters, numbers, "-" and "/" only, no part empty or starting with "-". */
+export const WORK_BRANCH = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9-]*)*$/;
+export const MAX_WORK_BRANCH = 100;
+
+/** Something a website can do for its person, offered to the phone as an entry in its list of apps. */
+export interface SiteKey {
+  /** The website's own name for it: letters, numbers, "-" and "_", at most 40. */
+  id: string;
+  label: string;
+}
+
+export interface DeckMethods {
+  /**
+   * A phone or tablet hands over its pages (all of them, replacing its earlier ones), or null to
+   * ask only. `wanted` is false while no website is allowed; then nothing is kept.
+   */
+  'deck.share': { params: { pages: SharedPage[] | null }; result: { wanted: boolean } };
+  'deck.list': { params: Record<string, never>; result: { pages: DeckPageView[] } };
+  /** Pictures for keys whose icon is `app`, at most 48 at once; null when there is none. */
+  'deck.icons': { params: { keys: string[] }; result: { icons: Record<string, AppIcon | null> } };
+  /** Presses a key that exists. Only its id counts; anything else in the request is ignored. */
+  'deck.press': { params: { key: string }; result: DeckPressResult };
+  /**
+   * A website puts keys of its own on the phone (all of them, replacing its earlier ones), or takes
+   * them away with `keys: null`. When one is pressed the agent posts `{ key }` to `path` on that same
+   * website with `token`, and opens a page of that website if the answer names one. Without `token`
+   * the one from before is used; `kept` is false when there is none.
+   */
+  'deck.offer': { params: { name: string; path: string; token?: string; keys: SiteKey[] } | { keys: null }; result: { kept: boolean } };
+  'work.folders': { params: Record<string, never>; result: { folders: WorkFolder[] } };
+  /** Makes the branch (or goes back to it) in that folder and opens the editor there. */
+  'work.start': { params: { folder: number; branch: string }; result: { branch: string; created: boolean; editor: string | null } };
+  /** Reads what was done; changes nothing. A website may ask only about branches Start work was pressed for. */
+  'work.wrap': { params: { folder: number; branch: string }; result: WorkSummary };
+}
+
+export type DeckMethod = keyof DeckMethods;
+
+export interface DeckRequest<M extends DeckMethod = DeckMethod> {
+  id: string;
+  method: M;
+  params: DeckMethods[M]['params'];
+}
+
+export type DeckResponse<M extends DeckMethod = DeckMethod> =
+  | { id: string; ok: true; result: DeckMethods[M]['result'] }
+  | { id: string; ok: false; error: ProtocolError };
+
+/** Everything a website may ask for. The agent refuses the rest with `not_allowed`. */
+export const WEBSITE_METHODS = ['ping', 'deck.list', 'deck.icons', 'deck.press', 'deck.offer', 'work.folders', 'work.start', 'work.wrap'] as const satisfies readonly (Method | DeckMethod)[];
+export type WebsiteMethod = (typeof WEBSITE_METHODS)[number];
+
+export interface DeckEvents {
+  /** The keys or the project folders changed: read them again. */
+  'deck.changed': Record<string, never>;
+  /** A key started, or its run ended. */
+  'deck.state': { key: string; last: DeckRun };
+  /** To devices that called deck.share: a website is allowed now, so share the keys, or none is anymore. */
+  'deck.wanted': { wanted: boolean };
+}
+
+export type DeckEventName = keyof DeckEvents;
+
+export interface DeckEventMessage<E extends DeckEventName = DeckEventName> {
+  event: E;
+  data: DeckEvents[E];
 }

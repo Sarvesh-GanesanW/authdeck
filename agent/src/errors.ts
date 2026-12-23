@@ -25,6 +25,28 @@ export class AgentError extends Error {
   }
 }
 
+/**
+ * An error whose words are safe to show on a website: the agent's own fixed sentences, which never
+ * quote a path, a command or an app of this computer.
+ */
+export class PlainError extends AgentError {}
+
+/** What a website reads when a key failed. The full reason is in the agent's own list. */
+const WEBSITE_WORDS: Partial<Record<ErrorCode, string>> = {
+  not_found: 'Something this key needs is not on the computer anymore.',
+  permission: 'The computer does not allow this key yet.',
+  missing_tool: 'A program this key needs is not installed on the computer.',
+  unsupported: 'This computer cannot do what the key asks for.',
+  timeout: 'This took too long and was stopped.',
+};
+
+/** The error as a website may read it: a command or a path in the real one stays on the computer. */
+export function toWebsiteError(err: unknown): ProtocolError {
+  if (err instanceof PlainError) return err.toProtocol();
+  const code = err instanceof AgentError ? err.code : 'failed';
+  return { code, message: WEBSITE_WORDS[code] ?? 'This did not work on the computer.', hint: 'AuthDeck Agent on the computer shows the reason under Activity.' };
+}
+
 export function badRequest(message: string): AgentError {
   return new AgentError('bad_request', message);
 }
