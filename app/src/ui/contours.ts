@@ -59,15 +59,32 @@ export function hatching(outer: Point[], inner: Point[]): string {
   }).join('');
 }
 
-/** A sign on its hill: the box of the drawing, the rings from the outside in, and where the 24 x 24 sign stands. */
-export const SIGN_BOX = { w: 120, h: 96 };
+/** The part of the plane a drawing shows. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const viewBox = (box: Box): string => `${box.x} ${box.y} ${box.w} ${box.h}`;
+
+/** How high a drawing is that is `width` wide. */
+export const heightOf = (box: Box, width: number): number => Math.round((width * box.h) / box.w);
+
+/**
+ * A sign on its hill: the box of the drawing, the rings from the outside in, and where the 24 x 24
+ * sign stands. The box holds the widest hill any name gives, with air around it.
+ */
+export const SIGN_BOX: Box = { x: -10, y: -13, w: 140, h: 120 };
 export const signHill = (name: string): Point[][] => hill(name, [54, 43.5, 33.5, 24], 60, 47, 0.6, -1);
 export const SIGN_AT = { x: 49.5, y: 31.8 };
 
 /** A piece of land with two hills and a marked way across it. */
 export const LARGE_HILL = hill('large', [78, 60, 43, 27], 70, 56, 1, 0);
 export const LITTLE_HILL = hill('little', [40, 27], 156, 84, 3, -2.5);
-export const LAND_BOX = '-6 -6 212 127';
+/** Both hills and the way with air around them: what is outside of it is cut off. */
+export const LAND_BOX: Box = { x: -16, y: -26, w: 227, h: 160 };
 export const WAY = 'M14 104C30 92 34 84 52 88S92 104 112 92 132 62 118 48 86 44 76 48';
 export const LOST_WAY = 'M14 104C30 92 34 84 52 88S92 104 112 92';
 export const FLAG_POLE = 'M76 48V22';
@@ -78,4 +95,4 @@ export const MARK_PATHS = [
   'M318.9 38.72L419.2 310.96A127.91 127.91 0 0 0 407.84 540.14L273.67 904.3L0 904.3Z',
   'M333.16 0L606.84 0L940 904.3L666.33 904.3L532.16 540.14A127.91 127.91 0 0 0 444.78 302.95Z',
 ];
-export const MARK_BOX = { x: 0, y: 0, w: 940, h: 904.3 };
+export const MARK_BOX: Box = { x: 0, y: 0, w: 940, h: 904.3 };

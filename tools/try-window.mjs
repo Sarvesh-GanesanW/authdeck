@@ -491,6 +491,32 @@ async function behaviour(page, look, all) {
   }, all['paired, activity']);
   expect(scrolled.was > 0 && scrolled.now === scrolled.was, where, look, `the activity list jumps: ${JSON.stringify(scrolled)}`);
 
+  // Files on their way bring new states all the time: a button that is held down still does its work.
+  await show(page, all['files, every state']);
+  const cancel = page.locator('[data-focus-key="cancel-t20"]');
+  const again = () => page.evaluate((value) => window.__push(value), all['files, every state']);
+  const at = await cancel.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await again();
+  await page.mouse.up();
+  expect(JSON.stringify(await calls()) === '["cancelTransfer"]', where, look, `a click while a new state arrives asks for ${JSON.stringify(await calls())}`);
+  await page.evaluate(() => (window.__calls.length = 0));
+  await cancel.focus();
+  await page.keyboard.down(' ');
+  await again();
+  await page.keyboard.up(' ');
+  expect(JSON.stringify(await calls()) === '["cancelTransfer"]', where, look, `the space bar while a new state arrives asks for ${JSON.stringify(await calls())}`);
+  await page.mouse.down();
+  await page.evaluate((value) => window.__push(value), all['paired, nothing run yet']);
+  await page.mouse.up();
+  await page.getByText('Nothing yet. Press a key').waitFor();
+
+  // The key words as the app shows them: two lines of three with a wide space.
+  await show(page, all.pairing);
+  const keyWords = await page.locator('.key-words strong').evaluateAll((all) => all.map((e) => ({ text: e.textContent, width: e.getBoundingClientRect().width, lines: e.getClientRects().length })));
+  expect(JSON.stringify(keyWords.map((k) => k.text)) === JSON.stringify([KEY_WORDS.slice(0, 3).join('   '), KEY_WORDS.slice(3).join('   ')]), where, look, `the key words read ${JSON.stringify(keyWords)}`);
+
   const violations = await page.evaluate(() => window.__violations);
   expect(violations.length === 0, where, look, `the content security policy stopped: ${violations.join(', ')}`);
 }

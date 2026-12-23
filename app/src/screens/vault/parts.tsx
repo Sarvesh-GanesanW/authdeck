@@ -224,7 +224,7 @@ export function HeaderAddButton({ label, icon, onPress, compact }: { label: stri
 export function EmptyNote({ icon, title, children }: { icon: GlyphName; title: string; children?: ReactNode }) {
   return (
     <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24, paddingHorizontal: 12 }}>
-      <Sign name={icon} size={104} />
+      <Sign name={icon} size={120} />
       <Text variant="subhead" center>
         {title}
       </Text>

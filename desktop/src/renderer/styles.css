@@ -209,7 +209,7 @@ svg { display: block; flex-shrink: 0; }
 /* The double frame of a printed map: a line of ink, a strip of card and a second fine line. */
 .frame { flex-shrink: 0; margin: 5px; border: 1px solid var(--pen); border-radius: 3px; box-shadow: 0 0 0 4px var(--card), 0 0 0 5px var(--pen); }
 .qr { width: 236px; height: 236px; padding: 13px; background: var(--qr-paper); border-radius: 2px; }
-.qr svg { width: 210px; height: 210px; fill: var(--qr-ink); }
+.qr svg:not(.art) { width: 210px; height: 210px; fill: var(--qr-ink); }
 .qr.closed { display: flex; align-items: center; justify-content: center; background: var(--card); }
 .pair-text { flex: 1; min-width: 0; max-width: 380px; display: flex; flex-direction: column; gap: 9px; }
 .pair-text h2 { font-size: 23px; line-height: 1.2; letter-spacing: -.018em; }
@@ -250,7 +250,7 @@ svg { display: block; flex-shrink: 0; }
 }
 .pair-text > .key-words { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; font-size: 12.5px; }
 .key-words-label { color: var(--ink3); }
-.key-words strong { font: 500 13px/1.5 'Geist Mono', monospace; font-variant-ligatures: none; color: var(--ink); }
+.key-words strong { font: 500 13px/1.5 'Geist Mono', monospace; font-variant-ligatures: none; color: var(--ink); white-space: pre-wrap; }
 .key-words-note { color: var(--ink3); margin-top: 2px; }
 
 /* Paired: banners, then devices and what they ran, side by side. */
