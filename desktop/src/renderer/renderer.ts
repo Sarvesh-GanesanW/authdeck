@@ -7,6 +7,7 @@ import { icon, landDrawing, logo, shape, signDrawing } from './art';
 import { button, dot, h, key, pinDigits, textField, type Child } from './dom';
 import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, timeLeft, type OutcomeView, type Tone } from './format';
 import type { IconName } from './icons';
+import { closeLicences, licencesPage, openLicences, showsLicences } from './licences';
 import { websiteClock, websitesView } from './websites';
 
 declare global {
@@ -28,7 +29,7 @@ function renderHeader(state: ViewState): void {
   chip.className = `status ${status.tone}`;
   chip.setAttribute('title', status.text);
   document.getElementById('status-text')!.textContent = status.text;
-  const leaves = showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0);
+  const leaves = showsLicences() || showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0);
   document.getElementById('back-slot')!.hidden = !leaves;
   // One way at a time: the button stands where Done stands in a view that is left with it.
   document.getElementById('websites')!.hidden = state.agent.state !== 'running' || leaves;
@@ -371,6 +372,8 @@ function noticeView(title: string, body: string, retry: boolean): Child[] {
 }
 
 function mainView(state: ViewState): Child[] {
+  const licences = licencesPage();
+  if (licences) return [licences];
   const { agent } = state;
   switch (agent.state) {
     case 'starting':
@@ -426,6 +429,7 @@ function footer(state: ViewState): Child[] {
   }
   if (state.cliPath && state.agent.state === 'running') children.push(cliPathControl(state.cliPath));
   children.push(h('span', { class: 'note', attrs: { title: `Version ${state.version}` } }, [h('span', { class: 'version-word' }, ['Version ']), state.version]));
+  children.push(button(['Licences'], { class: 'small ghost', focusKey: 'licences', onClick: () => openLicences(api, drawNow) }));
   return children;
 }
 
@@ -504,6 +508,12 @@ let held = false;
 /** Something new came in while a button was held down. */
 let behind = false;
 
+/** For what a button does inside the window itself: the click is here, so nothing is left to wait for. */
+function drawNow(): void {
+  held = false;
+  render();
+}
+
 function watchPresses(): void {
   const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button') != null;
   const release = () => {
@@ -529,7 +539,9 @@ function render(): void {
   const places = scrollPlaces();
   document.getElementById('app')!.dataset.platform = latest.platform;
   renderHeader(latest);
-  document.getElementById('view')!.replaceChildren(...mainView(latest));
+  const view = document.getElementById('view')!;
+  // The licences stay as they are: drawn again they would lose where a reader is.
+  if (licencesPage()?.parentElement !== view) view.replaceChildren(...mainView(latest));
   document.getElementById('footer')!.replaceChildren(...footer(latest));
   for (const element of document.querySelectorAll<HTMLElement>('[data-scroll]')) element.scrollTop = places.get(element.dataset.scroll!) ?? 0;
   if (!focused) return;
@@ -539,7 +551,14 @@ function render(): void {
 }
 
 document.getElementById('logo')!.append(logo(22));
-document.getElementById('back')!.addEventListener('click', () => (latest && showsWebsites(latest) ? api.setWebsitesRequested(false) : api.setPairingRequested(false)));
+document.getElementById('back')!.addEventListener('click', () => {
+  if (showsLicences()) {
+    closeLicences();
+    drawNow();
+    document.querySelector<HTMLElement>('[data-focus-key="licences"]')?.focus();
+  } else if (latest && showsWebsites(latest)) api.setWebsitesRequested(false);
+  else api.setPairingRequested(false);
+});
 document.getElementById('websites')!.addEventListener('click', () => api.setWebsitesRequested(true));
 document.getElementById('settings')!.append(icon('settings'));
 document.getElementById('settings')!.addEventListener('click', (event) => {

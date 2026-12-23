@@ -17,6 +17,7 @@ import { DeckRouting } from './deckRouting';
 import { PairingSync, type PairingControl } from './pairingSync';
 import { settingsMenuItems } from './settingsMenu';
 import { diskFiles, FileSending, type SendingUi } from './fileSending';
+import { licencesPath, readLicences } from './licences';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden, WINDOWS_APP_ID } from './startAtSignIn';
 import { Throttle } from './throttle';
@@ -703,6 +704,7 @@ function registerWebsiteIpc(): void {
     websitesRequested = requested;
     publishState();
   });
+  ipcMain.handle(IPC.licences, (event) => (isFromAgentWindow(event) ? readLicences(licencesPath(app.isPackaged, process.resourcesPath, __dirname)) : null));
   ipcMain.handle(IPC.addWebsite, (event, address: unknown) => (isFromAgentWindow(event) && isShortText(address) ? websites.add(address) : null));
   onAgentWindow(IPC.removeWebsite, (origin) => {
     if (isShortText(origin)) void websites.remove(origin);

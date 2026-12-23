@@ -375,6 +375,12 @@ input.address[aria-invalid='true'] { border-color: var(--red); }
   .sites-list { border-bottom: 0; border-right: 1px solid var(--line2); }
 }
 
+/* Licences: one long text to read and copy from, in lines that aren't too wide. */
+.licences { flex: 1; min-height: 0; overflow-y: auto; padding: 13px 20px 24px; background: var(--card); user-select: text; -webkit-user-select: text; }
+.licences > * { max-width: 640px; }
+.licences h3 { margin: 24px 0 0; font-size: 13px; font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
+.licences p { margin-top: 8px; font-size: 12.5px; color: var(--ink2); white-space: pre-line; overflow-wrap: anywhere; }
+
 /* File transfers: a thin line in sand while one is under way. */
 .what-title.transfer { display: flex; align-items: center; gap: 6px; }
 .what-title.transfer span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

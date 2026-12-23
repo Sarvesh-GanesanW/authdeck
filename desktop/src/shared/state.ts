@@ -212,6 +212,8 @@ export interface DesktopApi {
   removeProjectFolder(number: number): void;
   chooseEditor(number: number, anchor: AnchorRect): void;
   setAskFirst(keyId: string, asks: boolean): void;
+  /** The text of the licences, or null when it can't be read. */
+  readLicences(): Promise<string | null>;
 }
 
 export const IPC = {
@@ -245,6 +247,7 @@ export const IPC = {
   removeProjectFolder: 'authdeck:remove-project-folder',
   chooseEditor: 'authdeck:choose-editor',
   setAskFirst: 'authdeck:set-ask-first',
+  licences: 'authdeck:licences',
 } as const;
 
 /** The computer deck pairs as form 'computer', and nothing else does. */

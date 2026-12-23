@@ -2,7 +2,8 @@
 // made-up states, one for everything it can show, in light and in dark and in three window sizes.
 // On each it looks for: words cut off or outside the window, things lying on each other, words and
 // signs too pale, things too small to press, fonts that did not load and errors. Then it presses
-// every button of every state and reads what the window asked the main process to do.
+// every button of every state and reads what the window asked the main process to do. The page of
+// licences is one of the states, with the text the build ships.
 //
 //   node tools/try-window.mjs                    everything (builds the window first)
 //   node tools/try-window.mjs --only pairing     states whose name has this in it
@@ -283,7 +284,7 @@ function preloadNames() {
 }
 
 /** Runs in the page before the window's script. */
-function standIn(names) {
+function standIn({ names, licences }) {
   window.__calls = [];
   window.__violations = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
@@ -292,7 +293,8 @@ function standIn(names) {
       name,
       name === 'onState' ? (listener) => (window.__push = listener) : (...args) => {
             window.__calls.push([name, ...args]);
-            // The one question with an answer: what is wrong with the address, or nothing.
+            // The questions with an answer: what is wrong with the address (or nothing), and the licences.
+            if (name === 'readLicences') return Promise.resolve(window.__unreadable ? null : licences);
             return name === 'addWebsite' ? Promise.resolve(window.__wrong ?? null) : undefined;
           },
     ]),
@@ -314,7 +316,7 @@ async function open(browser, size, scheme, bypassCSP) {
     problem('the window', look, `asks another computer: ${url.origin}`);
     return route.abort();
   });
-  await page.addInitScript(standIn, preloadNames());
+  await page.addInitScript(standIn, { names: preloadNames(), licences: fs.readFileSync(path.join(desktopDir, 'THIRD-PARTY-LICENCES.txt'), 'utf8') });
   return { context, page, look };
 }
 
@@ -330,10 +332,12 @@ async function show(page, state) {
 
 async function lookAt(page, name, look, state) {
   await show(page, state);
+  if (name === LICENCES) await openLicences(page);
   if (state.platform === 'windows') await page.addStyleTag({ content: `.app .titlebar{padding-right:${WINDOW_BUTTONS}px!important}` });
   const found = new Set();
   const cut = (MAY_CUT[name] ?? []).map(String);
-  for (let part = 0; part < 10; part++) {
+  // The page of licences is very long: its first screens stand for all of it.
+  for (let part = 0; part < (name === LICENCES ? 3 : 10); part++) {
     const { problems: seen, more } = await page.evaluate(audit, { first: part === 0, cut, press: PRESS });
     for (const text of seen) found.add(text);
     looks++;
@@ -366,6 +370,52 @@ async function lookAt(page, name, look, state) {
   if (!name.includes('again')) expect(facts.hidden === 0, name, look, `the pairing view needs ${facts.hidden} px of scrolling`);
 }
 
+// The page of licences
+
+const LICENCES = 'licences';
+
+async function openLicences(page) {
+  await page.locator('[data-focus-key="licences"]').click();
+  await page.locator('.licences h3').first().waitFor();
+}
+
+/** It opens, says who made what, stays where it was read to while states come, and Done leaves it. */
+async function licencesBehaviour(page, look, all) {
+  const where = 'licences';
+  await show(page, all['paired, activity']);
+  await openLicences(page);
+  expect(await page.getByRole('region', { name: 'Licences' }).isVisible(), where, look, 'the page is not named for screen readers');
+  expect((await page.getByRole('heading', { name: 'What is included' }).count()) === 1, where, look, 'the list of what is included has no heading');
+  expect(await page.evaluate(() => document.activeElement?.classList.contains('licences')), where, look, 'the keyboard does not reach the page');
+  expect(await page.getByRole('button', { name: 'Done' }).isVisible(), where, look, 'there is no way back');
+  const top = () => page.locator('.licences').evaluate((e) => e.scrollTop);
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelector('.licences').scrollTop > 0);
+  // The keyboard scrolls smoothly: wait for it to come to rest.
+  await page.waitForFunction(() => new Promise((done) => {
+    const e = document.querySelector('.licences');
+    const was = e.scrollTop;
+    setTimeout(() => done(e.scrollTop === was), 200);
+  }));
+  await page.locator('.licences').evaluate((e) => (e.scrollTop = 900));
+  await page.evaluate((value) => window.__push(value), all['files, every state']);
+  expect((await top()) === 900, where, look, `a new state moves the page to ${await top()}`);
+  await page.getByRole('button', { name: 'Done' }).click();
+  expect((await page.locator('.licences').count()) === 0, where, look, 'Done does not leave the page');
+  expect(await page.evaluate(() => document.activeElement?.dataset.focusKey === 'licences'), where, look, 'the focus does not go back to the button');
+  await openLicences(page);
+  expect((await top()) === 0, where, look, 'the page opens in the middle');
+  // It can be read when the agent did not start, too.
+  await show(page, all.failed);
+  await openLicences(page);
+  expect((await page.locator('.licences h3').count()) > 10, where, look, 'there is no text when AuthDeck did not start');
+  await show(page, all['paired, activity']);
+  await page.evaluate(() => (window.__unreadable = true));
+  await page.locator('[data-focus-key="licences"]').click();
+  await page.getByText('This page could not be read.').waitFor();
+  steps++;
+}
+
 // Pressing
 
 /** What pressing the button with this key must ask for, given the state. */
@@ -378,6 +428,7 @@ function askedBy(focusKey, state) {
   if (focusKey === 'cli-path') return ['chooseCliPath', 'anchor'];
   if (focusKey === 'open-settings') return ['openAccessibilitySettings'];
   if (focusKey === 'retry') return ['retryStart'];
+  if (focusKey === 'licences') return ['readLicences'];
   if (focusKey === 'end-all-grants') return ['endAllGrants'];
   if (focusKey === 'open-deck') return ['openDeck'];
   if (focusKey === 'reset-deck') return ['resetDeck'];
@@ -635,7 +686,8 @@ async function main() {
       await context.close();
       return;
     }
-    const wanted = Object.entries(all).filter(([name]) => !only || name.includes(only));
+    // The licences over what was on the window when they were asked for.
+    const wanted = Object.entries({ ...all, [LICENCES]: all['paired, activity'] }).filter(([name]) => !only || name.includes(only));
     if (wanted.length === 0) throw new Error(`No state has "${only}" in its name`);
     for (const size of SIZES) {
       for (const scheme of SCHEMES) {
@@ -655,7 +707,8 @@ async function main() {
         const pressed = await pressAll(page, look, all);
         // Made afresh: on a busy computer the looks before took minutes, and the times in it run on.
         await behaviour(page, look, states(Date.now()));
-        const kinds = ['copy', 'new-pin', 'pair-another', 'start-at-sign-in', 'runner', 'cli-path', 'open-settings', 'retry', 'end-all-grants', 'back', 'end-grant', 'unpair', 'open-deck', 'reset-deck', 'send-files', 'settings', 'cancel', 'show', 'websites', 'site-add', 'site-allow', 'site-pin', 'site-remove', 'browser-remove', 'folder-add', 'folder-remove', 'folder-editor', 'ask'];
+        await licencesBehaviour(page, look, states(Date.now()));
+        const kinds = ['copy', 'new-pin', 'pair-another', 'start-at-sign-in', 'runner', 'cli-path', 'open-settings', 'retry', 'end-all-grants', 'back', 'end-grant', 'unpair', 'open-deck', 'reset-deck', 'send-files', 'settings', 'cancel', 'show', 'websites', 'site-add', 'site-allow', 'site-pin', 'site-remove', 'browser-remove', 'folder-add', 'folder-remove', 'folder-editor', 'ask', 'licences'];
         const never = kinds.filter((kind) => !pressed.has(kind));
         expect(never.length === 0, 'the window', look, `no state has the button ${never.join(', ')}`);
         console.log(`${problems.size === before ? 'ok ' : 'BAD'} ${look}: every button and what moves`);

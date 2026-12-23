@@ -38,6 +38,7 @@ const api: DesktopApi = {
   removeProjectFolder: (number) => ipcRenderer.send(IPC.removeProjectFolder, number),
   chooseEditor: (number, anchor) => ipcRenderer.send(IPC.chooseEditor, number, anchor),
   setAskFirst: (keyId, asks) => ipcRenderer.send(IPC.setAskFirst, keyId, asks),
+  readLicences: () => ipcRenderer.invoke(IPC.licences) as Promise<string | null>,
 };
 
 contextBridge.exposeInMainWorld('authdeck', api);
