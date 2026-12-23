@@ -7,6 +7,8 @@
 import { type ComponentRef, type RefObject, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { webProps } from './keyboard';
+
 /**
  * False while `active` has been true for less than `ms`; true after. Starts over each time
  * `active` turns on, and each time `phase` changes while it is on (a new set of answers).
@@ -40,5 +42,6 @@ export function useNeutralFocus(active: boolean, phase = ''): RefObject<Componen
 const NEUTRAL_FOCUS_STYLE = { position: 'absolute', width: 1, height: 1, opacity: 0 } as const;
 
 export function NeutralFocusTarget({ target, label }: { target: RefObject<ComponentRef<typeof View> | null>; label: string }) {
-  return <View ref={target} focusable={Platform.OS === 'web'} accessibilityLabel={label} style={NEUTRAL_FOCUS_STYLE} />;
+  // Tab leaves it and doesn't come back to it: there would be nothing to see there.
+  return <View ref={target} {...webProps({ tabIndex: -1 })} accessibilityLabel={label} style={NEUTRAL_FOCUS_STYLE} />;
 }

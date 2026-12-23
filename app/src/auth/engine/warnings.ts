@@ -4,6 +4,7 @@
  * from, stopped join attempts, changes waiting on a device, old keys that won't open, no recovery
  * phrase. Pure.
  */
+import { TAP } from '../../platform/deviceNoun';
 import type { VaultWarning } from '../contract';
 import type { BeaconCheck, BeaconProblem } from '../../vault/beacon';
 import type { EntryKind } from '../../vault/entry';
@@ -75,7 +76,7 @@ const FRESH_KEY_BY_ADMIN = `${FRESH_KEY_CAUSE} Adding or changing accounts is pa
  * A solo vault has no admin device: only its recovery phrase changes the key (engine
  * settleOwnChanges skips makeFreshKey for solo), through a new phrase or a restore.
  */
-const FRESH_KEY_SOLO = `${FRESH_KEY_CAUSE} Adding or changing accounts is paused until the vault has a fresh key, and in a vault kept on one device only the recovery phrase can make one: tap "Make a new phrase" under Backup on the vault screen and type your current words. Codes still work.`;
+const FRESH_KEY_SOLO = `${FRESH_KEY_CAUSE} Adding or changing accounts is paused until the vault has a fresh key, and in a vault kept on one device only the recovery phrase can make one: ${TAP} "Make a new phrase" under Backup on the vault screen and type your current words. Codes still work.`;
 
 function freshKeyWarning(input: WarningInput): VaultWarning | null {
   if (!input.state.needsFreshKey) return null;

@@ -180,7 +180,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   });
 
   const coveredBySecureSheet = secureOpen && !inWindow;
-  const keyboardLayer = useKeyboardLayer(inWindow && mounted && visible, onClose);
+  const keyboardLayer = useKeyboardLayer(mounted && visible, inWindow, onClose);
 
   // In the app window there is no Modal to take the back button: the sheet takes it while open.
   useEffect(() => {

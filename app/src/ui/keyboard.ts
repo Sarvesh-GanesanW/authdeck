@@ -52,14 +52,15 @@ export function useFirstFocus(on: boolean): RefObject<TextInputInstance | null> 
 interface Layer {
   host: () => HTMLElement | null;
 }
-/** Sheets drawn in the app's own window that are open, the topmost last. */
+/** Sheets that are open, the topmost last. */
 const layers: Layer[] = [];
 
 /**
- * Makes a sheet drawn in the app's own window behave like one in a Modal: focus moves into it unless
- * it is there already, Tab goes round inside, Esc closes it, and focus goes back where it was.
+ * Keeps Tab inside a sheet, going round from its last stop to its first. One drawn in the app's own
+ * window (`inWindow`) also gets what a browser's Modal does by itself: focus moves into it unless it is
+ * there already, Esc closes it, and focus goes back where it was.
  */
-export function useKeyboardLayer(active: boolean, onClose: () => void): RefObject<HostInstance | null> {
+export function useKeyboardLayer(active: boolean, inWindow: boolean, onClose: () => void): RefObject<HostInstance | null> {
   const ref = useRef<HostInstance>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -69,7 +70,7 @@ export function useKeyboardLayer(active: boolean, onClose: () => void): RefObjec
     const before = document.activeElement as HTMLElement | null;
     layers.push(layer);
     const host = layer.host();
-    if (host && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
+    if (inWindow && host && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
     const onTop = () => layers[layers.length - 1] === layer;
     const onTab = (e: KeyboardEvent) => {
       const inside = layer.host();
@@ -87,9 +88,9 @@ export function useKeyboardLayer(active: boolean, onClose: () => void): RefObjec
         (e.shiftKey ? last : first).focus();
       }
     };
-    // On the way up, as the browser's own dialogs in this app do, so one Esc never closes two of them.
+    // On the way up, as a Modal does, so one Esc never closes two sheets.
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && onTop()) close.current();
+      if (e.key === 'Escape' && inWindow && onTop()) close.current();
     };
     document.addEventListener('keydown', onTab, true);
     document.addEventListener('keyup', onEscape);
@@ -97,9 +98,9 @@ export function useKeyboardLayer(active: boolean, onClose: () => void): RefObjec
       document.removeEventListener('keydown', onTab, true);
       document.removeEventListener('keyup', onEscape);
       layers.splice(layers.indexOf(layer), 1);
-      if (before?.isConnected) before.focus({ preventScroll: true });
+      if (inWindow && before?.isConnected) before.focus({ preventScroll: true });
     };
-  }, [active]);
+  }, [active, inWindow]);
   return ref;
 }
 
