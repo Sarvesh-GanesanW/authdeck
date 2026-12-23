@@ -191,11 +191,14 @@ of apps. It can do nothing more than that.**
 
 What such a website gets:
 
-- the label, the icon and the colour of each key, the name of its page, and whether it asks first;
-- whether a key it pressed worked, the exit code of a background command and the end of its output;
+- the label, the icon and the colour of each key, the name of its page and of the phone or tablet it
+  comes from, and whether it asks first;
+- when a key was last pressed on a website, whether it worked and its exit code, and for a key it
+  pressed itself the end of what a background command printed;
 - the names and numbers of your project folders, not where they are, and for a branch it started,
   the commits on it and how much they changed;
-- the name of this computer.
+- the name of this computer, its system, the version of the agent, and the number and key by which a
+  browser knows the agent again.
 
 What it never gets:
 
@@ -206,14 +209,17 @@ What it never gets:
 - your two-factor codes, your vaults, your env sets, the list of your apps or your files. It can
   neither send a file nor take one. Keys that show a code or type a secret aren't handed over by the
   phone or the computer deck at all;
-- keys that type or paste into whatever is in front, since that would be the website itself. They
-  are left out of its deck, unless they bring their own app to the front first and that app is no
-  browser.
+- keys that type, paste or press Enter or Space in whatever is in front, since that would be the
+  website itself or a question of the browser. They are left out of its deck, unless they bring their
+  own app to the front first and that app is no browser. Pressed on a website, such a key types only
+  once its app really is in front. On Linux with Wayland the agent can't see that, so there it types
+  nothing for a website.
 
 A page can press every key you see there, as often as the agent allows, so think about what your keys
 do before you allow a website. If a key deletes something, let it ask first.
 
-Every other request is refused, whatever a website sends.
+Every other request is refused, whatever a website sends. A website that sends far too many requests,
+or one longer than any it could need, is disconnected.
 
 ### Keys of the website on your phone
 
@@ -239,22 +245,33 @@ it. No answer within a minute is a no. After a no, that website can't ask again 
 command-line agent has no window to ask in, so there a marked key is refused. Your phone and tablet
 aren't asked.
 
+While the question is open, no website can press a key or start work, so no key can answer it. A
+click on Run it in the first second was probably meant for the page, so the agent asks again. If you
+take the website off the list meanwhile, the question goes away and nothing runs. The mark stays with
+a key that you move to another page.
+
 ### Start work and Wrap up
 
 Under Project folders you choose git repos in which a website may start work. The website sends the
 number of a folder and the name of a branch. The agent has two fixed recipes for them:
 
-- **Start work** makes the branch from your main branch, or goes to it if it is there already, then
-  opens the folder in your editor. It downloads nothing, so it begins from the newest state of the
-  main branch that this computer has. If git can't change
-  branches because of work you haven't committed, it stops and leaves your files as they are. The
-  editor is one the agent knows by name; choose it beside the folder.
+- **Start work** makes the branch from your main branch, or goes to it if it is there already, here or
+  on `origin`, then opens the folder in your editor. It downloads nothing, so it begins from the newest
+  state of the main branch that this computer has. If git can't change branches because of work you
+  haven't committed, or because a file that git ignores, such as an `.env`, would be written over, it
+  stops and leaves your files as they are. The editor is one the agent knows by name; choose it beside
+  the folder.
 - **Wrap up** shows the commits on that branch and how many files and lines changed. A website can
   only wrap up a branch that Start work was used for.
 
 A branch name has letters, numbers, `-` and `/`, and starts with a letter or a number. The agent
-gives it to git as one argument, never through a shell, and with the repo's hooks turned off. Folders
-that are not on your list can't be named.
+gives it to git as one argument, never through a shell, and with all hooks turned off, those of the
+repo and those in git's settings. A new branch can't take a name that already stands for something
+else, such as a tag or `origin/main`. Folders that are not on your list can't be named.
+
+So a website can bring any branch into the folder that this computer has already downloaded, also one
+of a colleague. A program that watches the folder, such as a development server, then runs what is on
+that branch. List only folders where that is all right.
 
 ### The key of the browser
 
@@ -325,7 +342,8 @@ unencrypted connection and says so. Their keys and pages stay on the device.
 
 Anyone on your network can see that an agent is there. `GET /authdeck/hello` returns the computer's
 name, platform and a fingerprint of its key, never the PIN or the QR secret. Everything else needs
-the encrypted connection.
+the encrypted connection. It answers only when it is asked for by an address, `localhost` or a name
+that ends in `.local`, so a website can't point a name of its own at your computer and read it.
 
 The AuthDeck app sends no `Origin`. A web page does, and the agent refuses the WebSocket unless
 that page is on [the list of websites](#websites-that-show-your-deck) and open on this computer, on
