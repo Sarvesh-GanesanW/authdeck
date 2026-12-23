@@ -10,6 +10,7 @@
  *
  * It answers one JSON line per JSON line on stdin: { do: "add" | "remove" | "pin" | "folder" | "mark" | "answer" | "view" | "log" | "apps" | "phone" | "opened", … }.
  */
+import '../setup/ownPipe';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -122,7 +123,7 @@ const control = new WebsiteControl({
 async function listen(): Promise<void> {
   deck = makeDeck();
   server = new AgentServer({
-    agentInfo: { agentId: read().agentId, name: read().name, platform, version: '0.0.0-test', protocol: PROTOCOL_VERSION, features: [DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE] },
+    agentInfo: { agentId: read().agentId, name: read().name, platform, version: '0.6.0', protocol: PROTOCOL_VERSION, features: [DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE] },
     port,
     home,
     platform,
