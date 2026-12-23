@@ -77,7 +77,7 @@ async function main(): Promise<void> {
     case 'team-folder': {
       // Team vaults are multi-device (0.4); 0.3.0 keeps solo vaults in the agent's own folder.
       if (!vaultFeatures.multiDevice) {
-        console.log('Team vaults come in AuthDeck 0.4. This version keeps one solo vault per device, backed up in the agent\'s own folder.');
+        console.log('This version has no team vaults. A vault is kept on one device and backed up in the agent\'s own folder.');
         return;
       }
       if (command.folder === undefined) {
