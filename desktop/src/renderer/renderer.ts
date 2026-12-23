@@ -1,7 +1,8 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
-import { showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ViewState } from '../shared/state';
+import { showsPairing, showsWebsites, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ViewState } from '../shared/state';
 import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, statusOf, timeLeft, type OutcomeView } from './format';
 import { ICONS, type IconName } from './icons';
+import { websiteClock, websitesView } from './websites';
 
 declare global {
   interface Window {
@@ -16,7 +17,7 @@ const COUNTDOWN_TICK_MS = 1000;
 const CLOSED_PIN = '------';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-type Child = Node | string;
+export type Child = Node | string;
 
 interface Props {
   class?: string;
@@ -66,7 +67,8 @@ function renderHeader(state: ViewState): void {
   const status = statusOf({ agent: state.agent, pairedDevices: usableDevices(state), needsAccessibility: state.needsAccessibility });
   document.getElementById('status-lamp')!.className = `lamp ${status.tone}`;
   document.getElementById('status-text')!.textContent = status.text;
-  document.getElementById('back-slot')!.hidden = !(showsPairing(state) && usableDevices(state) > 0);
+  document.getElementById('back-slot')!.hidden = !(showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0));
+  document.getElementById('websites-slot')!.hidden = state.agent.state !== 'running' || showsWebsites(state);
 }
 
 function pinCaps(pin: string | null): HTMLDivElement {
@@ -177,6 +179,11 @@ function activityOutcome(item: ActivityItem): OutcomeView {
   return item.kind === 'action' ? outcomeView(item.outcome) : item.outcome;
 }
 
+/** A website that asked for it comes first: "https://groundwork.example · npm test". */
+function activityDetail(item: ActivityItem): string {
+  return item.kind === 'action' && item.site ? `${item.site} \u00b7 ${item.detail}` : item.detail;
+}
+
 /** Env rows carry a key before the title, as in the design. */
 function activityRow(item: ActivityItem): HTMLLIElement {
   const outcome = activityOutcome(item);
@@ -189,7 +196,7 @@ function activityRow(item: ActivityItem): HTMLLIElement {
     h('span', { class: 'time' }, [clockTime(item.at)]),
     h('span', { class: 'what' }, [
       h('span', { class: `what-title ${item.kind === 'env' ? 'env' : ''}`.trim(), attrs: { title: item.title } }, title),
-      h('span', { class: 'what-detail', attrs: { title: item.detail } }, [item.detail]),
+      h('span', { class: 'what-detail', attrs: { title: activityDetail(item) } }, [activityDetail(item)]),
     ]),
     result,
   ]);
@@ -306,6 +313,7 @@ function mainView(state: ViewState): Child[] {
     case 'failed':
       return noticeView('The agent could not start', agent.message, true);
     case 'running':
+      if (state.websites && showsWebsites(state)) return websitesView(state, state.websites, api, tools);
       return showsPairing(state) ? pairView(state) : pairedView(state);
   }
 }
@@ -359,21 +367,35 @@ function cliPathControl(cliPath: CliPathState): HTMLElement {
   return raised(control);
 }
 
+/** What the Websites view draws with. */
+const tools = { h, icon, raised, button, key, pinCaps, render, timeLeft: (closesAt: number) => timeLeft(closesAt, Date.now()) };
+export type Tools = typeof tools;
+
 function render(): void {
   if (!latest) return;
-  const focused = (document.activeElement as HTMLElement | null)?.dataset.focusKey;
+  const active = document.activeElement as HTMLElement | null;
+  const focused = active?.dataset.focusKey;
+  const caret = active instanceof HTMLInputElement ? [active.selectionStart, active.selectionEnd] as const : null;
+  const scrolled = document.querySelector('.sites')?.scrollTop ?? 0;
   document.getElementById('app')!.dataset.platform = latest.platform;
   renderHeader(latest);
   document.getElementById('view')!.replaceChildren(...mainView(latest));
   document.getElementById('footer')!.replaceChildren(...footer(latest));
-  if (focused) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus();
+  const sites = document.querySelector('.sites');
+  if (sites) sites.scrollTop = scrolled;
+  if (!focused) return;
+  const again = document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`);
+  again?.focus({ preventScroll: true });
+  if (caret && again instanceof HTMLInputElement) again.setSelectionRange(...caret);
 }
 
-document.getElementById('back')!.addEventListener('click', () => api.setPairingRequested(false));
+document.getElementById('back')!.addEventListener('click', () => (latest && showsWebsites(latest) ? api.setWebsitesRequested(false) : api.setPairingRequested(false)));
+document.getElementById('websites')!.addEventListener('click', () => api.setWebsitesRequested(true));
 setInterval(() => {
   const clock = document.getElementById('pairing-clock');
   if (clock && latest?.agent.state === 'running') clock.textContent = pairingClock(latest.agent.pairing?.closesAt ?? null);
   for (const grant of document.querySelectorAll<HTMLElement>('[data-ends-at]')) grant.textContent = grantLeft(Number(grant.dataset.endsAt));
+  for (const pin of document.querySelectorAll<HTMLElement>('[data-site-ends-at]')) pin.textContent = websiteClock(timeLeft(Number(pin.dataset.siteEndsAt), Date.now()));
 }, COUNTDOWN_TICK_MS);
 api.onState((state) => {
   latest = state;

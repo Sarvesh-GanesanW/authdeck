@@ -4,12 +4,13 @@ import { startAgent, type RunningAgent } from '../../../agent/src/agent';
 import { lanAddresses, pairUrl } from '../../../agent/src/banner';
 import { carryOverLegacyHome, loadConfig, loadLinkKey, type AgentConfig } from '../../../agent/src/config';
 import { linkKeyWords } from '../../../agent/src/link/keys';
+import type { AskHere } from '../../../agent/src/deck/deckAgent';
 import type { EnvAgentEvent } from '../../../agent/src/envSocketContract';
 import type { AgentEvent } from '../../../agent/src/events';
 import { openPairingWindow } from '../../../agent/src/pairing';
 import { PortInUseError } from '../../../agent/src/server';
 import { GrantTracker, envActivityItem, type DesktopEndReason } from '../shared/envView';
-import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant } from '../shared/state';
+import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, WebsitePin, WebsitesView } from '../shared/state';
 import { envControl, withEnvEvents } from './envBridge';
 import { qrImage } from './qr';
 
@@ -31,6 +32,8 @@ export interface AgentHostDeps {
   carryOverLegacyHome: typeof carryOverLegacyHome;
   onVaultRetired: typeof notifyVaultRetired;
   log: (line: string) => void;
+  /** Asks at this computer before a marked key runs for a website. */
+  onAsk?: AskHere;
 }
 
 const DEFAULT_DEPS: AgentHostDeps = {
@@ -46,6 +49,7 @@ export class AgentHost {
   private starting: Promise<void> | null = null;
   private stopping = false;
   private status: AgentStatus = { state: 'starting' };
+  private sitePin: WebsitePin | null = null;
   private activity: ActivityItem[] = [];
   private readonly grants = new GrantTracker();
   private readonly deps: AgentHostDeps;
@@ -88,6 +92,7 @@ export class AgentHost {
         hostAppName: this.hostAppName,
         onEvent: (event: AgentEvent) => this.handle(event),
         onVaultRetired: this.deps.onVaultRetired,
+        onAsk: this.deps.onAsk,
       };
       const started = await this.deps.startAgent(withEnvEvents(options, (event) => this.handleEnv(event)), this.deps.log);
       if (this.stopping) {
@@ -152,6 +157,14 @@ export class AgentHost {
     }));
   }
 
+  websites(): WebsitesView | null {
+    return this.agent?.websites.view() ?? null;
+  }
+
+  websitePin(): WebsitePin | null {
+    return this.sitePin;
+  }
+
   /** Re-reads the network so the QR code follows a change of Wi-Fi. */
   refreshAddresses(): void {
     if (this.status.state !== 'running') return;
@@ -163,7 +176,9 @@ export class AgentHost {
     // The agent made the key before it started listening; this only reads it.
     const linkKey = loadLinkKey(this.home).public;
     const window = openPairingWindow(config, Date.now());
-    const pairing = window
+    // A PIN for a website is shown beside that website, never as the PIN for a phone.
+    this.sitePin = window?.site ? { site: window.site, pin: window.pin, closesAt: window.closesAt } : null;
+    const pairing = window && !window.site
       ? { pin: window.pin, qr: qrImage(pairUrl({ name: config.name, port, hosts, linkKey, pairSecret: window.pairSecret })), closesAt: window.closesAt }
       : null;
     this.status = { state: 'running', port, hosts, keyWords: linkKeyWords(linkKey), pairing };
@@ -194,7 +209,7 @@ export class AgentHost {
         if (this.status.state === 'running') this.showRunning(this.status.port, this.status.hosts);
         break;
       case 'action.started': {
-        this.addActivity([{ kind: 'action', id: event.actionId, at: event.at, title: event.title, detail: event.detail, outcome: { state: 'running' } }]);
+        this.addActivity([{ kind: 'action', id: event.actionId, at: event.at, title: event.title, detail: event.detail, outcome: { state: 'running' }, ...(event.site ? { site: event.site } : {}) }]);
         break;
       }
       case 'action.finished': {
@@ -208,6 +223,7 @@ export class AgentHost {
       case 'device.connected':
       case 'device.disconnected':
       case 'device.revoked':
+      case 'websites.changed':
         break;
     }
     this.onChange(event);

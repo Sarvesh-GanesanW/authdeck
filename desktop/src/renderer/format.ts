@@ -85,6 +85,7 @@ const FAILURE_LABELS: Record<string, string> = {
   missing_tool: 'Missing tool',
   unsupported: 'Not supported',
   timeout: 'Timed out',
+  refused: 'Not allowed here',
 };
 
 export function outcomeView(outcome: ActivityOutcome): OutcomeView {

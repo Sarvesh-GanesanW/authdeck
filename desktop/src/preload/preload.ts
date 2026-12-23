@@ -17,6 +17,14 @@ const api: DesktopApi = {
   endGrant: (grantId) => ipcRenderer.send(IPC.endGrant, grantId),
   endAllGrants: () => ipcRenderer.send(IPC.endAllGrants),
   chooseCliPath: (anchor) => ipcRenderer.send(IPC.chooseCliPath, anchor),
+  setWebsitesRequested: (requested) => ipcRenderer.send(IPC.setWebsitesRequested, requested),
+  addWebsite: (address) => ipcRenderer.invoke(IPC.addWebsite, address) as Promise<string | null>,
+  removeWebsite: (origin) => ipcRenderer.send(IPC.removeWebsite, origin),
+  showWebsitePin: (origin) => ipcRenderer.send(IPC.showWebsitePin, origin),
+  addProjectFolder: () => ipcRenderer.send(IPC.addProjectFolder),
+  removeProjectFolder: (number) => ipcRenderer.send(IPC.removeProjectFolder, number),
+  chooseEditor: (number, anchor) => ipcRenderer.send(IPC.chooseEditor, number, anchor),
+  setAskFirst: (keyId, asks) => ipcRenderer.send(IPC.setAskFirst, keyId, asks),
 };
 
 contextBridge.exposeInMainWorld('authdeck', api);

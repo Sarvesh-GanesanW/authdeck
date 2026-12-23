@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
-import { IPC, showsPairing, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
+import { IPC, showsPairing, showsWebsites, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
@@ -12,6 +12,7 @@ import { PairingSync, type PairingControl } from './pairingSync';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden } from './startAtSignIn';
 import { AgentTray } from './tray';
+import { WebsiteWindow } from './websites';
 
 const platform = currentPlatform();
 const isMac = platform === 'macos';
@@ -23,6 +24,7 @@ let window: BrowserWindow | null = null;
 let tray: AgentTray | null = null;
 let quitting = false;
 let pairingRequested = false;
+let websitesRequested = false;
 let needsAccessibility = false;
 let cliPath: CliPathState | null = null;
 const cli = cliLayout(platform);
@@ -31,6 +33,20 @@ const pairingSync = new PairingSync((message) => console.error(message));
 const host = new AgentHost(authdeckHome(), app.getName(), (event) => {
   if (event?.type === 'device.paired') pairingRequested = false;
   publishState();
+}, { onAsk: (question) => websites.ask(question) });
+const websites = new WebsiteWindow({
+  control: () => host.running?.websites ?? null,
+  closePin: () => {
+    if (host.websitePin()) host.running?.closePairing();
+  },
+  bringForward: () => showWindow(),
+  message: (options) => (window && windowOnScreen() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)),
+  chooseFolder: async () => {
+    const options = { title: 'Choose a project folder', properties: ['openDirectory' as const] };
+    const { canceled, filePaths } = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return canceled ? null : (filePaths[0] ?? null);
+  },
+  changed: () => publishState(),
 });
 
 function viewState(): ViewState {
@@ -48,6 +64,10 @@ function viewState(): ViewState {
     commandRunner: commandRunner(platform, config),
     needsAccessibility,
     pairingRequested,
+    websites: host.websites(),
+    websitePin: host.websitePin(),
+    connectedBrowsers: [...(host.running?.connectedDeviceIds() ?? [])],
+    websitesRequested,
   };
 }
 
@@ -65,12 +85,22 @@ function windowOnScreen(): boolean {
 }
 
 function pairingControl(agent: RunningAgent): PairingControl {
-  return { isOpen: () => agent.pairingWindow() !== null, open: () => void agent.openPairing(), close: () => agent.closePairing() };
+  return { isOpen: () => (agent.pairingWindow() ?? { site: '' }).site === undefined, open: () => void agent.openPairing(), close: () => agent.closePairing() };
 }
 
 /** Returns true when it changed the pairing window; the agent's event then publishes the new state. */
 function syncPairingWindow(state: ViewState): boolean {
   const agent = host.running;
+  // The PIN for a website works only while it is on screen, like the one for a phone.
+  if (state.websitePin && !(windowOnScreen() && showsWebsites(state))) {
+    try {
+      agent?.closePairing();
+    } catch (err) {
+      // The agent closes it when it runs out anyway.
+      console.error(`Could not take back the PIN for a website: ${(err as Error).message}`);
+    }
+    return host.websitePin() === null;
+  }
   return agent ? pairingSync.sync(pairingControl(agent), windowOnScreen(), showsPairing(state)) : false;
 }
 
@@ -155,6 +185,7 @@ function showWindow(): void {
 
 function showPairing(): void {
   pairingRequested = true;
+  websitesRequested = false;
   publishState();
   showWindow();
 }
@@ -294,6 +325,33 @@ function registerIpc(): void {
   ipcMain.on(IPC.chooseCliPath, (_event, anchor: AnchorRect) => chooseCliPath(anchor));
 }
 
+function chooseEditor(number: number, anchor: AnchorRect): void {
+  const view = host.websites();
+  const folder = view?.folders.find((f) => f.number === number);
+  if (!window || !view || !folder) return;
+  const items: MenuItemConstructorOptions[] = view.editors.map((editor, index) => ({
+    label: editor.name,
+    type: 'radio',
+    checked: folder.editorId === undefined ? index === 0 : editor.id === folder.editorId,
+    click: () => websites.setEditor(number, editor.id),
+  }));
+  Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
+}
+
+function registerWebsiteIpc(): void {
+  ipcMain.on(IPC.setWebsitesRequested, (_event, requested: boolean) => {
+    websitesRequested = requested;
+    publishState();
+  });
+  ipcMain.handle(IPC.addWebsite, (_event, address: string) => websites.add(address));
+  ipcMain.on(IPC.removeWebsite, (_event, origin: string) => void websites.remove(origin));
+  ipcMain.on(IPC.showWebsitePin, (_event, origin: string | null) => websites.showPin(origin));
+  ipcMain.on(IPC.addProjectFolder, () => void websites.addFolder());
+  ipcMain.on(IPC.removeProjectFolder, (_event, number: number) => websites.removeFolder(number));
+  ipcMain.on(IPC.chooseEditor, (_event, number: number, anchor: AnchorRect) => chooseEditor(number, anchor));
+  ipcMain.on(IPC.setAskFirst, (_event, keyId: string, asks: boolean) => websites.setAskFirst(keyId, asks));
+}
+
 function setApplicationMenu(): void {
   if (!isMac) {
     Menu.setApplicationMenu(null);
@@ -323,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     setApplicationMenu();
     registerIpc();
+    registerWebsiteIpc();
     checkAccessibility();
     tray = new AgentTray(resources, platform, {
       open: showWindow,

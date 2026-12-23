@@ -1,7 +1,8 @@
 import type { ActionFailure } from '../../../agent/src/events';
+import type { WebsitesView } from '../../../agent/src/deck/control';
 import type { DeviceForm, EnvGrant, Platform } from '../../../agent/src/protocol';
 
-export type { EnvGrant, Platform };
+export type { EnvGrant, Platform, WebsitesView };
 
 export type AgentStatus =
   | { state: 'starting' }
@@ -38,9 +39,18 @@ export type ActivityOutcome =
   | { state: 'done'; durationMs: number; exitCode?: number }
   | { state: 'failed'; durationMs: number; failure: ActionFailure };
 
+/** A PIN that works for one website only, until `closesAt`. */
+export interface WebsitePin {
+  site: string;
+  pin: string;
+  closesAt: number;
+}
+
 export interface ActivityEntry {
   id: number;
   at: number;
+  /** The website that asked for it, when one did. */
+  site?: string;
   title: string;
   detail: string;
   outcome: ActivityOutcome;
@@ -95,6 +105,18 @@ export interface ViewState {
   needsAccessibility: boolean;
   /** The person asked to pair another device while some are already paired. */
   pairingRequested: boolean;
+  /** The websites that may show the deck, with project folders and marked keys. Null while no agent runs. */
+  websites: WebsitesView | null;
+  websitePin: WebsitePin | null;
+  /** Browsers of websites with an open connection. */
+  connectedBrowsers: string[];
+  /** The person opened the Websites view. */
+  websitesRequested: boolean;
+}
+
+/** Whether the window shows the Websites view. */
+export function showsWebsites(state: ViewState): boolean {
+  return state.agent.state === 'running' && state.websitesRequested && state.websites !== null;
 }
 
 /** Devices that can connect: those paired before the link was encrypted must pair again. */
@@ -104,7 +126,7 @@ export function usableDevices(state: ViewState): number {
 
 /** Whether the window shows the pairing view (no device can connect yet, or one was asked for). */
 export function showsPairing(state: ViewState): boolean {
-  return state.agent.state === 'running' && (usableDevices(state) === 0 || state.pairingRequested);
+  return state.agent.state === 'running' && !showsWebsites(state) && (usableDevices(state) === 0 || state.pairingRequested);
 }
 
 export interface AnchorRect {
@@ -129,6 +151,16 @@ export interface DesktopApi {
   endAllGrants(): void;
   /** Opens the menu that puts the `authdeck` command on the PATH or removes it. */
   chooseCliPath(anchor: AnchorRect): void;
+  setWebsitesRequested(requested: boolean): void;
+  /** Asks to be sure, then puts the website on the list. Resolves with what is wrong with the address, or null. */
+  addWebsite(address: string): Promise<string | null>;
+  removeWebsite(origin: string): void;
+  /** Shows a PIN that only this website can use; with null, takes it back. */
+  showWebsitePin(origin: string | null): void;
+  addProjectFolder(): void;
+  removeProjectFolder(number: number): void;
+  chooseEditor(number: number, anchor: AnchorRect): void;
+  setAskFirst(keyId: string, asks: boolean): void;
 }
 
 export const IPC = {
@@ -145,4 +177,12 @@ export const IPC = {
   endGrant: 'authdeck:end-grant',
   endAllGrants: 'authdeck:end-all-grants',
   chooseCliPath: 'authdeck:choose-cli-path',
+  setWebsitesRequested: 'authdeck:set-websites-requested',
+  addWebsite: 'authdeck:add-website',
+  removeWebsite: 'authdeck:remove-website',
+  showWebsitePin: 'authdeck:show-website-pin',
+  addProjectFolder: 'authdeck:add-project-folder',
+  removeProjectFolder: 'authdeck:remove-project-folder',
+  chooseEditor: 'authdeck:choose-editor',
+  setAskFirst: 'authdeck:set-ask-first',
 } as const;
