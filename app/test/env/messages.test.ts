@@ -106,8 +106,9 @@ describe('env messages', () => {
     );
   });
 
-  it("only the env feature is read from an agent's features; anything else is ignored", () => {
+  it("only features this app knows are read from an agent's list; anything else is ignored", () => {
     assert.deepEqual(agentFeatures(['env-sets', 'later-thing']), ['env-sets']);
+    assert.deepEqual(agentFeatures(['later-thing', 'start-work', 'deck', 'deck']), ['deck', 'start-work']);
     assert.deepEqual(agentFeatures(undefined), []);
     assert.deepEqual(agentFeatures('env-sets'), []);
   });

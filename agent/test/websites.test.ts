@@ -429,7 +429,7 @@ describe('the shared keys on the computer', () => {
     s.control.add(SITE);
     const phone = await s.phone();
     const good = PAGES[0]!;
-    for (const pages of ['x', {}, [null], [{}], [{ ...good, slots: 'x' }], [{ ...good, slots: [{ id: 'k' }] }], [{ ...good, slots: [key('k', 'x', { type: 'evil' } as never)] }], [{ ...good, slots: new Array(500).fill(null) }], new Array(100).fill(good), [{ ...good, cwd: 5 }]]) {
+    for (const pages of ['x', {}, [null], [{}], [{ ...good, slots: 'x' }], [{ ...good, slots: [{ id: 'k' }] }], [{ ...good, slots: [key('k', 'x', { type: 'evil' } as never)] }], [{ ...good, slots: new Array(500).fill(null) }], new Array(101).fill(good), [{ ...good, cwd: 5 }]]) {
       assert.equal((await phone.request('deck.share', { pages })).error?.code, 'bad_request', JSON.stringify(pages).slice(0, 80));
     }
     assert.deepEqual((await phone.request('deck.list', {})).result.pages, []);

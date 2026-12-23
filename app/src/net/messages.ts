@@ -4,10 +4,13 @@
  * single unchecked field read inside a WebSocket handler is a crash in a release build.
  */
 import {
+  DECK_FEATURE,
   ENV_FEATURE,
+  WORK_FEATURE,
   type AgentFeature,
   type AgentInfo,
   type AppIcon,
+  type DeckEventMessage,
   type EnvEventMessage,
   type EnvEventName,
   type EnvMethod,
@@ -400,12 +403,14 @@ export function isEnvMethod(method: string): method is EnvMethod {
   return Object.prototype.hasOwnProperty.call(ENV_RESULTS, method);
 }
 
+const KNOWN_FEATURES: readonly AgentFeature[] = [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE];
+
 /**
- * The features of an agent's info this app knows: ENV_FEATURE when listed. Anything else in the
- * list, or a list that isn't one, is ignored, so a damaged list never stops a 0.3 connection.
+ * The features of an agent's info this app knows. Anything else in the list, or a list that isn't
+ * one, is ignored, so a damaged list never stops a 0.3 connection.
  */
 export function agentFeatures(features: unknown): AgentFeature[] {
-  return Array.isArray(features) && features.includes(ENV_FEATURE) ? [ENV_FEATURE] : [];
+  return Array.isArray(features) ? KNOWN_FEATURES.filter((feature) => features.includes(feature)) : [];
 }
 
 /**
@@ -440,6 +445,8 @@ const RESULTS: Record<Method, (result: Fields) => boolean> = {
 export function isMethodResult(method: string, result: unknown): boolean {
   if (!isFields(result)) return false;
   if (isEnvMethod(method)) return ENV_RESULTS[method](result);
+  // The only deck method a phone or tablet calls (net/deckShare.ts).
+  if (method === 'deck.share') return typeof result.wanted === 'boolean';
   if (!Object.prototype.hasOwnProperty.call(RESULTS, method)) return false;
   return RESULTS[method as Method](result);
 }
@@ -466,6 +473,8 @@ export type SessionMessage =
   | { kind: 'event'; message: EventMessage }
   /** An env sets event (protocol "Env sets"), kept apart from the 0.3 events. */
   | { kind: 'env-event'; message: EnvEventMessage }
+  /** The computer wants this deck's keys for a website, or no longer does. */
+  | { kind: 'deck-event'; message: DeckEventMessage<'deck.wanted'> }
   /** An event this app does not know (a newer agent): safe to ignore. */
   | { kind: 'unknown-event' }
   | { kind: 'response'; message: Response }
@@ -479,6 +488,10 @@ function readEvent(fields: Fields): SessionMessage {
   if (isEnvEvent(event)) {
     if (!ENV_EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);
     return { kind: 'env-event', message: { event, data } as EnvEventMessage };
+  }
+  if (event === 'deck.wanted') {
+    if (!isFields(data) || typeof data.wanted !== 'boolean') return malformed('a "deck.wanted" event with damaged data');
+    return { kind: 'deck-event', message: { event, data: { wanted: data.wanted } } };
   }
   if (!isKnownEvent(event)) return { kind: 'unknown-event' };
   if (!EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);

@@ -9,7 +9,8 @@ import { printableName } from '../pairing';
 import type { Action, DeckKeyView, DeckRun, SharedIcon, SharedKey, SharedPage, StepAction } from '../protocol';
 import { clip } from '../resultLimits';
 
-export const MAX_SHARED_PAGES = 60;
+/** As many as a deck may have in the app. */
+export const MAX_SHARED_PAGES = 100;
 export const MAX_SHARED_SLOTS = 120;
 const MAX_ID_CHARS = 128;
 const MAX_NAME_CHARS = 80;

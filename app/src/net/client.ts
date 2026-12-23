@@ -10,7 +10,7 @@ import { LinkError, LinkRefusal } from '../link/errors';
 import { PinPairingClient, SessionClient, type PairRequest } from '../link/handshakes';
 import type { LinkKeyPair } from '../link/keys';
 import { MAX_NOISE_MESSAGE } from '../link/noise';
-import { type AgentInfo, type EnvEventMessage, type EnvMethod, type EnvMethods, type ErrorCode, type EventMessage, type Method, type Methods, WS_PATH } from '../protocol';
+import { type AgentInfo, type DeckEventMessage, type DeckMethods, type EnvEventMessage, type EnvMethod, type EnvMethods, type ErrorCode, type EventMessage, type Method, type Methods, WS_PATH } from '../protocol';
 import { connectCanary, HeldHostError } from '../state/connectCanary';
 import { BrowserSocket } from './browserSocket';
 import { linkRandom } from './linkIdentity';
@@ -348,8 +348,8 @@ function closeQuietly(ws: FrameSocket): void {
 }
 
 /** Every method a session sends: protocol 2's, and the env sets extension's (only to an agent listing ENV_FEATURE). */
-export type SessionMethods = Methods & EnvMethods;
-export type SessionMethod = Method | EnvMethod;
+export type SessionMethods = Methods & EnvMethods & Pick<DeckMethods, 'deck.share'>;
+export type SessionMethod = Method | EnvMethod | 'deck.share';
 
 /**
  * Env events from every session, for the env engine. connection.ts forwards only protocol 2
@@ -364,6 +364,17 @@ export function onEnvEvent(listener: EnvEventListener): () => void {
   envEventListeners.add(listener);
   return () => {
     envEventListeners.delete(listener);
+  };
+}
+
+type DeckEventListener = (msg: DeckEventMessage<'deck.wanted'>) => void;
+const deckEventListeners = new Set<DeckEventListener>();
+
+/** Subscribes to deck.wanted, for net/deckShare.ts; returns the unsubscribe function. */
+export function onDeckEvent(listener: DeckEventListener): () => void {
+  deckEventListeners.add(listener);
+  return () => {
+    deckEventListeners.delete(listener);
   };
 }
 
@@ -517,6 +528,9 @@ export class AgentSession {
         return;
       case 'env-event':
         envEventListeners.forEach((listener) => listener(read.message, this));
+        return;
+      case 'deck-event':
+        deckEventListeners.forEach((listener) => listener(read.message));
         return;
       case 'response': {
         const msg = read.message;

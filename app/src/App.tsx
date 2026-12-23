@@ -14,6 +14,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { AuthHost } from './auth/AuthHost';
 import { sounds } from './lib/sounds';
 import { connection } from './net/connection';
+import { startDeckShare } from './net/deckShare';
 import { sweepOrphanedIconCaches } from './net/iconCacheStorage';
 import { parsePairLink } from './net/discovery';
 import { computerLink } from './net/linkState';
@@ -311,6 +312,7 @@ function Root() {
   const keepAwake = useStore((s) => s.settings.keepAwake);
   const url = Linking.useLinkingURL();
 
+  useEffect(() => startDeckShare(), []);
   useEffect(() => connection.init(), []);
   useEffect(() => sounds.load(), []);
   useEffect(() => {
