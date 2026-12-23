@@ -21,10 +21,11 @@ the design the code follows; if the two ever disagree, the code is wrong.
   device loses its screen lock, the recovery phrase opens the vault instead.
 - Since 0.5 the computer deck can be the one device, for people with no phone. It is safer
   on a phone; see "On the computer deck".
-- Planned: the same vault on several devices (a new device joins when one you already
-  trust approves it, after you check that both show the same code, names and key words), and
-  team vaults, a shared folder that several people's devices can read, with a signed history of
-  who changed what. The sections on those below describe that code, which ships turned off.
+
+A vault lives on one device at a time. The code for the same vault on several devices (a new device
+joins when one you already trust approves it, after you check that both show the same code, names
+and key words) and for team vaults (a shared folder that several people's devices can read, with a
+signed history of who changed what) is turned off. The sections on those below describe that code.
 
 ## Solo vaults (0.3.0)
 
@@ -710,7 +711,8 @@ are the proof, and nobody else can make one.
 
 ## Approving a new device
 
-Planned, with multi-device vaults. For now a device is added only by restoring with the phrase.
+For vaults this is turned off: a device is added to a vault only by restoring with the phrase. Env
+sets use the same check code when your own devices join them.
 
 Both devices must be connected to the same AuthDeck Agent. The agent only relays.
 
@@ -957,7 +959,7 @@ these differences:
   same two-slot manifest as on a phone. Writes there are fsynced.
 - **App lock** is Touch ID on a Mac that has it, otherwise a passcode for the deck (6 to 128
   characters, scrypt, a pause after 5 wrong tries that quitting AuthDeck Agent doesn't end). Windows
-  Hello is not offered yet. App lock stops someone using the deck window; it is not a barrier
+  Hello is not offered. App lock stops someone using the deck window; it is not a barrier
   against someone with full use of your unlocked account, who can reach the stored keys directly,
   and restoring an older copy of the deck's secrets file brings back its older passcode state. Unlike a phone's, the gate is in AuthDeck Agent's main process: while the deck is
   locked, it hands the deck no secret but the link key. The unlock ends when the computer sleeps,
@@ -1263,7 +1265,7 @@ typed codes, typed text, commands, vault calls and their replies.
 
 ## Team vaults
 
-Planned. There is no team folder option yet.
+Turned off: the app has no team folder option.
 
 - A team vault is a folder that every member syncs their own way: Dropbox, Google Drive, iCloud,
   Syncthing, or a Git repository. Each member's agent points at the folder.

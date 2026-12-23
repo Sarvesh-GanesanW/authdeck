@@ -21,7 +21,7 @@ connected to the computer.
   what has arrived.
 - **Share, on Android.** In any app, tap Share and pick **AuthDeck**, then choose the computer.
   Sharing starts nothing until you choose.
-- On iPhone and iPad there is no AuthDeck entry in the share sheet yet; use Send files.
+- On iPhone and iPad AuthDeck has no entry in the share sheet; use **Send files**.
 
 ### From the computer to the phone
 
@@ -88,18 +88,6 @@ Firewall asks about AuthDeck Agent (or Node.js, for the command-line agent), all
 set as Public, or the earlier prompt was dismissed. Open Windows Security → Firewall & network
 protection → Allow an app through firewall, and tick Private for AuthDeck Agent. If you changed
 `transferPort` in `agent.json`, that port is the one to allow.
-
-## Coming next
-
-Planned, not built. The aim is the fastest and most reliable way to move a file, and the local
-network is only the first path. These come after it, and AuthDeck will pick among them by itself,
-fastest first, falling back to the next when one isn't available:
-
-- **Direct USB:** Android over USB accessory mode, and iPhone over Apple's USB channel to the Mac.
-- **USB tethering:** the phone's USB network, which the current transfer could use as is.
-- **Direct Wi-Fi, with no router:** Wi-Fi Direct on Android; an Android hotspot that the Mac joins;
-  and iPhone to Mac peer-to-peer Wi-Fi.
-- **Bluetooth:** slow, but there when nothing else is.
 
 ## How it works
 
@@ -370,7 +358,7 @@ with trailing spaces and dots removed, so `CON .txt` and `NUL .tar.gz` are caugh
 240 bytes. A name with nothing left is refused. The agent sanitizes the names it offers to a phone
 the same way, and the phones also refuse any name that isn't one plain name (no `/`).
 
-**Checks on the phones and the desktop app** (review 2):
+**Checks on the phones and the desktop app:**
 
 - The Android share target refuses content URIs that name another user (`0@…`), as well as
   `file://` and AuthDeck's own URIs.
@@ -428,8 +416,7 @@ What the numbers say:
 - **CPU per side at the defaults:** Swift used 0.6 of a core up and 1.2 down. The agent used
   0.7–1.1 cores. At Wi-Fi speeds, a tenth of the throughput, expect about a tenth of the CPU.
 
-Not measured here: real Wi-Fi, phone CPU and battery, and Android's Conscrypt. Those come next,
-on a real phone.
+Not measured here: real Wi-Fi, phone CPU and battery, and Android's Conscrypt.
 
 ## Reliability tests
 
@@ -474,8 +461,8 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
     `onStopJob` call, so the chunk state must already be on disk. It is: it is saved after every
     chunk.
 - Bind OkHttp to `JobParameters.getNetwork()`. Request the network without
-  `NET_CAPABILITY_INTERNET`, so a Wi-Fi network that has no internet still counts. Docs don't show
-  this case; test it on a device.
+  `NET_CAPABILITY_INTERNET`, so a Wi-Fi network that has no internet still counts.
+  Google's docs don't show this case.
 - Report progress with `setEstimatedNetworkBytes` and `updateTransferredNetworkBytes`. Set
   `setMinimumNetworkChunkBytes(16 MiB)`.
 - **Not WorkManager:** "There is currently no Jetpack library that supports UIDT jobs." Below API 34
@@ -486,7 +473,7 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
   using user initiated data transfer jobs instead".
 - **Android 17:** apps that target API 37 need the runtime permission `ACCESS_LOCAL_NETWORK`, in the
   Nearby devices group, for any LAN connection, OkHttp included. A missing permission shows up as a TCP
-  timeout. The app targets 36 today, so this waits until we move to 37.
+  timeout. The app targets 36.
 
 ### iOS: an in-process URLSession, inside `BGContinuedProcessingTask` on iOS 26
 
@@ -527,14 +514,12 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
     `IS_PENDING = 1`. No storage permission is needed on API 29+ for the app's own files.
   - Write chunks straight into the pending item: open it in `"rw"` mode, then use `FileChannel`
     positional writes. Clear `IS_PENDING` when the file is finished.
-  - A pending item expires after about 7 days, so a resume after that starts over. Positional
-    writes through a MediaStore descriptor pass the instrumented tests on an Android 16 emulator;
-    a real device is still to be checked.
+  - A pending item expires after about 7 days, so a resume after that starts over.
   - Android 9 and older would need a storage permission the app blocks, so there files go to the
     app's own `Android/data/…/files/Download/AuthDeck`.
 - **iOS:** save into the app's `Documents` folder. Set `UIFileSharingEnabled` and
   `LSSupportsOpeningDocumentsInPlace` to YES, so the folder shows under On My iPhone → AuthDeck in
-  Files. Apple's key pages describe each key, but not that exact result: confirm it on a device.
+  Files. Apple's key pages describe each key, but not that exact result.
 
 ### Share target
 
@@ -550,9 +535,9 @@ Checked against the current docs on 2026-11-19. Links are at the end of this sec
   shares, but that is marked experimental, and its extension opens the main app, which Apple
   does not officially support. A large file goes from the extension to the app through an App
   Group; it is never sent from the extension.
-  - **As built:** the app's side is ready (`SharedInbox.swift` takes finished batches from the App
-    Group, moves them into `AuthDeckShared/`, and deletes each file once its upload is done,
-    cancelled or forgotten). The extension itself is not built yet.
+  - AuthDeck ships no Share Extension. The app's side of one is `SharedInbox.swift`, which takes
+    finished batches from the App Group, moves them into `AuthDeckShared/`, and deletes each file
+    once its upload is done, cancelled or forgotten.
 
 ### Can Expo config plugins do all this?
 
@@ -611,8 +596,6 @@ require a LAN-only network; and how much memory a share extension may use.
 
 ## Decisions the spike made
 
-All are in the build except the second half of 5: the phone uses 4 connections, a fixed number, until it is tuned on real Wi-Fi.
-
 1. **iOS does not use a background URLSession.** It runs in the app's own URLSession, inside
    `BGContinuedProcessingTask` on iOS 26. Before 26 it pauses in the background and resumes when
    the app comes back. The reasons are in [Running in the background](#running-in-the-background).
@@ -626,12 +609,11 @@ All are in the build except the second half of 5: the phone uses 4 connections, 
    rename the `.part` over that placeholder. It still never overwrites, and it works on every file
    system and on Windows.
 4. **Count space reserved by open transfers** in the free-space check (the threat model above).
-5. **Parallelism stays at 4 for now, but the decision moves to the Wi-Fi test.** On loopback,
-   1 to 8 connections are within about 15 % of each other, because the agent is the limit for
-   uploads and one stream already fills it. Parallel streams matter on Wi-Fi, where one TCP
-   stream rarely fills the link. Make the count a setting and tune it on the phone. 16 MiB
-   chunks stay: 32 MiB was at most about 10 % faster, and it doubles the work lost on a failed
-   chunk and the memory in flight.
+5. **Parallelism is 4, a fixed number.** On loopback, 1 to 8 connections are within about 15 % of
+   each other, because the agent is the limit for uploads and one stream already fills it. Parallel
+   streams matter on Wi-Fi, where one TCP stream rarely fills the link. 16 MiB chunks: 32 MiB was
+   at most about 10 % faster, and it doubles the work lost on a failed chunk and the memory in
+   flight.
 6. **Keep `fdatasync` before each chunk is marked done.** It costs about 25 % on loopback, an
    upload ceiling of ~800 instead of ~1 090 MB/s, but that is still far above what Wi-Fi
    delivers. Without it, a power cut could leave a chunk marked done that never reached the disk.

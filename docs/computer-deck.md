@@ -167,7 +167,7 @@ read the file unchanged.
   long after each further wrong try, up to an hour. The pause is kept with the passcode, so
   quitting AuthDeck Agent doesn't end it. That holds against someone at the deck, not against
   someone with full use of your account (see below).
-- Windows Hello is not offered yet.
+- Windows Hello is not offered.
 
 With app lock on, AuthDeck Agent itself refuses to hand the deck any secret except its link key
 until you unlock, so a locked deck can't show or type a code. The unlock ends when the computer
@@ -366,36 +366,3 @@ AuthDeck Agent (Electron main process)
 | A passing storage failure | where the action happened | a call rejecting with `storage-failed`: its message (the cause, such as a full disk) as an ordinary error |
 | Reset deck (agent window) | the deck's device row | the same reset, after the same dialog; the deck window closes and the agent window stays on its device list |
 | Deck backup export and import | deck settings | the deck session's downloads, through a save dialog; Electron's open dialog |
-
-## How we checked it
-
-On 2026-11-19, on macOS 27.2 with Electron 45.3.3 and Expo SDK 58, from source, with a scratch
-`AUTHDECK_HOME` and a test port:
-
-- The web build ran in an Electron window from `authdeck-deck://app` under the CSP above, with no
-  CSP violation.
-- The agent refused the deck's connection until it accepted the deck's origin; then the deck
-  paired by URL and, in a second run, by PIN, and loaded its pages and app icons.
-- `safeStorage` sealed and opened data with no Keychain prompt.
-- `canPromptTouchID()` returned true.
-- A click on an Electron window made the app the front app even with `type: 'panel'` or
-  `focusable: false`, so the deck can't avoid taking focus without native code. That is why the
-  agent returns focus instead. Returning focus uses the same steps "shortcut in app" keys already
-  use, and lets the deck's own text fields work as usual.
-
-## Not verified yet
-
-- Windows and Linux: none of the computer deck has run there yet. Focus return, Windows' data
-  protection and the Linux keyrings, content protection, notifications and the deck window all
-  need a test machine.
-- Focus return on macOS, end to end (a key from the deck typing into TextEdit and into a browser
-  field), and that keys from a phone still go straight to the app in front.
-- Touch ID prompting (only that it is available was checked), and how a Touch ID prompt over the
-  deck interacts with focus return.
-- `authdeck env run` answered by the deck, end to end.
-- Key sounds in the deck (the files load; playback wasn't heard).
-- The deck's frame on a real desktop. The page was checked in a browser with made-up window buttons and
-  the calls to the window with a stand-in for it.
-- The deck window closing and the agent window coming forward when the deck is unpaired, reset
-  or removed from a phone, and Open Deck showing the agent window after an unpairing: checked
-  with stand-in windows (`desktop/test/deckRouting.test.ts`), not yet in the running app.

@@ -37,8 +37,8 @@ compares them).
   [Groundwork instead of the repo](#groundwork-instead-of-the-repo)); the phone talks to the computer over the
   encrypted link AuthDeck already uses for the deck.
 
-Not in 0.4: service tokens for CI and headless machines, overrides per environment inside one set
-(dev, stage and prod are separate sets, each with its own members), several admins per set, an
+What env sets don't have: service tokens for CI and headless machines, overrides per environment
+inside one set (dev, stage and prod are separate sets, each with its own members), several admins per set, an
 editor in the AuthDeck Agent window, deck keys that run a command with a set, a log of releases in
 the file, and reading sets from more than one computer at a time (see "On the phone or tablet").
 
@@ -164,7 +164,7 @@ its vault. The recovery identity holds its own sealed copy of the data key.
 - **No phrase.** A set whose owner vault has no recovery phrase has `recovery: null`. If its owner
   device is lost, nobody can change its member list again. Members can still read and change
   variables; to move on, make a new set.
-- 0.4 has no way to hand ownership to another member. The recovery phrase is the only way to change
+- There is no way to hand ownership to another member. The recovery phrase is the only way to change
   the owner device.
 
 Sets and vaults stay apart with one identity: env signatures use their own domains, and every wrap
@@ -623,7 +623,7 @@ The owner device's "Share these steps" gives a teammate the steps above as text.
 
 ## Groundwork instead of the repo
 
-[Groundwork](https://authdeck.in) is a work tracker that a company runs itself. A project there can
+[Groundwork](https://authdeck.in) is a work tracker. A project there can
 carry the project's env sets, so the files need no repo, no commit and no merge. The phone, the keys,
 the signatures and every check stay as they are on this page; only the place where the file lies is
 another one, and it is trusted exactly as little.
@@ -904,7 +904,7 @@ From BSD sysexits where one fits. `run` otherwise exits with its child's code.
 
 - Env sets are a section of the Vault: under Accounts on phones, at the top of the middle column on
   tablets. There is no new tab; the vault's usual ways in reach it.
-- **One computer at a time.** In 0.4.0 the phone reads sets only from the computer it is connected
+- **One computer at a time.** The phone reads sets only from the computer it is connected
   to now. Sets on other computers show as of their last sync.
 - Requests from the computer need no navigation. Release, push and join sheets open over whatever is
   on screen, even while the vault is locked (they offer Unlock or Decline until it opens). A request
@@ -941,7 +941,7 @@ teammate's with key words. It runs the same env engine, with these differences:
   answers, and focus starts on the request rather than a button, so a stray click, Enter or Space
   can't approve it.
 - **Confirmation** is the deck's app lock: Touch ID on a Mac that has it, otherwise the deck's
-  passcode. Windows Hello is not offered yet.
+  passcode. Windows Hello is not offered.
 - **Storage.** The env identity and each set's data keys are sealed with Electron's `safeStorage`
   in `<AUTHDECK_HOME>/deck/secrets.bin` (the Keychain on macOS, Windows' data protection, or a
   Linux keyring). Set copies are files in `<AUTHDECK_HOME>/deck/files/`, still encrypted. On Linux
@@ -1081,8 +1081,7 @@ After a compromise, rotate every value of every set released to that computer.
   and then drive the agent the way a paired phone does. It can also start the agent with a PATH of
   its own, or change the installed app. Keep the computer free of malware. What is covered: other
   programs can't use AuthDeck Agent as a script runtime, or start it with Chromium's launcher or
-  debugging switches. A later release will keep pairings in the system keychain and sign the Mac app
-  with a Developer ID, which narrows this.
+  debugging switches.
 
 - A lost owner phone in someone else's hands can replace the set's recovery phrase before you take
   the set over. Your phrase then no longer opens it; the way out is a new set with rotated values.
@@ -1113,10 +1112,10 @@ After a compromise, rotate every value of every set released to that computer.
 - A computer deck holds set keys on the computer itself, protected only by the computer's key
   store. On Windows and Linux any program running as you can ask for them.
 - No server means no push notifications. A member device must have AuthDeck open and reach the
-  computer to answer (a computer deck answers while AuthDeck Agent runs); `run` waits 60 seconds. In 0.4.0 a phone reads sets only from the computer it
-  is connected to.
+  computer to answer (a computer deck answers while AuthDeck Agent runs); `run` waits 60 seconds. A phone
+  reads sets only from the computer it is connected to.
 - One owner device per set. Without a recovery phrase, losing it freezes the member list.
 - Times in the file are each device's own clock. A clock far ahead wins ties between two changes to
   one variable at the same version; it never changes who is in the set.
 - Dev, stage and prod are separate sets, each with its own members. CI and headless machines have no
-  way to get values in 0.4.
+  way to get values.
