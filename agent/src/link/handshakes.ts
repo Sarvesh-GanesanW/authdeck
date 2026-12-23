@@ -30,7 +30,7 @@ import { SecureChannel } from './channel';
 import { CPACE_ELEMENT_BYTES, CpaceInitiator, cpaceRespond, type CpaceInputs } from './cpace';
 import { LinkError, LinkRefusal } from './errors';
 import { FRAME, decodeFrame, encodeFrame, expectFrame } from './frames';
-import type { LinkKeyPair } from './keys';
+import type { LinkKeyPair, StaticKey } from './keys';
 import { HandshakeState, IK, XX_PSK0 } from './noise';
 
 const SESSION_PROLOGUE = utf8Encode('authdeck/link/session/v2');
@@ -181,7 +181,7 @@ export class SessionClient {
   private readonly handshake: HandshakeState;
 
   constructor(
-    device: LinkKeyPair,
+    device: StaticKey,
     agentKey: Uint8Array,
     random: RandomBytes,
     private readonly pair?: PairRequest & { secret: string },
@@ -211,7 +211,7 @@ export class PinPairingClient {
   private agent: AgentInfo | null = null;
 
   constructor(
-    private readonly device: LinkKeyPair,
+    private readonly device: StaticKey,
     pin: string,
     private readonly request: PairRequest,
     private readonly random: RandomBytes,

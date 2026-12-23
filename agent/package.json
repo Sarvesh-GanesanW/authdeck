@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "node --import tsx --import ./test/setup/multiDevice.ts --test --test-reporter=spec \"test/**/*.test.ts\"",
     "smoke": "node scripts/smoke.mjs"
   },

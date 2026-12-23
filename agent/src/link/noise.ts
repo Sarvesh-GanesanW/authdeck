@@ -10,7 +10,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, takeRandom, utf8Encode, type RandomBytes } from '../vault/bytes';
 import { LinkError } from './errors';
-import { linkKeyFromSecret, type LinkKeyPair } from './keys';
+import { linkKeyFromSecret, type LinkKeyPair, type StaticKey } from './keys';
 
 export const DH_LEN = 32;
 const HASH_LEN = 32;
@@ -188,7 +188,7 @@ export interface HandshakeOptions {
   pattern: HandshakePattern;
   initiator: boolean;
   prologue: Uint8Array;
-  staticKey: LinkKeyPair;
+  staticKey: StaticKey;
   /** Required when the pattern has the responder's static key as a pre-message and this side is the initiator. */
   remoteStatic?: Uint8Array;
   /** Required for psk patterns: 32 bytes. */
@@ -201,7 +201,7 @@ export class HandshakeState {
   private readonly symmetric: SymmetricState;
   private readonly pattern: HandshakePattern;
   private readonly initiator: boolean;
-  private readonly staticKey: LinkKeyPair;
+  private readonly staticKey: StaticKey;
   private readonly psk: Uint8Array | null;
   private readonly usesPsk: boolean;
   private readonly random: RandomBytes;
@@ -331,8 +331,12 @@ export class HandshakeState {
     const responderUses = token[1] === 'e' ? 'ephemeral' : 'static';
     const mine = this.initiator ? initiatorUses : responderUses;
     const theirs = this.initiator ? responderUses : initiatorUses;
-    const secret = mine === 'ephemeral' ? this.ephemeral?.secret : this.staticKey.secret;
     const publicKey = theirs === 'ephemeral' ? this.remoteEphemeral : this.remoteStatic;
+    if (mine === 'static' && 'sharedWith' in this.staticKey && publicKey) {
+      this.symmetric.mixKey(this.staticKey.sharedWith(publicKey));
+      return;
+    }
+    const secret = mine === 'ephemeral' ? this.ephemeral?.secret : 'secret' in this.staticKey ? this.staticKey.secret : undefined;
     if (!secret || !publicKey) throw new Error(`The ${token} step is missing a key; the pattern is wrong.`);
     this.symmetric.mixKey(dh(secret, publicKey));
   }

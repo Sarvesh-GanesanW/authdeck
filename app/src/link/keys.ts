@@ -12,6 +12,17 @@ export interface LinkKeyPair {
   public: Uint8Array;
 }
 
+/**
+ * A static key that nobody can read out, only use: a browser's (browserKey.ts). It does the
+ * Diffie-Hellman step itself and gives back the shared value.
+ */
+export interface SealedStaticKey {
+  public: Uint8Array;
+  sharedWith(publicKey: Uint8Array): Uint8Array;
+}
+
+export type StaticKey = LinkKeyPair | SealedStaticKey;
+
 export function linkKeyFromSecret(secret: Uint8Array): LinkKeyPair {
   if (secret.length !== LINK_KEY_BYTES) throw new Error(`A link key is ${LINK_KEY_BYTES} bytes, not ${secret.length}.`);
   return { secret, public: x25519.getPublicKey(secret) };
