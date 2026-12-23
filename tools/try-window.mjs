@@ -141,12 +141,25 @@ function states(now) {
     transfers: [],
     receivers: [],
     receiveDir: { short: '~/Downloads/AuthDeck', full: 'C:\\Users\\sam\\Downloads\\AuthDeck' },
+    websites: { websites: [], asked: [], folders: [], editors: [], commandKeys: [] },
+    websitePin: null,
+    connectedBrowsers: [],
+    websitesRequested: false,
     ...over,
   });
   const paired = (over = {}) => base({ devices, activity, receivers: [{ deviceId: 'd1', deviceName: 'Pixel 8', connected: true }], startAtSignIn: true, ...over });
   const mac = (over = {}) => paired({ platform: 'macos', commandRunner: runners.macos, cliPath: { state: 'absent', location: '/usr/local/bin/authdeck' }, ...over });
   const long = 'Living room tablet that belongs to the whole team and has a very long name';
   const cli = (cliPath) => paired({ cliPath });
+  const browser = (deviceId, name, ago = 5 * MINUTE) => ({ deviceId, name, pairedAt: iso(9 * DAY), lastSeenAt: iso(ago) });
+  const site = (origin, browsers = [], phoneKeys = 0) => ({ origin, browsers, phoneKeys });
+  const editors = [{ id: 'code', name: 'Visual Studio Code' }, { id: 'zed', name: 'Zed' }];
+  const folders = [{ number: 1, name: 'garden', path: 'C:\\Users\\sam\\code\\garden' }, { number: 2, name: 'kitchen', path: 'C:\\Users\\sam\\code\\kitchen', editorId: 'zed' }];
+  const commandKey = (id, label, command, over = {}) => ({ id, label, page: 'Everyday', from: 'Pixel 8', command, asks: false, askedByDevice: false, ...over });
+  const commandKeys = [commandKey('k1', 'Tests', 'npm test'), commandKey('k2', 'Deploy', 'npm run deploy', { asks: true, askedByDevice: true }), commandKey('k3', 'Clean up', 'git clean -fdx', { asks: true })];
+  const websites = (view = {}, over = {}) => paired({ websitesRequested: true, websites: { websites: [], asked: [], folders: [], editors, commandKeys: [], ...view }, ...over });
+  const WORK = 'https://work.example.com';
+  const pin = (origin) => ({ site: origin, pin: '739204', closesAt: now + 599_000 });
 
   return {
     starting: base({ agent: { state: 'starting' } }),
@@ -190,6 +203,25 @@ function states(now) {
     'command not on the PATH yet': cli({ state: 'installed', location: '/home/sam/.local/bin/authdeck', onPath: false }),
     'command needs fixing': cli({ state: 'stale', location: '/usr/local/bin/authdeck' }),
     'command name taken': cli({ state: 'taken', location: '/usr/local/bin/authdeck' }),
+    'websites, none yet': websites(),
+    'websites, none yet and no phone': websites({}, { devices: [], receivers: [], activity: [] }),
+    'websites, one asked and was refused': websites({ asked: [WORK] }),
+    'websites, the PIN': websites({ websites: [site(WORK)], folders }, { websitePin: pin(WORK) }),
+    'websites, the PIN for one more browser': websites({ websites: [site(WORK, [browser('web:1', 'Chrome')]), site('https://notes.example.com')], folders }, { websitePin: pin(WORK), connectedBrowsers: ['web:1'] }),
+    'websites, the PIN on a Mac': websites({ websites: [site(WORK)], folders }, { platform: 'macos', commandRunner: runners.macos, websitePin: pin(WORK) }),
+    'websites, one browser': websites({ websites: [site(WORK, [browser('web:1', 'Chrome')], 1)], folders, commandKeys }, { connectedBrowsers: ['web:1'] }),
+    'websites, several browsers': websites({ websites: [site(WORK, [browser('web:1', 'Chrome'), browser('web:2', 'Edge', DAY), browser('web:3', 'Firefox', 9 * DAY)], 4), site('http://localhost:3000', [browser('web:4', 'Chrome', 2 * HOUR)])], asked: ['https://other.example.com'], folders, commandKeys }, { connectedBrowsers: ['web:1'] }),
+    'websites, a browser taken away': websites({ websites: [site(WORK)], folders, commandKeys }),
+    'websites, ask here first': websites({ websites: [site(WORK, [browser('web:1', 'Chrome')])], commandKeys: [...commandKeys, ...Array.from({ length: 9 }, (_, i) => commandKey(`m${i}`, `Script ${i + 1}`, `node scripts/${i + 1}.mjs`))] }, { connectedBrowsers: ['web:1'] }),
+    'websites, no editor found': websites({ websites: [site(WORK, [browser('web:1', 'Chrome')])], folders, editors: [] }),
+    'websites, long names': websites({
+      websites: [site(`https://${'a-very-long-name-of-a-company-'.repeat(4)}work.example.com:8443`, [browser('web:1', 'Chrome')], 12)],
+      asked: [`https://${'another-long-name-'.repeat(8)}.example.com`],
+      folders: [{ number: 1, name: `the-whole-platform-${'with-everything-'.repeat(5)}in-it`, path: `C:\\Users\\sam\\${'a-rather-deep-folder\\'.repeat(8)}garden` }],
+      editors: [{ id: 'code', name: 'Visual Studio Code Insiders, exploration build' }],
+      commandKeys: [commandKey('k1', `Run ${'the whole test suite '.repeat(5)}`, 'npm test -- --grep invoices '.repeat(8)), commandKey('k2', 'Deploy', 'npm run deploy', { asks: true, askedByDevice: true, from: long })],
+    }),
+    'a website pressed a key': paired({ activity: [{ ...activity[1], id: 90, deviceName: 'Chrome', site: WORK }, { ...activity[2], id: 91, deviceName: 'Chrome', site: `https://${'a-very-long-name-'.repeat(8)}example.com` }, ...activity] }),
     'ready on a long address': paired({ agent: running({ hosts: ['192.168.100.200'] }), activity: [] }),
   };
 }
@@ -197,6 +229,8 @@ function states(now) {
 /** Words of these states that are too long for their place; each must then say itself in full on hover. */
 const MAY_CUT = {
   'files, long name': [/^Meeting recording/, /^a-long-name/],
+  'websites, long names': [/^https:/, /^the-whole-platform/, /^C:/, /^Visual Studio Code Insiders/, /^Run the whole/, /^npm /, /^Set on Living/, /^One browser/],
+  'a website pressed a key': [/^npm /],
   'long names': [/Living room/, /npm /, /billing/, /Run the whole/, /Ran with/],
 };
 
@@ -253,7 +287,11 @@ function standIn(names) {
   window.authdeck = Object.fromEntries(
     names.map((name) => [
       name,
-      name === 'onState' ? (listener) => (window.__push = listener) : (...args) => window.__calls.push([name, ...args]),
+      name === 'onState' ? (listener) => (window.__push = listener) : (...args) => {
+            window.__calls.push([name, ...args]);
+            // The one question with an answer: what is wrong with the address, or nothing.
+            return name === 'addWebsite' ? Promise.resolve(window.__wrong ?? null) : undefined;
+          },
     ]),
   );
 }
@@ -344,7 +382,17 @@ function askedBy(focusKey, state) {
   if (focusKey === 'settings') return ['openSettings', 'anchor'];
   if (focusKey.startsWith('cancel-')) return ['cancelTransfer', focusKey.slice('cancel-'.length)];
   if (focusKey.startsWith('show-')) return ['showReceivedFile', focusKey.slice('show-'.length)];
-  if (focusKey === 'back') return ['setPairingRequested', false];
+  if (focusKey === 'back') return [state.websitesRequested ? 'setWebsitesRequested' : 'setPairingRequested', false];
+  if (focusKey === 'websites') return ['setWebsitesRequested', true];
+  if (focusKey === 'site-add') return ['addWebsite', ''];
+  if (focusKey.startsWith('site-allow-')) return ['addWebsite', focusKey.slice('site-allow-'.length)];
+  if (focusKey.startsWith('site-pin-')) return ['showWebsitePin', state.websitePin?.site === focusKey.slice('site-pin-'.length) ? null : focusKey.slice('site-pin-'.length)];
+  if (focusKey.startsWith('site-remove-')) return ['removeWebsite', focusKey.slice('site-remove-'.length)];
+  if (focusKey.startsWith('browser-remove-')) return ['removeBrowser', focusKey.slice('browser-remove-'.length)];
+  if (focusKey === 'folder-add') return ['addProjectFolder'];
+  if (focusKey.startsWith('folder-remove-')) return ['removeProjectFolder', Number(focusKey.slice('folder-remove-'.length))];
+  if (focusKey.startsWith('folder-editor-')) return ['chooseEditor', Number(focusKey.slice('folder-editor-'.length)), 'anchor'];
+  if (focusKey.startsWith('ask-')) return ['setAskFirst', focusKey.slice('ask-'.length), !state.websites.commandKeys.find((k) => `ask-${k.id}` === focusKey).asks];
   if (focusKey.startsWith('end-grant-')) return ['endGrant', focusKey.slice('end-grant-'.length)];
   if (focusKey.startsWith('unpair-')) return ['unpair', focusKey.slice('unpair-'.length)];
   return null;
@@ -359,14 +407,14 @@ async function pressAll(page, look, all) {
       [...document.querySelectorAll('button')].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.dataset.focusKey ?? b.id),
     );
     for (const focusKey of keys) {
-      const target = page.locator(focusKey === 'back' || focusKey === 'settings' ? `#${focusKey}` : `[data-focus-key="${focusKey}"]`);
+      const target = page.locator(['back', 'settings', 'websites'].includes(focusKey) ? `#${focusKey}` : `[data-focus-key="${focusKey}"]`);
       await page.evaluate(() => (window.__calls.length = 0));
       await target.click();
       const calls = await page.evaluate(() => window.__calls);
       const wanted = askedBy(focusKey, state);
-      const got = calls[0] && (wanted?.[1] === 'anchor' ? [calls[0][0], typeof calls[0][1]?.left === 'number' && calls[0][1]?.bottom > 0 ? 'anchor' : calls[0][1]] : calls[0]);
+      const got = calls[0]?.map((arg) => (typeof arg?.left === 'number' && arg.bottom > 0 ? 'anchor' : arg));
       expect(!!wanted && calls.length === 1 && JSON.stringify(got) === JSON.stringify(wanted), name, look, `the button ${focusKey} asked for ${JSON.stringify(calls)}, not ${JSON.stringify(wanted)}`);
-      pressed.add(focusKey.replace(/-(d|g|t)\d+$/, ''));
+      pressed.add(focusKey.replace(/-(d|g|t)\d+$/, '').replace(/^(site-allow|site-pin|site-remove|browser-remove|folder-remove|folder-editor|ask)-.*$/, '$1'));
     }
   }
   return pressed;
@@ -415,6 +463,14 @@ async function behaviour(page, look, all) {
     'files, every state': 'slides.pdfWaiting for Kitchen tablet',
     'one grant': 'Pixel 8 allowed it for 15 minutes. Used by npm run dev.',
     pairing: 'After pairing, the app shows the same words for Workbench.',
+    'websites, none yet': 'No website may do that now.',
+    'websites, one asked and was refused': 'Asked to show your deck and was refused',
+    'websites, the PIN': 'Type this PIN on the website:',
+    'websites, one browser': 'One browser, one key on your phone',
+    'websites, several browsers': '3 browsers, 4 keys on your phone',
+    'websites, a browser taken away': 'No browser connected yet',
+    'websites, ask here first': 'this computer asks you before a website may press it.',
+    'a website pressed a key': 'Pressed on https://work.example.com',
   };
   for (const [name, sentence] of Object.entries(words)) {
     await show(page, all[name]);
@@ -426,6 +482,36 @@ async function behaviour(page, look, all) {
   expect(/^1[34]:\d\d left$/.test(left), where, look, `the grant says "${left}"`);
   await page.waitForFunction((was) => document.querySelector('.grant-left').textContent !== was, left);
   steps++;
+
+  // Websites: the PIN runs out before the eyes, an address says what is wrong with it, and what is
+  // typed stays while the window hears news.
+  await show(page, all['websites, the PIN']);
+  const works = await text('[data-site-ends-at]');
+  expect(/^Works for 9:\d\d, on this website only\.$/.test(works), where, look, `the PIN of a website says "${works}"`);
+  await page.waitForFunction((was) => document.querySelector('[data-site-ends-at]').textContent !== was, works);
+  steps++;
+  expect(await page.getByRole('group', { name: 'PIN 739 204' }).isVisible(), where, look, 'the PIN of a website is not named for screen readers');
+  await show(page, all['websites, none yet']);
+  expect((await page.getByText('Ask here first').count()) === 0, where, look, 'keys can ask first with no website to ask for');
+  const field = page.getByLabel('Address of the website');
+  await field.fill('work.example.com');
+  await page.evaluate(() => (window.__wrong = 'Type the whole address, with https:// in front.'));
+  await field.press('Enter');
+  await page.getByRole('alert').getByText('Type the whole address').waitFor();
+  expect((await field.inputValue()) === 'work.example.com' && (await field.getAttribute('aria-invalid')) === 'true', where, look, 'a wrong address is lost or not marked');
+  await field.fill('https://work.exam');
+  await page.evaluate((value) => window.__push(value), all['websites, none yet']);
+  await page.keyboard.type('ple.com');
+  expect((await field.inputValue()) === 'https://work.example.com', where, look, `typing while a new state arrives gives "${await field.inputValue()}"`);
+  await page.keyboard.press('Home');
+  await page.evaluate((value) => window.__push(value), all['websites, none yet']);
+  expect((await field.evaluate((e) => e.selectionStart)) === 0, where, look, 'the caret jumps when a new state arrives');
+  await page.evaluate(() => (window.__wrong = null));
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.waitForFunction(() => document.getElementById('site-address').value === '');
+  expect(JSON.stringify(await page.evaluate(() => window.__calls)) === JSON.stringify([['addWebsite', 'work.example.com'], ['addWebsite', 'https://work.example.com']]) && (await text('#site-problem')) === '', where, look, 'an address is not handed over, or its old problem stays');
+  await show(page, all['websites, ask here first']);
+  expect(await page.getByRole('switch', { name: 'Ask here first: Deploy' }).isDisabled(), where, look, 'a mark set on the phone can be taken away here');
 
   // Files: how far each is, and where dropped ones go.
   await show(page, all['files, every state']);
@@ -467,6 +553,13 @@ async function behaviour(page, look, all) {
   for (const id of rows.devices) expect((await menuOf(id, () => page.locator(`[data-device="${id}"]`).click({ button: 'right' }))) === JSON.stringify({ deviceId: id }), where, look, `the row of ${id} opens another menu`);
   for (const id of rows.files) expect((await menuOf(id, () => page.locator(`[data-file="${id}"]`).click({ button: 'right' }))) === JSON.stringify({ rowId: id }), where, look, `the row of ${id} opens another menu`);
   expect((await menuOf('the header', () => page.locator('#status-text').click({ button: 'right' }))) === '{}', where, look, 'the header opens the menu of a row');
+  await show(page, all['websites, one browser']);
+  expect((await menuOf('a website', () => page.locator('[data-site]').first().click({ button: 'right', position: { x: 120, y: 20 } }))) === JSON.stringify({ site: 'https://work.example.com' }), where, look, 'the row of a website opens another menu');
+  // The field for an address keeps the menu of a text field, which AuthDeck Agent opens itself.
+  await page.evaluate(() => (window.__calls.length = 0));
+  expect(await page.evaluate(() => document.getElementById('site-address').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))), where, look, 'the field for an address has no menu to paste with');
+  expect((await calls()).length === 0, where, look, 'the field for an address opens two menus');
+  await show(page, all['files, every state']);
   await page.locator(`[data-focus-key="unpair-${rows.devices[0]}"]`).focus();
   expect((await menuOf('the keyboard', () => page.keyboard.press('Shift+F10'))) === JSON.stringify({ deviceId: rows.devices[0] }), where, look, 'the keyboard opens no menu of the row it is on');
 
@@ -547,7 +640,7 @@ async function main() {
         const before = problems.size;
         const pressed = await pressAll(page, look, all);
         await behaviour(page, look, all);
-        const kinds = ['copy', 'new-pin', 'pair-another', 'start-at-sign-in', 'runner', 'cli-path', 'open-settings', 'retry', 'end-all-grants', 'back', 'end-grant', 'unpair', 'open-deck', 'reset-deck', 'send-files', 'settings', 'cancel', 'show'];
+        const kinds = ['copy', 'new-pin', 'pair-another', 'start-at-sign-in', 'runner', 'cli-path', 'open-settings', 'retry', 'end-all-grants', 'back', 'end-grant', 'unpair', 'open-deck', 'reset-deck', 'send-files', 'settings', 'cancel', 'show', 'websites', 'site-add', 'site-allow', 'site-pin', 'site-remove', 'browser-remove', 'folder-add', 'folder-remove', 'folder-editor', 'ask'];
         const never = kinds.filter((kind) => !pressed.has(kind));
         expect(never.length === 0, 'the window', look, `no state has the button ${never.join(', ')}`);
         console.log(`${problems.size === before ? 'ok ' : 'BAD'} ${look}: every button and what moves`);
