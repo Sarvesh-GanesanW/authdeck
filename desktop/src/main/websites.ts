@@ -10,6 +10,8 @@ import { websiteAddress } from '../../../agent/src/websites';
 
 /** The most of a command a question shows; more would push the buttons off a small screen. */
 const MAX_QUESTION_CHARS = 900;
+/** A yes sooner than this was a click on its way to something else: the website chooses when the question appears. */
+const TOO_FAST_MS = 1000;
 
 export interface WebsiteWindowDeps {
   control: () => WebsiteControl | null;
@@ -21,6 +23,8 @@ export interface WebsiteWindowDeps {
   /** The system's folder picker; null when it was cancelled. */
   chooseFolder: () => Promise<string | null>;
   changed: () => void;
+  /** Milliseconds that only go forward (tests pass their own). */
+  now?: () => number;
 }
 
 const problem = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -118,9 +122,15 @@ export class WebsiteWindow {
 
   /** Yes only for the button that says so: closing the question, or nobody answering, is a no. */
   async ask({ signal, ...question }: PressQuestion): Promise<boolean> {
+    const now = this.deps.now ?? (() => performance.now());
+    const { message, detail } = questionText(question);
     this.deps.bringForward();
-    const { response } = await this.deps.message({ type: 'question', buttons: ['Run it', 'No'], defaultId: 1, cancelId: 1, noLink: true, ...questionText(question), signal });
-    return response === 0 && !signal.aborted;
+    for (let again = ''; ; again = 'That click was too fast to be an answer. Read it, then choose.\n\n') {
+      const shownAt = now();
+      const { response } = await this.deps.message({ type: 'question', buttons: ['Run it', 'No'], defaultId: 1, cancelId: 1, noLink: true, message, detail: `${again}${detail}`, signal });
+      if (response !== 0 || signal.aborted) return false;
+      if (now() - shownAt >= TOO_FAST_MS) return true;
+    }
   }
 
   private async change(failed: string, change: (control: WebsiteControl) => void | Promise<void>): Promise<void> {

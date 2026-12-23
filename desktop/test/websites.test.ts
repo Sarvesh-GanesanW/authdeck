@@ -33,7 +33,9 @@ function load(): Loaded {
 
 const loaded = load();
 
-function world(answers: number[]) {
+/** `takes`: how long the person looks at each question, in ms; long enough unless a test says so. */
+function world(answers: number[], takes: number[] = []) {
+  let clock = 0;
   const config = { devices: [], pin: '1', pairSecret: 's' } as unknown as AgentConfig;
   const asked: { message: string; detail?: string; buttons?: string[]; defaultId?: number; cancelId?: number }[] = [];
   const pins: string[] = [];
@@ -54,7 +56,12 @@ function world(answers: number[]) {
     control: () => control,
     closePin: () => {},
     bringForward: () => forward++,
-    message: async (options) => (asked.push(options), { response: answers.shift() ?? 1 }),
+    message: async (options) => {
+      asked.push(options);
+      clock += takes.shift() ?? 5000;
+      return { response: answers.shift() ?? 1 };
+    },
+    now: () => clock,
     chooseFolder: async () => null,
     changed: () => {},
   });
@@ -114,6 +121,34 @@ describe('websites in the window', () => {
     assert.equal(text.message, `Run "Tests" for ${SITE}?`);
     assert.doesNotMatch(text.detail, /[\u0007\u202e]/);
     assert.match(text.detail, /It goes on\. \d+ characters/);
+  });
+});
+
+describe('a click that was meant for the page', () => {
+  // The website chooses the moment the question appears, so it can put it under a click that is on its way.
+  const question = { site: SITE, key: 'Tests', title: 'Command', detail: 'npm test' };
+
+  it('is no yes: one that comes faster than anybody reads is asked again', async () => {
+    const signal = new AbortController().signal;
+    const quick = world([0, 0, 0], [40, 600, 3000]);
+    assert.equal(await quick.window.ask({ ...question, signal }), true);
+    assert.equal(quick.asked.length, 3);
+    assert.match(quick.asked[1]!.detail!, /too fast/);
+    assert.doesNotMatch(quick.asked[0]!.detail!, /too fast/);
+    const thenNo = world([0, 1], [40, 3000]);
+    assert.equal(await thenNo.window.ask({ ...question, signal }), false);
+    const no = world([1, 0], [40]);
+    assert.equal(await no.window.ask({ ...question, signal }), false, 'a no counts at once');
+    assert.equal(no.asked.length, 1);
+  });
+
+  it('asks nothing again once the time is over', async () => {
+    const over = new AbortController();
+    const w = world([0, 0], [40]);
+    const asking = w.window.ask({ ...question, signal: over.signal });
+    over.abort();
+    assert.equal(await asking, false);
+    assert.equal(w.asked.length, 1);
   });
 });
 
