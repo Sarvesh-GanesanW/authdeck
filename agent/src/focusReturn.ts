@@ -102,11 +102,16 @@ export function isReturnTarget(props: X11WindowProps, deckPid: number): boolean 
   return props.pid !== deckPid && !props.hidden && !props.furniture;
 }
 
+/** Returned by `previous()` when focus left the deck before we looked for the window below it. */
+const DECK_NOT_IN_FRONT = Symbol('deck_not_in_front');
+const X11_DISPLAY_ERROR = /can'?t open display|cannot open display|unable to open display/i;
+const X11_BAD_WINDOW = /\bBadWindow\b/i;
+
 /** What returning focus needs from one desktop. Window or app ids are opaque strings. */
 interface FocusMover {
   deckInFront(): Promise<boolean>;
-  /** The app or window that was in front before the deck, or null when there is none. */
-  previous(): Promise<string | null>;
+  /** The app or window that was in front before the deck, null when none, or DECK_NOT_IN_FRONT if the deck already lost focus. */
+  previous(): Promise<string | null | typeof DECK_NOT_IN_FRONT>;
   bringForward(target: string): Promise<void>;
   isInFront(target: string): Promise<boolean>;
 }
@@ -169,6 +174,7 @@ async function returnFocusWith(mover: FocusMover, clock: FocusClock): Promise<vo
   // The run request can arrive before the click has finished making the deck the app in front.
   if (!(await waitUntil(() => mover.deckInFront(), DECK_ACTIVATION_WAIT_MS, clock))) return;
   const target = await mover.previous();
+  if (target === DECK_NOT_IN_FRONT) return;
   if (target === null) throw noAppToReturnTo();
   await mover.bringForward(target);
   if (!(await waitUntil(() => mover.isInFront(target), FOCUS_RETURN_WAIT_MS, clock))) throw didNotComeBack();
@@ -177,17 +183,29 @@ async function returnFocusWith(mover: FocusMover, clock: FocusClock): Promise<vo
   await clock.sleep(FOCUS_SETTLE_MS);
 }
 
+/** Runs a probe and checks spawn failure and timeout; callers handle non-zero exits. */
+async function runChecked(
+  deps: FocusReturnDeps,
+  cmd: string,
+  args: readonly string[],
+  purpose: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<ProcessOutcome> {
+  let outcome: ProcessOutcome;
+  try {
+    outcome = await deps.runCommand(cmd, args, { timeoutMs, tailChars: 4000 });
+  } catch (err) {
+    if (isSpawnNotFound(err)) throw missingTool(cmd, purpose);
+    throw err;
+  }
+  if (outcome.timedOut) throw new AgentError('failed', `${cmd} took too long to ${purpose}.`, 'Click into the app, then press the key again.');
+  return outcome;
+}
+
 /** Runs a probe and returns its stdout; a missing tool, a timeout or a failure is an AgentError. */
 function commandOutput(deps: FocusReturnDeps, failure: FailureStyle) {
   return async (cmd: string, args: readonly string[], purpose: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<string> => {
-    let outcome: ProcessOutcome;
-    try {
-      outcome = await deps.runCommand(cmd, args, { timeoutMs, tailChars: 4000 });
-    } catch (err) {
-      if (isSpawnNotFound(err)) throw missingTool(cmd, purpose);
-      throw err;
-    }
-    if (outcome.timedOut) throw new AgentError('failed', `${cmd} took too long to ${purpose}.`, 'Click into the app, then press the key again.');
+    const outcome = await runChecked(deps, cmd, args, purpose, timeoutMs);
     if (outcome.exitCode !== 0) throw classifyFailure(failure, cmd, purpose, outcome.stderr || outcome.stdout, deps.hostAppName);
     return outcome.stdout;
   };
@@ -229,15 +247,17 @@ function windowsMover(deps: FocusReturnDeps): FocusMover {
     throw new AgentError('failed', `Could not ${purpose}: ${response.error ?? 'unknown error'}`, 'Click into the app, then press the key again.');
   };
   const front = () => ask({ op: 'frontWindow' }, 'see which window is in front');
+  const isDeckFront = (response: WinHelperResponse): response is WinHelperResponse & { window: string } =>
+    response.pid === deps.ownPid && Boolean(response.window) && response.window !== '0';
   return {
     async deckInFront() {
-      return (await front()).pid === deps.ownPid;
+      return isDeckFront(await front());
     },
     async previous() {
-      const deckWindow = (await front()).window;
-      if (!deckWindow) return null;
-      const below = await ask({ op: 'windowBelow', window: deckWindow, pid: deps.ownPid }, 'find the window you were in');
-      return below.ok ? (below.window ?? null) : null;
+      const current = await front();
+      if (!isDeckFront(current)) return DECK_NOT_IN_FRONT;
+      const below = await ask({ op: 'windowBelow', window: current.window, pid: deps.ownPid }, 'find the window you were in');
+      return below.ok && below.window && below.window !== '0' ? below.window : null;
     },
     async bringForward(window) {
       await ask({ op: 'raiseWindow', window }, RETURN_PURPOSE);
@@ -250,17 +270,35 @@ function windowsMover(deps: FocusReturnDeps): FocusMover {
 
 function x11Mover(deps: FocusReturnDeps): FocusMover {
   const output = commandOutput(deps, 'xdotool');
-  const activeWindow = async () => (await output('xdotool', ['getactivewindow'], 'see which window is in front')).trim();
+  const optionalOutput = async (cmd: string, args: readonly string[], purpose: string): Promise<string | null> => {
+    const outcome = await runChecked(deps, cmd, args, purpose);
+    if (outcome.exitCode === 0) return outcome.stdout;
+    const detail = outcome.stderr || outcome.stdout;
+    if (X11_DISPLAY_ERROR.test(detail)) throw classifyFailure('xdotool', cmd, purpose, detail, deps.hostAppName);
+    return null;
+  };
+  const activeWindow = async (): Promise<string | null> => {
+    const stdout = await optionalOutput('xdotool', ['getactivewindow'], 'see which window is in front');
+    const trimmed = stdout?.trim() ?? '';
+    return /^\d+$/.test(trimmed) ? trimmed : null;
+  };
   return {
     async deckInFront() {
       const active = await activeWindow();
-      if (!/^\d+$/.test(active)) return false;
-      return (await output('xdotool', ['getwindowpid', active], 'see which app is in front')).trim() === String(deps.ownPid);
+      if (active === null) return false;
+      const pid = await optionalOutput('xdotool', ['getwindowpid', active], 'see which app is in front');
+      return pid?.trim() === String(deps.ownPid);
     },
     async previous() {
       const stacking = parseClientStacking(await output('xprop', ['-root', '_NET_CLIENT_LIST_STACKING'], 'list the open windows'));
       for (const id of stacking) {
-        const props = parseX11WindowProps(await output('xprop', ['-id', id, '_NET_WM_PID', '_NET_WM_STATE', '_NET_WM_WINDOW_TYPE'], 'look at an open window'));
+        const outcome = await runChecked(deps, 'xprop', ['-id', id, '_NET_WM_PID', '_NET_WM_STATE', '_NET_WM_WINDOW_TYPE'], 'look at an open window');
+        if (outcome.exitCode !== 0) {
+          const detail = outcome.stderr || outcome.stdout;
+          if (X11_BAD_WINDOW.test(detail)) continue;
+          throw classifyFailure('xdotool', 'xprop', 'look at an open window', detail, deps.hostAppName);
+        }
+        const props = parseX11WindowProps(outcome.stdout);
         if (isReturnTarget(props, deps.ownPid)) return String(Number.parseInt(id, 16));
       }
       return null;

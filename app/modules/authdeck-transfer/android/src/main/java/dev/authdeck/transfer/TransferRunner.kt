@@ -58,9 +58,10 @@ class TransferRunner(
   fun upload(source: ByteSource): String {
     val status = withRetries("status") { api.status(it) }
     checkSamePlan(status)
-    val confirmed = ConcurrentHashMap(transfer.chunkSha256.filterKeys { it in status.chunkSha256 })
-    var pending = plan.missing(status.chunkSha256.keys)
-    setProgress(plan.bytesIn(status.chunkSha256.keys))
+    val validStatusChunks = status.chunkSha256.filterKeys { it in 0 until plan.chunkCount }
+    val confirmed = ConcurrentHashMap(transfer.chunkSha256.filterKeys { it in validStatusChunks })
+    var pending = plan.missing(validStatusChunks.keys)
+    setProgress(plan.bytesIn(validStatusChunks.keys))
     repeat(MAX_RESEND_ROUNDS) {
       runParallel(pending) { index -> sendChunk(source, index, confirmed) }
       // Chunks an earlier run sent but never saw confirmed are hashed here: the only re-read.
@@ -70,7 +71,10 @@ class TransferRunner(
       try {
         return withRetries("finish") { api.finishUpload(it, manifest) }
       } catch (resend: ResendRequested) {
-        pending = resend.chunks.filter { it in 0 until plan.chunkCount }
+        pending = resend.chunks.asSequence().filter { it in 0 until plan.chunkCount }.distinct().toList()
+        if (pending.isEmpty()) {
+          throw TransferFailure(TransferErrorCode.CHUNK_MISMATCH, "The computer kept disagreeing about the file's chunks. Send it again.")
+        }
         pending.forEach(confirmed::remove)
         hooks.onChunksReset(pending)
         setProgress(plan.bytesIn(confirmed.keys))
@@ -81,7 +85,7 @@ class TransferRunner(
 
   /** Fetches the file into [target], checks every chunk against the agent's hashes, and closes the transfer. */
   fun download(target: ByteTarget) {
-    val received = ConcurrentHashMap(transfer.chunkSha256)
+    val received = ConcurrentHashMap(transfer.chunkSha256.filterKeys { it in 0 until plan.chunkCount })
     var pending = plan.missing(received.keys)
     setProgress(plan.bytesIn(received.keys))
     repeat(MAX_RESEND_ROUNDS) {
@@ -138,17 +142,19 @@ class TransferRunner(
     try {
       move { length ->
         moved += length
-        hooks.onProgress(progress.addAndGet(length.toLong()))
+        val current = progress.addAndGet(length.toLong())
+        if (!stop.isStopped && !aborted.get()) hooks.onProgress(current)
       }
     } catch (failure: Throwable) {
-      hooks.onProgress(progress.addAndGet(-moved))
+      val current = progress.addAndGet(-moved)
+      if (!stop.isStopped && !aborted.get()) hooks.onProgress(current)
       throw failure
     }
   }
 
   private fun setProgress(bytes: Long) {
     progress.set(bytes)
-    hooks.onProgress(bytes)
+    if (!stop.isStopped && !aborted.get()) hooks.onProgress(bytes)
   }
 
   private fun writeTarget(write: () -> Unit) {

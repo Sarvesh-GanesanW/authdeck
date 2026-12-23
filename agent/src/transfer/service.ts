@@ -28,6 +28,7 @@ import {
   doneBytes,
   fileIdentity,
   isValidChunkSize,
+  MAX_FILE_SIZE,
   newTransferId,
   openForSending,
   openSource,
@@ -47,11 +48,10 @@ import { TransferRoutes, type TransferFaults } from './routes';
 import { checkSpace, freeBytesOnDisk } from './space';
 import { TokenStore, type TokenTimes } from './tokens';
 
+export { MAX_FILE_SIZE };
 /** An offer, or an upload, that no request ever started ends after this. */
 export const UNSTARTED_TTL_MS = 10 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 60 * 1000;
-/** No single file over 1 TiB: a typo in a size, not a real file. */
-export const MAX_FILE_SIZE = 2 ** 40;
 /** A name longer than this is not a file name. Sanitizing cuts it to 240 bytes anyway. */
 const MAX_RAW_NAME_LENGTH = 4096;
 /** Open transfers per device; it finishes or cancels some before starting more. */
@@ -143,7 +143,7 @@ const FOLDS_CASE = process.platform === 'darwin' || process.platform === 'win32'
 /** Whether `file` is `folder` or inside it; both are real paths. */
 function isInside(file: string, folder: string): boolean {
   const relative = path.relative(FOLDS_CASE ? folder.toLowerCase() : folder, FOLDS_CASE ? file.toLowerCase() : file);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export class FileTransfers implements FileLinkHandler {
@@ -181,15 +181,20 @@ export class FileTransfers implements FileLinkHandler {
       isPaired: deps.isPaired,
       claimConnection: (key, deviceId) => this.server.limits.claim(key, deviceId),
       progress: {
-        set: (record, bytesDone) => this.progress.set(record.id, bytesDone, record.size, labelOf(record)),
+        set: (record, bytesDone) => {
+          if (this.transfers.get(record.id) !== record) return;
+          this.progress.set(record.id, bytesDone, record.size, labelOf(record));
+        },
         add: (record, bytes) => {
+          if (this.transfers.get(record.id) !== record) return;
           if (!this.progress.has(record.id)) this.progress.set(record.id, doneBytes(record), record.size, labelOf(record));
           this.progress.add(record.id, bytes);
         },
       },
+      markPart: (record) => this.markPart(record),
       uploaded: (record, savedAs) => this.uploaded(record, savedAs),
       downloaded: (record) => this.ended(record, 'done'),
-      // Called from inside a chunk PUT or a finish already holding the transfer's turn.
+      // Called inside `exclusive(record.id)` (from placeUpload or putChunk after leaving chunksInFlight).
       failed: (record) => this.endTransferNow(record, 'cancelled'),
       log: this.log,
     });
@@ -224,7 +229,7 @@ export class FileTransfers implements FileLinkHandler {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
     await this.server.close();
-    for (const record of this.transfers.all()) await this.routes.closeFile(record.id);
+    await this.routes.closeAllFiles();
   }
 
   bind(port: FileLinkPort): void {
@@ -255,7 +260,7 @@ export class FileTransfers implements FileLinkHandler {
       case 'file.offer':
         return this.serialized(() => this.offerUpload(deviceId, params));
       case 'file.pull':
-        return this.pull(deviceId, params);
+        return this.serialized(() => this.pull(deviceId, params));
       case 'file.token':
         return Promise.resolve(this.newToken(deviceId, params));
       case 'file.cancel':
@@ -456,7 +461,18 @@ export class FileTransfers implements FileLinkHandler {
       partPrivate: part.isPrivate && this.deps.platform !== 'windows',
     };
     this.routes.adoptFile(id, part.handle);
-    await this.transfers.add(record);
+    try {
+      await this.transfers.add(record);
+    } catch (err) {
+      await this.transfers.remove(id).catch(() => {});
+      await this.routes.closeFile(id);
+      await fsp.rm(partFile, { force: true }).catch(() => {});
+      throw err;
+    }
+    if (this.transfers.get(record.id) !== record || !this.deps.isPaired(deviceId)) {
+      await this.endTransfer(record, 'cancelled');
+      throw notPaired();
+    }
     this.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
     return { ...this.ticket(record), name: safeName, size: record.size, chunkSize };
   }
@@ -468,7 +484,13 @@ export class FileTransfers implements FileLinkHandler {
     const open = this.transfers.all().filter((record) => record.deviceId === deviceId).length;
     if (open >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw rateLimited(`This device already has ${MAX_OPEN_TRANSFERS_PER_DEVICE} transfers open. Finish or cancel some first.`);
     this.offers.delete(offer.offerId);
-    const source = await this.openOffered(offer);
+    let source: fsp.FileHandle | null;
+    try {
+      source = await this.openOffered(offer);
+    } catch (err) {
+      this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
+      throw err;
+    }
     if (!this.deps.isPaired(deviceId)) {
       await source?.close();
       this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
@@ -495,7 +517,19 @@ export class FileTransfers implements FileLinkHandler {
       sourceIdentity: offer.sourceIdentity,
     };
     this.routes.adoptFile(record.id, source);
-    await this.transfers.add(record);
+    try {
+      await this.transfers.add(record);
+    } catch (err) {
+      await this.transfers.remove(record.id).catch(() => {});
+      await this.routes.closeFile(record.id);
+      this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
+      throw err;
+    }
+    if (this.transfers.get(record.id) !== record || !this.deps.isPaired(deviceId)) {
+      await this.endTransfer(record, 'cancelled');
+      this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
+      throw notPaired();
+    }
     this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'accepted', transferId: record.id });
     return { ...this.ticket(record), name: record.name, size: record.size, chunkSize };
   }
@@ -576,6 +610,7 @@ export class FileTransfers implements FileLinkHandler {
     if (this.transfers.get(record.id) !== record) return;
     this.tokens.revokeTransfer(record.id);
     await this.transfers.remove(record.id);
+    await this.routes.abortInFlight(record.id);
     await this.routes.closeFile(record.id);
     if (record.direction === 'upload') {
       await fsp.rm(record.partFile, { force: true }).catch((err: unknown) => {
@@ -586,21 +621,30 @@ export class FileTransfers implements FileLinkHandler {
     this.ended(record, outcome);
   }
 
-  private async uploaded(record: UploadRecord, savedAs: string): Promise<void> {
-    const savedPath = path.join(record.receiveDir, savedAs);
+  private async markPart(record: UploadRecord): Promise<void> {
     try {
-      await (this.deps.markReceived ?? ((file) => markReceived(file, { platform: this.deps.platform, now: this.now })))(savedPath);
+      await (this.deps.markReceived ?? ((file) => markReceived(file, { platform: this.deps.platform, now: this.now })))(record.partFile);
     } catch (err) {
-      this.log(`File transfer: could not mark "${savedAs}" as downloaded (${errorCode(err)}); open it with care.`);
+      this.log(`File transfer: could not mark "${record.name}" as downloaded (${errorCode(err)}); open it with care.`);
     }
-    this.log(`File transfer: saved "${savedAs}" from ${this.deps.deviceName(record.deviceId)} (${record.size} bytes).`);
-    this.ended(record, 'done', savedPath);
   }
 
-  private ended(record: TransferRecord, outcome: 'done' | 'cancelled' | 'expired', savedPath?: string): void {
+  private async uploaded(record: UploadRecord, savedAs: string): Promise<void> {
+    const savedPath = path.join(record.receiveDir, savedAs);
+    this.log(`File transfer: saved "${savedAs}" from ${this.deps.deviceName(record.deviceId)} (${record.size} bytes).`);
+    this.ended(record, 'done', savedPath, record.receiveDir);
+  }
+
+  private ended(record: TransferRecord, outcome: 'done' | 'cancelled' | 'expired', savedPath?: string, receiveDir?: string): void {
     if (outcome === 'done') this.progress.finish(record.id);
     else this.progress.forget(record.id);
     if (outcome === 'done' && record.direction === 'download') this.log(`File transfer: ${this.deps.deviceName(record.deviceId)} received "${record.name}".`);
-    this.emit({ type: 'transfer.ended', ...labelOf(record), outcome, ...(savedPath !== undefined ? { savedPath } : {}) });
+    this.emit({
+      type: 'transfer.ended',
+      ...labelOf(record),
+      outcome,
+      ...(savedPath !== undefined ? { savedPath } : {}),
+      ...(receiveDir !== undefined ? { receiveDir } : {}),
+    });
   }
 }

@@ -11,6 +11,7 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.X509ExtendedTrustManager
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.TlsVersion
@@ -61,25 +62,70 @@ class SpkiPinTrustManager(private val pinnedSpkiSha256Hex: String) : X509Extende
   private fun refuseClients(): Nothing = throw CertificateException("This trust manager only checks the computer.")
 }
 
+/**
+ * Normalizes a host string from the link or JS: strips outer IPv6 brackets (`[::1]` -> `::1`)
+ * and RFC 6874 `%25`-encodes an IPv6 zone ID if present (`fe80::1%wlan0` -> `fe80::1%25wlan0`).
+ */
+internal fun normalizeHost(raw: String): String {
+  val unwrapped = if (raw.startsWith('[') && raw.endsWith(']') && raw.indexOf(':', 1) in 1 until raw.length - 1) {
+    raw.substring(1, raw.length - 1)
+  } else {
+    raw
+  }
+  if (!unwrapped.contains(':')) return unwrapped
+  val zoneSep = unwrapped.indexOf('%')
+  if (zoneSep < 0) return unwrapped
+  val addr = unwrapped.substring(0, zoneSep)
+  val zone = unwrapped.substring(zoneSep + 1)
+  val alreadyEncoded = zone.startsWith("25") && zone.length > 2
+  val encodedZone = if (alreadyEncoded) zone else "25$zone"
+  return "$addr%$encodedZone"
+}
+
+private fun isInvalidHostChar(c: Char): Boolean =
+  c <= '\u001f' || c == '\u007f' || c in " /\\?#@[]"
+
 /** Where to dial and how to trust it. */
 data class AgentAddress(val host: String, val port: Int, val spkiSha256Hex: String) {
-  val baseUrl: String get() = "https://${if (host.contains(':')) "[$host]" else host}:$port"
+  val baseUrl: String
+    get() {
+      val normalized = normalizeHost(host)
+      return "https://${if (normalized.contains(':')) "[$normalized]" else normalized}:$port"
+    }
+
+  /**
+   * OkHttp's canonical host for this address (lowercased hostname or compressed IPv6), or null
+   * when [host] or [port] cannot form a clean `https://<host>:<port>` origin.
+   */
+  fun canonicalHost(): String? {
+    val normalized = normalizeHost(host)
+    if (normalized.isEmpty() || normalized.any(::isInvalidHostChar)) return null
+    val url = baseUrl.toHttpUrlOrNull() ?: return null
+    if (url.port != port || url.encodedPath != "/" || url.username.isNotEmpty() ||
+      url.password.isNotEmpty() || url.query != null || url.fragment != null
+    ) {
+      return null
+    }
+    return url.host
+  }
 }
 
 /**
  * An OkHttp client that speaks only TLS 1.3 over HTTP/1.1 to the pinned agent, with at most
- * [maxConnections] sockets. The agent is dialled by IP address, which its certificate does not
- * name, so the host check is "the address we were told to dial"; the pin proves who answers.
- * Redirects are never followed.
+ * [maxConnections] sockets. The agent is dialled by IP address or local hostname, which its
+ * certificate does not name, so the host check is "the canonical address we were told to dial";
+ * the pin proves who answers. Redirects are never followed.
  * [socketFactory] binds sockets to the job's network when the system gave one.
  */
 fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: SocketFactory? = null): OkHttpClient {
+  val expectedHost = address.canonicalHost()
+    ?: throw TransferFailure(TransferErrorCode.BAD_INPUT, "host is not a valid network address")
   val trustManager = SpkiPinTrustManager(address.spkiSha256Hex)
   val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustManager), null) }
   val tls13Only = ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS).tlsVersions(TlsVersion.TLS_1_3).build()
   val builder = OkHttpClient.Builder()
     .sslSocketFactory(tls.socketFactory, trustManager)
-    .hostnameVerifier { host, _ -> host == address.host }
+    .hostnameVerifier { host, _ -> host.equals(expectedHost, ignoreCase = true) }
     .connectionSpecs(listOf(tls13Only))
     .protocols(listOf(Protocol.HTTP_1_1))
     .connectionPool(ConnectionPool(maxConnections, POOL_KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))

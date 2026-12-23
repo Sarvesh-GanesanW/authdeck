@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import android.os.Process
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.work.Constraints
@@ -26,6 +27,7 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import java.util.concurrent.ExecutionException
 import kotlin.concurrent.thread
 
 private const val EXTRA_TRANSFER_ID = "transferId"
@@ -53,24 +55,15 @@ private class UserInitiatedJobs(private val context: Context) : BackgroundRunner
   private val scheduler = context.getSystemService(JobScheduler::class.java)
 
   override fun schedule(transfer: StoredTransfer) {
-    val anyNetwork = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-    val remaining = (transfer.size - transfer.bytesDone).coerceAtLeast(0)
-    val builder = JobInfo.Builder(jobIdFor(transfer.transferId), ComponentName(context, TransferJobService::class.java))
-      .setUserInitiated(true)
-      .setRequiredNetwork(anyNetwork)
-      .setExtras(PersistableBundle().apply { putString(EXTRA_TRANSFER_ID, transfer.transferId) })
-    if (transfer.direction == Direction.UPLOAD) {
-      builder.setEstimatedNetworkBytes(JobInfo.NETWORK_BYTES_UNKNOWN.toLong(), remaining)
-      // The job holds the read grant of a shared file even after the share screen closes.
-      transfer.sourceUri?.let(Uri::parse)?.takeIf { it.scheme == "content" }?.let { source ->
-        builder.setClipData(ClipData.newRawUri(transfer.name, source), Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      }
-    } else {
-      builder.setEstimatedNetworkBytes(remaining, JobInfo.NETWORK_BYTES_UNKNOWN.toLong())
-    }
-    if (remaining > 0) builder.setMinimumNetworkChunkBytes(minOf(transfer.chunkSize.toLong(), remaining))
+    val (jobInfo, attachedGrant) = buildJobInfo(transfer, attachReadGrant = true)
     val result = try {
-      scheduler.schedule(builder.build())
+      try {
+        scheduler.schedule(jobInfo)
+      } catch (denied: SecurityException) {
+        if (!attachedGrant) throw denied
+        Log.w(TAG, "job read grant was refused; scheduling without clipData: ${denied.javaClass.name}")
+        scheduler.schedule(buildJobInfo(transfer, attachReadGrant = false).first)
+      }
     } catch (refused: RuntimeException) {
       throw TransferFailure(TransferErrorCode.NOT_ALLOWED, "Android only starts a transfer while AuthDeck is on screen. Open AuthDeck and try again.", refused)
     }
@@ -78,6 +71,34 @@ private class UserInitiatedJobs(private val context: Context) : BackgroundRunner
       throw TransferFailure(TransferErrorCode.NOT_ALLOWED, "Android would not start the transfer. Open AuthDeck and try again.")
     }
   }
+
+  private fun buildJobInfo(transfer: StoredTransfer, attachReadGrant: Boolean): Pair<JobInfo, Boolean> {
+    val anyNetwork = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+    val remaining = (transfer.size - transfer.bytesDone).coerceAtLeast(0)
+    val builder = JobInfo.Builder(jobIdFor(transfer.transferId), ComponentName(context, TransferJobService::class.java))
+      .setUserInitiated(true)
+      .setRequiredNetwork(anyNetwork)
+      .setExtras(PersistableBundle().apply { putString(EXTRA_TRANSFER_ID, transfer.transferId) })
+    var attachedGrant = false
+    if (transfer.direction == Direction.UPLOAD) {
+      builder.setEstimatedNetworkBytes(JobInfo.NETWORK_BYTES_UNKNOWN.toLong(), remaining)
+      // The job holds the read grant of a shared file even after the share screen closes.
+      if (attachReadGrant) {
+        transfer.sourceUri?.let(Uri::parse)?.takeIf { it.scheme == "content" && holdsRead(it) }?.let { source ->
+          builder.setClipData(ClipData.newRawUri(transfer.name, source), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          attachedGrant = true
+        }
+      }
+    } else {
+      builder.setEstimatedNetworkBytes(remaining, JobInfo.NETWORK_BYTES_UNKNOWN.toLong())
+    }
+    if (remaining > 0) builder.setMinimumNetworkChunkBytes(minOf(transfer.chunkSize.toLong(), remaining))
+    return builder.build() to attachedGrant
+  }
+
+  private fun holdsRead(uri: Uri): Boolean =
+    context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+      PackageManager.PERMISSION_GRANTED
 
   override fun cancel(transferId: String) = scheduler.cancel(jobIdFor(transferId))
 
@@ -133,8 +154,8 @@ class TransferJobService : JobService() {
       setNotification(params, notifications.idFor(transferId), notifications.progress(transfer, transfer.bytesDone), JOB_END_NOTIFICATION_POLICY_REMOVE)
     }
     thread(name = "authdeck-transfer-job") {
-      manager.runInBackground(transferId, params.network, JobProgress(params))
-      jobFinished(params, false)
+      val reschedule = manager.runInBackground(transferId, params.network, JobProgress(params))
+      jobFinished(params, reschedule)
     }
     return true
   }
@@ -184,15 +205,36 @@ class TransferWorker(context: Context, params: WorkerParameters) : Worker(contex
     val manager = TransferManager.get(applicationContext)
     val transfer = manager.storedTransfer(id) ?: return Result.failure()
     val notifications = TransferNotifications(applicationContext)
-    if (canRunInForeground) setForegroundAsync(foregroundInfo(notifications, transfer, transfer.bytesDone)).get()
-    manager.runInBackground(id, null, object : BackgroundProgress {
+    val initialInfo = foregroundInfo(notifications, transfer, transfer.bytesDone)
+    var inForeground = false
+    if (canRunInForeground) {
+      inForeground = try {
+        setForegroundAsync(initialInfo).get()
+        true
+      } catch (notAllowed: IllegalStateException) {
+        Log.w(TAG, "foreground service not allowed; running as plain worker")
+        false
+      } catch (failed: ExecutionException) {
+        Log.w(TAG, "foreground service failed to start; running as plain worker")
+        false
+      } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+        return Result.success()
+      }
+    }
+    if (!inForeground) notifications.show(id, initialInfo.notification)
+    val reschedule = manager.runInBackground(id, null, object : BackgroundProgress {
       override fun onProgress(transfer: StoredTransfer, bytesDone: Long, waitingForComputer: Boolean) {
         val info = foregroundInfo(notifications, transfer, bytesDone, waitingForComputer)
-        if (canRunInForeground) setForegroundAsync(info) else notifications.show(transfer.transferId, info.notification)
+        if (inForeground) {
+          runCatching { setForegroundAsync(info) }
+        } else {
+          notifications.show(transfer.transferId, info.notification)
+        }
       }
     })
-    if (!canRunInForeground) notifications.cancel(id)
-    return Result.success()
+    if (!inForeground) notifications.cancel(id)
+    return if (reschedule) Result.retry() else Result.success()
   }
 
   override fun onStopped() {

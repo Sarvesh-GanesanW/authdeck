@@ -62,16 +62,28 @@ class AuthdeckTransferModule : Module() {
       settle(promise) { manager.start(parseStart(start, Direction.DOWNLOAD)) }
     }
 
-    AsyncFunction("provideToken") { transferId: Any?, token: Any?, promise: Promise ->
-      settle(promise) { manager.provideToken(requireTransferId(transferId), requireToken(token)) }
+    AsyncFunction("provideToken") { transferId: Any?, token: Any?, endpoint: Map<String, Any?>?, promise: Promise ->
+      settle(promise) {
+        manager.provideToken(
+          requireTransferId(transferId),
+          requireToken(token),
+          endpoint?.let(::parseEndpoint),
+        )
+      }
     }
 
     AsyncFunction("pause") { transferId: Any?, promise: Promise ->
       settle(promise) { manager.pause(requireTransferId(transferId)) }
     }
 
-    AsyncFunction("resume") { transferId: Any?, token: Any?, promise: Promise ->
-      settle(promise) { manager.resume(requireTransferId(transferId), token?.let(::requireToken)) }
+    AsyncFunction("resume") { transferId: Any?, token: Any?, endpoint: Map<String, Any?>?, promise: Promise ->
+      settle(promise) {
+        manager.resume(
+          requireTransferId(transferId),
+          token?.let(::requireToken),
+          endpoint?.let(::parseEndpoint),
+        )
+      }
     }
 
     AsyncFunction("cancel") { transferId: Any?, promise: Promise ->
@@ -88,6 +100,10 @@ class AuthdeckTransferModule : Module() {
 
     AsyncFunction("takeSharedItems") { promise: Promise ->
       settle(promise) { manager.sharedInbox.take().map(::sharedItemToJs) }
+    }
+
+    AsyncFunction("dismissShared") { uris: List<Any?>?, promise: Promise ->
+      settle(promise) { manager.dismissShared(parseUriList(uris)) }
     }
   }
 
@@ -106,25 +122,38 @@ class AuthdeckTransferModule : Module() {
   }
 }
 
+/** Validates a JS `AgentEndpoint` (`host`, `port`, `spkiSha256`) and rejects invalid hosts with `bad_input`. */
+internal fun parseEndpoint(map: Map<String, Any?>): AgentAddress {
+  val rawHost = requireString(map, "host").takeIf { it.isNotBlank() } ?: badInput("host is empty")
+  val port = requireWholeNumber(map, "port").toInt().takeIf(TransferLimits::isPort) ?: badInput("port must be 1–65535")
+  val pin = requireString(map, "spkiSha256").takeIf(TransferLimits::isPin)
+    ?: badInput("spkiSha256 must be 64 lowercase hex characters")
+  val address = AgentAddress(normalizeHost(rawHost), port, pin)
+  if (address.canonicalHost() == null) badInput("host is not a valid network address")
+  return address
+}
+
+internal fun parseUriList(uris: List<Any?>?): List<String> {
+  val list = uris ?: badInput("uris must be an array of strings")
+  return list.map { (it as? String) ?: badInput("uris must be an array of strings") }
+}
+
 /** Checks a JS `UploadStart` / `DownloadStart` and turns it into a [TransferStart]; rejects with `bad_input`. */
 internal fun parseStart(start: Map<String, Any?>, direction: Direction): TransferStart {
-  val host = requireString(start, "host").takeIf { it.isNotBlank() } ?: badInput("host is empty")
-  val port = requireWholeNumber(start, "port").toInt().takeIf(TransferLimits::isPort) ?: badInput("port must be 1–65535")
-  val pin = requireString(start, "spkiSha256").takeIf(TransferLimits::isPin)
-    ?: badInput("spkiSha256 must be 64 lowercase hex characters")
+  val address = parseEndpoint(start)
   val chunkSize = requireWholeNumber(start, "chunkSize")
-    .takeIf { it in TransferLimits.MIN_CHUNK_SIZE..TransferLimits.MAX_CHUNK_SIZE }?.toInt()
+    .takeIf { it in TransferLimits.MIN_CHUNK_SIZE.toLong()..TransferLimits.MAX_CHUNK_SIZE.toLong() }?.toInt()
     ?: badInput("chunkSize must be 1–64 MiB")
   val connections = requireWholeNumber(start, "connections")
-    .takeIf { it in TransferLimits.MIN_CONNECTIONS..TransferLimits.MAX_CONNECTIONS }?.toInt()
+    .takeIf { it in TransferLimits.MIN_CONNECTIONS.toLong()..TransferLimits.MAX_CONNECTIONS.toLong() }?.toInt()
     ?: badInput("connections must be 1–8")
-  val size = requireWholeNumber(start, "size").takeIf { it in 0..TransferLimits.MAX_FILE_SIZE } ?: badInput("size must be 0 to 1 TiB")
-  val name = requireString(start, "name").takeIf { it.isNotBlank() && !it.contains('/') } ?: badInput("name must be a plain file name")
+  val size = requireWholeNumber(start, "size").takeIf { it in 0L..TransferLimits.MAX_FILE_SIZE } ?: badInput("size must be 0 to 1 TiB")
+  val name = requireString(start, "name").takeIf(::isPlainFileName) ?: badInput("name must be a plain file name")
   val sourceUri = if (direction == Direction.UPLOAD) requireSourceUri(start) else null
   return TransferStart(
     direction = direction,
     transferId = requireTransferId(start["transferId"]),
-    address = AgentAddress(host, port, pin),
+    address = address,
     token = requireToken(start["token"]),
     chunkSize = chunkSize,
     connections = connections,

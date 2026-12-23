@@ -28,12 +28,24 @@ final class JobControl {
     }
   }
 
+  /// True once the job has been stopped or a sibling worker aborted.
+  var isHalted: Bool { condition.withLock { halt != nil } }
+
   /// Throws once the job has been told to halt.
   func check() throws {
     try condition.withLock { try throwIfHalted() }
   }
 
   func stop(_ reason: StopReason) { setHalt(.stop(reason)) }
+
+  /// Records a stop reason only if the job has not already halted (e.g., network loss during retries
+  /// should never overwrite a sibling's failure, pause, or cancel).
+  func stopIfRunning(_ reason: StopReason) {
+    condition.withLock {
+      if halt == nil { halt = .stop(reason) }
+      condition.broadcast()
+    }
+  }
 
   func abort() {
     condition.withLock {
@@ -84,8 +96,14 @@ final class JobControl {
 
   private func setHalt(_ new: Halt) {
     condition.withLock {
-      // A stop overrides an abort, so a pause or cancel is reported as such.
-      if case .stop = halt {} else { halt = new }
+      // Cancel overrides any pause or abort so a cancelling transfer cleans up and never
+      // auto-resumes; a pause overrides an abort so it is reported as paused.
+      switch (halt, new) {
+      case (.stop(.cancel), _): break
+      case (_, .stop(.cancel)): halt = new
+      case (.stop, _): break
+      default: halt = new
+      }
       condition.broadcast()
     }
   }

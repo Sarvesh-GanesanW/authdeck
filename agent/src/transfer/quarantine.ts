@@ -41,7 +41,8 @@ export interface MarkDeps {
 /** Marks `file` as received from elsewhere. Rejects when the mark could not be set; the file stays either way. */
 export async function markReceived(file: string, deps: MarkDeps): Promise<void> {
   if (deps.platform === 'macos') {
-    await (deps.run ?? runFile)(XATTR, ['-w', QUARANTINE_ATTRIBUTE, quarantineValue(deps.now()), file]);
+    // -s acts on a symlink itself instead of following it onto another file.
+    await (deps.run ?? runFile)(XATTR, ['-s', '-w', QUARANTINE_ATTRIBUTE, quarantineValue(deps.now()), file]);
     return;
   }
   if (deps.platform === 'windows') {

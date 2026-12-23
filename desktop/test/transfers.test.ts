@@ -81,6 +81,19 @@ describe('receiving a file', () => {
     const notice = apply({ type: 'transfer.ended', ...upload('t1', 'a.txt'), outcome: 'done', savedPath: 'C:\\Users\\Ada\\Downloads\\AuthDeck\\a.txt' });
     assert.equal(notice?.body, 'Pixel 8 sent a.txt');
   });
+
+  it('uses event.receiveDir over the current receiveDir when the folder changed mid-upload', () => {
+    const { transfers, apply } = book();
+    const originalDir = '/Users/ada/Downloads/Original';
+    apply({
+      type: 'transfer.ended',
+      ...upload('t-moved', 'scan.pdf'),
+      outcome: 'done',
+      savedPath: `${originalDir}/scan.pdf`,
+      receiveDir: originalDir,
+    });
+    assert.deepEqual(transfers.saved('t-moved'), { path: `${originalDir}/scan.pdf`, folder: originalDir });
+  });
 });
 
 describe('the row limit', () => {

@@ -6,9 +6,11 @@ private let requestTimeout: TimeInterval = 30
 private let streamPairBufferBytes = 1024 * 1024
 private let httpPartialContent = 206
 private let httpSuccess = 200..<300
-/// An error reply is a small JSON object; past this it is read no further and the request fails.
+/// An error or chunk-upload reply is a small JSON object; past this it is read no further and the request fails.
 let maxErrorBodyBytes = 64 * 1024
-/// The `code` of an `AgentRefusal` whose body went past `maxErrorBodyBytes`.
+/// Status and finish replies carry chunk hash lists; cap them so a hostile agent cannot OOM the app.
+let maxManifestBodyBytes = 2 * 1024 * 1024
+/// The `code` of an `AgentRefusal` whose body went past its cap.
 let replyTooLarge = "reply_too_large"
 
 /// Where and how to reach the agent's transfer port for one transfer.
@@ -19,11 +21,16 @@ struct AgentEndpoint {
   let transferId: String
   let connections: Int
 
-  /// `https://host:port/ft/v1/transfers/<id>`; IPv6 literals get their brackets.
+  /// `https://host:port/ft/v1/transfers/<id>`; IPv6 literals get RFC 6874 zone encoding and brackets.
   var transferURL: String {
-    let needsBrackets = host.contains(":") && !host.hasPrefix("[")
-    let authority = needsBrackets ? "[\(host)]:\(port)" : "\(host):\(port)"
-    return "https://\(authority)/ft/v1/transfers/\(transferId)"
+    "https://\(formatHostForURL(host)):\(port)/ft/v1/transfers/\(transferId)"
+  }
+
+  func url(suffix: String = "") throws -> URL {
+    guard let url = buildTransferURL(host: host, port: port, transferId: transferId, suffix: suffix) else {
+      throw TransferFailure(.badInput, "Invalid transfer request: host and port do not form a valid transfer URL.")
+    }
+    return url
   }
 }
 
@@ -41,9 +48,25 @@ func doneChunks(inStatus status: [String: Any]) -> [Int: String] {
   let chunks = status["chunks"] as? [[String: Any]] ?? []
   var done: [Int: String] = [:]
   for chunk in chunks {
-    if let index = (chunk["index"] as? NSNumber)?.intValue, let sha256 = chunk["sha256"] as? String { done[index] = sha256 }
+    if let index = jsonExactInt(chunk["index"]), let sha256 = chunk["sha256"] as? String { done[index] = sha256 }
   }
   return done
+}
+
+private func preadRetry(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: off_t) -> Int {
+  while true {
+    let n = pread(fd, buffer, count, offset)
+    if n < 0 && errno == EINTR { continue }
+    return n
+  }
+}
+
+private func pwriteRetry(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int, _ offset: off_t) -> Int {
+  while true {
+    let n = pwrite(fd, buffer, count, offset)
+    if n < 0 && errno == EINTR { continue }
+    return n
+  }
 }
 
 /// Receives one download chunk straight into the `.part` at its offset, hashing as it goes.
@@ -68,8 +91,9 @@ final class RangeSink {
       hasher.update(bufferPointer: raw)
       var done = 0
       while done < raw.count {
-        let wrote = pwrite(fd, raw.baseAddress! + done, raw.count - done, off_t(offset) + off_t(received + done))
+        let wrote = pwriteRetry(fd, raw.baseAddress! + done, raw.count - done, off_t(offset) + off_t(received + done))
         if wrote < 0 { throw writeFailure(errno) }
+        if wrote == 0 { throw writeFailure(EIO) }
         done += wrote
       }
     }
@@ -89,10 +113,13 @@ func writeFailure(_ code: Int32) -> TransferFailure {
 
 /// Feeds one chunk of a file into a bound stream pair on its own thread, hashing what it reads.
 /// URLSession reads the other end as the request body: file to socket in one pass.
+/// Call `stop()` before closing `fd` or retrying so the pump thread is always joined.
 final class ChunkPump {
   let input: InputStream
   private let output: OutputStream
-  private let finished = DispatchSemaphore(value: 0)
+  private let finished = DispatchGroup()
+  private let stopLock = NSLock()
+  private var isStopped = false
   private let onBytes: (Int) -> Void
   private var digest: String?
   private var failure: Error?
@@ -105,6 +132,7 @@ final class ChunkPump {
     self.input = input!
     self.output = output!
     self.onBytes = onBytes
+    finished.enter()
     let thread = Thread { [self] in pump(fd: fd, offset: offset, length: length) }
     thread.name = "authdeck-transfer.pump"
     thread.qualityOfService = .userInitiated
@@ -114,22 +142,29 @@ final class ChunkPump {
   private func pump(fd: Int32, offset: Int64, length: Int) {
     defer {
       output.close()
-      finished.signal()
+      finished.leave()
     }
+    guard !stopLock.withLock({ isStopped }) else { return }
     output.open()
     var hasher = SHA256()
     let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: ioBufferBytes, alignment: 16)
     defer { buffer.deallocate() }
     var sent = 0
     while sent < length {
-      let read = pread(fd, buffer.baseAddress, min(ioBufferBytes, length - sent), off_t(offset) + off_t(sent))
-      guard read > 0 else {
+      guard !stopLock.withLock({ isStopped }) else { return }
+      let read = preadRetry(fd, buffer.baseAddress!, min(ioBufferBytes, length - sent), off_t(offset) + off_t(sent))
+      if read < 0 {
+        failure = TransferFailure(.sourceUnreadable, "Reading the file to send failed (\(String(cString: strerror(errno)))).")
+        return
+      }
+      if read == 0 {
         failure = TransferFailure(.sourceChanged, "The file got shorter while it was being sent. Pick it again and resend it.")
         return
       }
       hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[0..<read]))
       var written = 0
       while written < read {
+        guard !stopLock.withLock({ isStopped }) else { return }
         let wrote = output.write(buffer.baseAddress!.assumingMemoryBound(to: UInt8.self) + written, maxLength: read - written)
         // The reader went away (the request failed or was cancelled); the caller retries with a new pump.
         guard wrote > 0 else {
@@ -137,18 +172,37 @@ final class ChunkPump {
           return
         }
         written += wrote
-        onBytes(wrote)
+        if !stopLock.withLock({ isStopped }) { onBytes(wrote) }
       }
       sent += read
     }
     digest = lowercaseHex(hasher.finalize())
   }
 
+  /// Stops the pump, closes the reader end to unblock any full-buffer write, and joins the pump
+  /// thread so `fd` and progress callbacks are never touched after this returns. Safe to call
+  /// repeatedly or after `sha256()`.
+  func stop() {
+    let firstStop = stopLock.withLock { () -> Bool in
+      if isStopped { return false }
+      isStopped = true
+      return true
+    }
+    if firstStop {
+      // If URLSession never opened `input` (e.g. request aborted before streaming), open it first
+      // so CoreFoundation transitions the bound pair to closed and wakes a blocked `output.write`.
+      if input.streamStatus == .notOpen { input.open() }
+      input.close()
+    }
+    finished.wait()
+  }
+
   /// Our hash of what was read, once the pump is done.
   func sha256() throws -> String {
     finished.wait()
     if let failure { throw failure }
-    return digest!
+    guard let digest else { throw NetworkFailure("The upload stopped reading.") }
+    return digest
   }
 }
 
@@ -159,8 +213,9 @@ func hashFileRange(fd: Int32, offset: Int64, length: Int) throws -> String {
   defer { buffer.deallocate() }
   var done = 0
   while done < length {
-    let read = pread(fd, buffer.baseAddress, min(ioBufferBytes, length - done), off_t(offset) + off_t(done))
-    guard read > 0 else { throw TransferFailure(.sourceChanged, "The file got shorter while it was being sent. Pick it again and resend it.") }
+    let read = preadRetry(fd, buffer.baseAddress!, min(ioBufferBytes, length - done), off_t(offset) + off_t(done))
+    if read < 0 { throw TransferFailure(.sourceUnreadable, "Reading the file to send failed (\(String(cString: strerror(errno)))).") }
+    if read == 0 { throw TransferFailure(.sourceChanged, "The file got shorter while it was being sent. Pick it again and resend it.") }
     hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[0..<read]))
     done += read
   }
@@ -172,10 +227,15 @@ private final class TaskRecord {
   var response: HTTPURLResponse?
   var body = Data()
   var sink: RangeSink?
-  /// An error reply, or a chunk request answered with anything but a 206: its body is capped.
-  var isBodyCapped = false
+  /// Every non-sink reply is capped to prevent an oversized agent response from exhausting memory.
+  var maxBodyBytes: Int
   var error: Error?
   let done = DispatchSemaphore(value: 0)
+
+  init(sink: RangeSink?, maxBodyBytes: Int) {
+    self.sink = sink
+    self.maxBodyBytes = maxBodyBytes
+  }
 }
 
 /// One URLSession to the pinned agent for one transfer. Requests run synchronously on the calling
@@ -188,6 +248,8 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
   private var session: URLSession!
   private let lock = NSLock()
   private var records: [Int: TaskRecord] = [:]
+  private var activeTasks: [Int: URLSessionTask] = [:]
+  private var cancelled = false
   private var pinRejected = false
 
   init(endpoint: AgentEndpoint, control: JobControl, policy: RetryPolicy, isNetworkAvailable: @escaping () -> Bool) {
@@ -205,34 +267,57 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
     configuration.waitsForConnectivity = false
     let delegateQueue = OperationQueue()
     delegateQueue.maxConcurrentOperationCount = 1
+    delegateQueue.qualityOfService = .userInitiated
     delegateQueue.name = "authdeck-transfer.session"
     session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
   }
 
-  /// Ends every request in flight; their workers see the failure and then the job's halt.
-  func cancelAll() { session.getAllTasks { $0.forEach { $0.cancel() } } }
+  /// Ends every request in flight and prevents new tasks from starting; workers see the failure
+  /// and then the job's halt.
+  func cancelAll() {
+    let tasks = lock.withLock { () -> [URLSessionTask] in
+      cancelled = true
+      return Array(activeTasks.values)
+    }
+    tasks.forEach { $0.cancel() }
+    session.getAllTasks { $0.forEach { $0.cancel() } }
+  }
 
   /// Ends the session for good; the job is over.
-  func close() { session.invalidateAndCancel() }
+  func close() {
+    lock.withLock { cancelled = true }
+    session.invalidateAndCancel()
+  }
 
-  func request(_ suffix: String, method: String, token: String) -> URLRequest {
-    // transferURL is built from a validated host, port and hex id, so it always parses.
-    var request = URLRequest(url: URL(string: endpoint.transferURL + suffix)!)
+  func request(_ suffix: String, method: String, token: String) throws -> URLRequest {
+    var request = URLRequest(url: try endpoint.url(suffix: suffix))
     request.httpMethod = method
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     return request
   }
 
   /// Runs one request to completion. A non-2xx reply (a 3xx too: redirects are never followed)
-  /// throws `AgentRefusal`; so does an error body past `maxErrorBodyBytes`.
-  func perform(_ request: URLRequest, sink: RangeSink? = nil) throws -> Data {
-    let record = TaskRecord()
-    record.sink = sink
-    let task = session.dataTask(with: request)
-    lock.withLock { records[task.taskIdentifier] = record }
-    task.resume()
+  /// throws `AgentRefusal`; so does any non-sink reply whose body goes past `maxBodyBytes`.
+  func perform(_ request: URLRequest, sink: RangeSink? = nil, maxBodyBytes: Int = maxErrorBodyBytes) throws -> Data {
+    try control.check()
+    let record = TaskRecord(sink: sink, maxBodyBytes: maxBodyBytes)
+    let task: URLSessionDataTask = try lock.withLock {
+      if cancelled {
+        try control.check()
+        throw NetworkFailure("The transfer was stopped.")
+      }
+      try control.check()
+      let task = session.dataTask(with: request)
+      records[task.taskIdentifier] = record
+      activeTasks[task.taskIdentifier] = task
+      task.resume()
+      return task
+    }
     record.done.wait()
-    lock.withLock { records[task.taskIdentifier] = nil }
+    lock.withLock {
+      records[task.taskIdentifier] = nil
+      activeTasks[task.taskIdentifier] = nil
+    }
     if lock.withLock({ pinRejected }) {
       throw TransferFailure(.pinMismatch, "The computer's key does not match the paired one, so nothing was sent. Check that you are on the right network, or pair the computer again.")
     }
@@ -246,16 +331,18 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
   }
 
   func status() throws -> [String: Any] {
-    try withRetries { token in jsonObject(try perform(request("", method: "GET", token: token))) }
+    try withRetries { token in
+      jsonObject(try perform(try request("", method: "GET", token: token), maxBodyBytes: maxManifestBodyBytes))
+    }
   }
 
   func finish(_ body: [String: Any]) throws -> [String: Any] {
     let payload = try JSONSerialization.data(withJSONObject: body)
     return try withRetries { token in
-      var request = request("/finish", method: "POST", token: token)
+      var request = try request("/finish", method: "POST", token: token)
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = payload
-      return jsonObject(try perform(request))
+      return jsonObject(try perform(request, maxBodyBytes: maxManifestBodyBytes))
     }
   }
 
@@ -303,12 +390,18 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
   /// The backoff before asking again for a connection the agent had no room for. It has no
   /// attempt limit, so it ends here for a lost network as well as in `sleep` for a pause or cancel.
   private func waitForConnection(_ waitNumber: Int) throws {
-    if !isNetworkAvailable() { throw JobStopped(reason: .network) }
+    if !isNetworkAvailable() {
+      control.stopIfRunning(.network)
+      throw JobStopped(reason: .network)
+    }
     try control.sleep(policy.delay(after: waitNumber))
   }
 
   private func exhausted(_ lastFailure: Error?) -> Error {
-    if !isNetworkAvailable() { return JobStopped(reason: .network) }
+    if !isNetworkAvailable() {
+      control.stopIfRunning(.network)
+      return JobStopped(reason: .network)
+    }
     if let network = lastFailure as? NetworkFailure, network.isConnectivity {
       return TransferFailure(.unreachable, "Can't reach the computer. Check that it is awake, on the same network, and that AuthDeck Agent is running.")
     }
@@ -337,10 +430,15 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
     guard let record = record(for: dataTask) else { return completionHandler(.allow) }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     record.response = response as? HTTPURLResponse
-    let wantsChunk = record.sink != nil
-    // Only a 206 body is file data; any other reply goes to `body`.
+    // Only a 206 body is file data; any other reply goes to `body` under its byte cap.
     if status != httpPartialContent { record.sink = nil }
-    record.isBodyCapped = !httpSuccess.contains(status) || (wantsChunk && status != httpPartialContent)
+    if !httpSuccess.contains(status) {
+      record.maxBodyBytes = min(record.maxBodyBytes, maxErrorBodyBytes)
+    }
+    if record.sink == nil, response.expectedContentLength > Int64(record.maxBodyBytes) {
+      record.error = AgentRefusal(status: status, code: replyTooLarge, body: [:])
+      return completionHandler(.cancel)
+    }
     completionHandler(.allow)
   }
 
@@ -353,13 +451,16 @@ final class AgentSession: NSObject, URLSessionDataDelegate {
     }
   }
 
-  /// Keeps a reply's body; a capped one past `maxErrorBodyBytes` ends the request instead.
+  /// Keeps a reply's body up to `record.maxBodyBytes`; anything past it ends the request.
   private func appendBody(_ data: Data, to record: TaskRecord, of task: URLSessionDataTask) {
-    guard record.isBodyCapped, record.body.count + data.count > maxErrorBodyBytes else { return record.body.append(data) }
-    let status = record.response?.statusCode ?? 0
-    record.body = Data()
-    record.error = AgentRefusal(status: status, code: replyTooLarge, body: [:])
-    task.cancel()
+    guard data.count <= record.maxBodyBytes - record.body.count else {
+      let status = record.response?.statusCode ?? 0
+      record.body = Data()
+      record.error = AgentRefusal(status: status, code: replyTooLarge, body: [:])
+      task.cancel()
+      return
+    }
+    record.body.append(data)
   }
 
   /// The agent never redirects, and the pin covers its address only: a redirect could carry the

@@ -22,6 +22,8 @@ export interface Sealer {
  */
 export class SealedJsonFile<T> {
   private cached: T | null = null;
+  /** True when `cached` came from disk or was written to disk; false for an absent file's empty value. */
+  private persisted = false;
   private queue: Promise<unknown> = Promise.resolve();
   private retired = false;
 
@@ -30,29 +32,45 @@ export class SealedJsonFile<T> {
   private readonly empty: () => T;
   /** Checks a document read back from disk; throws when it isn't one this version writes. */
   private readonly parse: (value: unknown) => T;
+  private readonly clone: (document: T) => T;
 
-  constructor(file: string, sealer: Sealer, empty: () => T, parse: (value: unknown) => T) {
+  constructor(file: string, sealer: Sealer, empty: () => T, parse: (value: unknown) => T, clone: (document: T) => T = structuredClone) {
     this.file = file;
     this.sealer = sealer;
     this.empty = empty;
     this.parse = parse;
+    this.clone = clone;
   }
 
   read(): Promise<T> {
     return this.serialized(() => this.load());
   }
 
-  /** Applies `change` to the latest document and writes it; resolves with what `change` returned. */
-  update<R>(change: (document: T) => R): Promise<R> {
+  /** Reads the document if the file exists on disk, or null when absent (without creating it). */
+  readIfExists(): Promise<T | null> {
     return this.serialized(async () => {
-      const document = structuredClone(await this.load());
+      const document = await this.load();
+      return this.persisted ? document : null;
+    });
+  }
+
+  /**
+   * Applies `change` to the latest document and writes it; resolves with what `change` returned.
+   * When `beforeCommit` is given, it runs again after sealing so a state change (such as a relock)
+   * can abort the write before touching disk or the cache.
+   */
+  update<R>(change: (document: T) => R, beforeCommit?: () => void): Promise<R> {
+    return this.serialized(async () => {
+      const document = this.clone(await this.load());
       const result = change(document);
       const sealed = await this.sealer.seal(JSON.stringify(document));
-      // Checked again after the seal, which takes a while: a reset may have retired this meanwhile.
+      // Checked again after the seal, which takes a while: a reset or relock may have run meanwhile.
       this.refuseIfRetired();
+      beforeCommit?.();
       await ensurePrivateDir(path.dirname(this.file));
       await writeFileAtomic(this.file, sealed);
       this.cached = document;
+      this.persisted = true;
       return result;
     });
   }
@@ -64,6 +82,7 @@ export class SealedJsonFile<T> {
   async retire(): Promise<void> {
     this.retired = true;
     this.cached = null;
+    this.persisted = false;
     await this.queue;
   }
 
@@ -89,9 +108,11 @@ export class SealedJsonFile<T> {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       this.cached = this.empty();
+      this.persisted = false;
       return this.cached;
     }
     this.cached = await this.opened(sealed);
+    this.persisted = true;
     return this.cached;
   }
 

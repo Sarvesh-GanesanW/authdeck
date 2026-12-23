@@ -19,9 +19,10 @@ final class SystemBackgroundTime: BackgroundKeeping {
 
   private let lock = NSLock()
   private var legacyTasks: [String: UIBackgroundTaskIdentifier] = [:]
-  /// Transfers that want a legacy background task; one that ended before the main thread got to
-  /// begin its task gives it straight back.
-  private var legacyWanted: Set<String> = []
+  /// Monotonic generation per transfer id so a delayed `beginBackgroundTask` or late expiration
+  /// from an ended run can never collide with a freshly restarted run.
+  private var legacyGenerations: [String: UInt64] = [:]
+  private var nextLegacyGeneration: UInt64 = 0
   /// Transfer id -> its running BGContinuedProcessingTask (typed AnyObject: the class is iOS 26+).
   private var continuedTasks: [String: AnyObject] = [:]
   /// Submitted, but the launch handler hasn't run yet.
@@ -48,7 +49,7 @@ final class SystemBackgroundTime: BackgroundKeeping {
   func ended(_ transferId: String) {
     let (continued, legacy) = lock.withLock { () -> (AnyObject?, UIBackgroundTaskIdentifier?) in
       submitted[transferId] = nil
-      legacyWanted.remove(transferId)
+      legacyGenerations[transferId] = nil
       return (continuedTasks.removeValue(forKey: transferId), legacyTasks.removeValue(forKey: transferId))
     }
     if #available(iOS 26, *), let task = continued as? BGContinuedProcessingTask { task.setTaskCompleted(success: true) }
@@ -101,7 +102,11 @@ final class SystemBackgroundTime: BackgroundKeeping {
     task.progress.totalUnitCount = max(size, 1)
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
-      let wasRunning = self.lock.withLock { self.continuedTasks.removeValue(forKey: transferId) != nil }
+      let wasRunning = self.lock.withLock { () -> Bool in
+        guard self.continuedTasks[transferId] === task else { return false }
+        self.continuedTasks.removeValue(forKey: transferId)
+        return true
+      }
       if wasRunning { self.onExpired?(transferId) }
       task.setTaskCompleted(success: false)
     }
@@ -110,30 +115,37 @@ final class SystemBackgroundTime: BackgroundKeeping {
   // Before iOS 26 ---------------------------------------------------------------------------------
 
   private func beginLegacy(_ transferId: String) {
-    lock.withLock { _ = legacyWanted.insert(transferId) }
+    let generation = lock.withLock { () -> UInt64 in
+      nextLegacyGeneration &+= 1
+      legacyGenerations[transferId] = nextLegacyGeneration
+      return nextLegacyGeneration
+    }
     // The keeper lives as long as the process (one engine per process), so strong captures are fine.
     DispatchQueue.main.async {
-      let identifier = UIApplication.shared.beginBackgroundTask(withName: "AuthDeck file transfer") {
-        self.legacyExpired(transferId)
+      guard self.lock.withLock({ self.legacyGenerations[transferId] == generation }) else { return }
+      var taskId: UIBackgroundTaskIdentifier = .invalid
+      taskId = UIApplication.shared.beginBackgroundTask(withName: "AuthDeck file transfer") {
+        self.legacyExpired(transferId, identifier: taskId)
       }
-      guard identifier != .invalid else { return }
+      guard taskId != .invalid else { return }
       let isKept = self.lock.withLock { () -> Bool in
-        guard self.legacyWanted.contains(transferId), self.legacyTasks[transferId] == nil else { return false }
-        self.legacyTasks[transferId] = identifier
+        guard self.legacyGenerations[transferId] == generation, self.legacyTasks[transferId] == nil else { return false }
+        self.legacyTasks[transferId] = taskId
         return true
       }
-      if !isKept { UIApplication.shared.endBackgroundTask(identifier) }
+      if !isKept { UIApplication.shared.endBackgroundTask(taskId) }
     }
   }
 
   /// Runs on the main thread, with only a moment left: pause, then hand the time back.
-  private func legacyExpired(_ transferId: String) {
-    let identifier = lock.withLock { () -> UIBackgroundTaskIdentifier? in
-      legacyWanted.remove(transferId)
+  private func legacyExpired(_ transferId: String, identifier: UIBackgroundTaskIdentifier) {
+    let expired = lock.withLock { () -> UIBackgroundTaskIdentifier? in
+      guard legacyTasks[transferId] == identifier else { return nil }
+      legacyGenerations[transferId] = nil
       return legacyTasks.removeValue(forKey: transferId)
     }
-    guard let identifier else { return }
+    guard let expired else { return }
     onExpired?(transferId)
-    UIApplication.shared.endBackgroundTask(identifier)
+    UIApplication.shared.endBackgroundTask(expired)
   }
 }

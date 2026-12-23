@@ -8,15 +8,18 @@ import { View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
 import { lockFailureWords } from '../../platform/computerDeck';
-import type { DeckBridge } from '../../platform/deckBridge';
+import { type DeckBridge, deckBridgeErrorCode } from '../../platform/deckBridge';
+import { noteDeckStorageFailure } from '../../platform/deckStorageDamaged';
 import { GhostButton, PrimaryButton, Field } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Notice, useSecondsLeft } from '../authflows/parts';
 import { deckPasscode, newPasscodeProblem, type PasscodeRequest, usePasscodeSheet } from './passcode';
+import { deckLockErrorMessage } from './setupGate';
 
 const TITLES = { enter: 'Enter the deck passcode', set: 'Set a deck passcode', change: 'Change the deck passcode' } as const;
 const SAVE_FAILED = "The passcode wasn't saved. Close the deck and open it again from AuthDeck Agent, then try again.";
+const UNLOCK_FAILED = "AuthDeck couldn't check the passcode on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
 
 export function PasscodeSheet({ bridge }: { bridge: DeckBridge }) {
   const request = usePasscodeSheet((s) => s.request);
@@ -51,7 +54,9 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
     bridge.lock
       .state()
       .then((state) => setBlockedUntil(state.passcodeBlockedUntil))
-      .catch(() => undefined);
+      .catch((err) => {
+        noteDeckStorageFailure(err);
+      });
   }, [bridge, asksCurrent]);
 
   const close = (done: boolean) => {
@@ -80,7 +85,10 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
       if (request.mode === 'enter') {
         const why = await request.check(current);
         if (why) {
-          const state = await bridge.lock.state().catch(() => null);
+          const state = await bridge.lock.state().catch((err) => {
+            noteDeckStorageFailure(err);
+            return null;
+          });
           failed(why, state?.passcodeBlockedUntil ?? undefined);
           return;
         }
@@ -94,7 +102,7 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
       haptics.success();
       deckPasscode.finish(request, true);
     } catch (e) {
-      failed(e instanceof Error && e.message ? e.message : SAVE_FAILED);
+      failed(passcodeSubmitError(request.mode, e));
     } finally {
       setBusy(false);
     }
@@ -155,4 +163,11 @@ function waitWords(seconds: number): string {
   if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
   const minutes = Math.ceil(seconds / 60);
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+function passcodeSubmitError(mode: PasscodeRequest['mode'], err: unknown): string {
+  if (mode !== 'enter') return deckLockErrorMessage(err, SAVE_FAILED);
+  if (deckBridgeErrorCode(err) !== null) return deckLockErrorMessage(err, UNLOCK_FAILED);
+  const raw = err instanceof Error ? err.message : '';
+  return raw && !raw.startsWith('Error invoking remote method') ? raw : UNLOCK_FAILED;
 }

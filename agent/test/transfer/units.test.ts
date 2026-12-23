@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { CERT_FILE, KEY_FILE, loadOrCreateIdentity, spkiSha256 } from '../../src/transfer/cert';
+import { execFile } from 'node:child_process';
 import { removeStaleParts, STALE_PART_MS } from '../../src/transfer/cleanup';
 import { ConnectionLimits, MAX_SOCKETS, MAX_SOCKETS_PER_DEVICE, MAX_UNPROVEN_PER_ADDRESS } from '../../src/transfer/connections';
 import { candidateName, InvalidNameError, placeWithoutOverwrite, sanitizeName } from '../../src/transfer/names';
@@ -14,6 +15,7 @@ import {
   chunkLength,
   doneBytes,
   isValidChunkSize,
+  MAX_FILE_SIZE,
   PARTIAL_DIR,
   partFileFor,
   preallocatePart,
@@ -22,6 +24,7 @@ import {
   UnsafePartialDirError,
   type UploadRecord,
 } from '../../src/transfer/records';
+import { writevAll } from '../../src/transfer/routes';
 import { checkSpace, FREE_SPACE_RESERVE, promisedBytes } from '../../src/transfer/space';
 import { TOKEN_IDLE_MS, TOKEN_LIFETIME_MS, TOKEN_PREFIX, TokenStore } from '../../src/transfer/tokens';
 import { tempDir } from './helpers';
@@ -88,6 +91,20 @@ describe('names', () => {
     const name = sanitizeName('é'.repeat(300) + '.txt');
     assert.ok(Buffer.byteLength(name) <= 240);
     assert.ok(!name.includes('\uFFFD'));
+  });
+
+  it('UTF-8 truncation cannot expose a Windows reserved device name', () => {
+    for (const [input, expected] of [
+      ['CON' + ' '.repeat(237) + 'x', '_CON'],
+      ['CONIN$' + ' '.repeat(234) + 'x', '_CONIN$'],
+      ['lpt1' + ' '.repeat(236) + 'x.txt', '_lpt1'],
+      ['NUL' + ' '.repeat(236) + 'é', '_NUL'],
+    ] as const) {
+      const out = sanitizeName(input);
+      assert.equal(out, expected);
+      assert.ok(Buffer.byteLength(out, 'utf8') <= 240);
+      assert.equal(sanitizeName(out), out, 'sanitization is idempotent');
+    }
   });
 
   it('collision names count up before the extension', () => {
@@ -213,6 +230,42 @@ describe('records', () => {
     assert.equal(new TransferStore(home).all().length, 0);
   });
 
+  it('drops persisted records with unsanitized/traversal names or sizes above MAX_FILE_SIZE', () => {
+    const home = tempDir();
+    const dir = path.join(home, 'transfers');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const badRecords = [
+      upload({ name: '../../etc/passwd' }),
+      upload({ name: '..' }),
+      upload({ name: 'CON.txt' }),
+      upload({ name: 'a'.repeat(300) }),
+      upload({ size: MAX_FILE_SIZE + 1, chunkSize: 64 * MIB, chunkSha256: [] }),
+    ];
+    for (const bad of badRecords) {
+      fs.writeFileSync(path.join(dir, `${bad.id}.json`), JSON.stringify(bad));
+    }
+    const skipped: string[] = [];
+    const store = new TransferStore(home, (file) => skipped.push(file));
+    assert.equal(store.all().length, 0);
+    assert.equal(skipped.length, badRecords.length);
+  });
+
+  it('rolls back in-memory state if TransferStore.add fails to write', async (t) => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('POSIX directory mode check');
+    const home = tempDir();
+    const store = new TransferStore(home);
+    const dir = path.join(home, 'transfers');
+    fs.chmodSync(dir, 0o500);
+    const record = upload();
+    try {
+      await assert.rejects(store.add(record));
+      assert.equal(store.get(record.id), undefined);
+      assert.equal(store.all().length, 0);
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+  });
+
   it('a record file is owner-only, and so is the partial folder and .part', async (t) => {
     if (process.platform === 'win32') return t.skip('POSIX modes');
     const home = tempDir();
@@ -317,15 +370,15 @@ describe('clean-up', () => {
 });
 
 describe('quarantine marks', () => {
-  it('macOS runs xattr with plain arguments: no shell, the file last', async () => {
+  it('macOS runs xattr with -s and plain arguments: no shell, no symlink follow, the file last', async () => {
     const calls: [string, string[]][] = [];
     await markReceived('/Users/ada/Downloads/AuthDeck/a; rm -rf ~.txt', { platform: 'macos', now: () => 1_700_000_000_000, run: async (file, args) => void calls.push([file, args]) });
     assert.equal(calls.length, 1);
     const [file, args] = calls[0]!;
     assert.equal(file, '/usr/bin/xattr');
-    assert.deepEqual(args.slice(0, 2), ['-w', 'com.apple.quarantine']);
-    assert.match(args[2]!, /^0081;6553f100;AuthDeck Agent;[0-9A-F-]{36}$/);
-    assert.equal(args[3], '/Users/ada/Downloads/AuthDeck/a; rm -rf ~.txt');
+    assert.deepEqual(args.slice(0, 3), ['-s', '-w', 'com.apple.quarantine']);
+    assert.match(args[3]!, /^0081;6553f100;AuthDeck Agent;[0-9A-F-]{36}$/);
+    assert.equal(args[4], '/Users/ada/Downloads/AuthDeck/a; rm -rf ~.txt');
   });
 
   it('Windows writes a Zone.Identifier stream with ZoneId=3', async () => {
@@ -375,6 +428,66 @@ describe('certificate', () => {
     loadOrCreateIdentity(other);
     fs.copyFileSync(path.join(other, CERT_FILE), path.join(home, CERT_FILE));
     assert.throws(() => loadOrCreateIdentity(home), /does not match/);
+  });
+
+  it('recreates a missing certificate from an existing key without changing the pin', () => {
+    const home = tempDir();
+    const first = loadOrCreateIdentity(home);
+    fs.rmSync(path.join(home, CERT_FILE));
+    const recovered = loadOrCreateIdentity(home);
+    assert.equal(recovered.spkiSha256, first.spkiSha256);
+    assert.equal(recovered.keyPem, first.keyPem);
+    const cert = new crypto.X509Certificate(recovered.certPem);
+    assert.equal(cert.checkPrivateKey(crypto.createPrivateKey(recovered.keyPem)), true);
+  });
+
+  it('concurrent first-run startups converge on one matching key and certificate', async () => {
+    const home = tempDir();
+    const certModule = path.resolve(import.meta.dirname, '../../src/transfer/cert.ts');
+    const code = `import { loadOrCreateIdentity } from ${JSON.stringify(certModule)}; console.log(loadOrCreateIdentity(${JSON.stringify(home)}).spkiSha256);`;
+    const runOne = () =>
+      new Promise<string>((resolve, reject) => {
+        execFile(process.execPath, ['--import', 'tsx', '-e', code], (err, stdout, stderr) => {
+          if (err) reject(new Error(`${err.message}\n${stderr}`));
+          else resolve(stdout.trim());
+        });
+      });
+    const pins = await Promise.all(Array.from({ length: 6 }, runOne));
+    assert.equal(new Set(pins).size, 1, `expected one winning pin, got ${pins.join(', ')}`);
+    assert.equal(loadOrCreateIdentity(home).spkiSha256, pins[0]);
+  });
+});
+
+describe('writevAll', () => {
+  it('loops on short writev calls across and inside buffer boundaries', async () => {
+    const out = Buffer.alloc(100);
+    const chunks = [Buffer.from('hello '), Buffer.alloc(0), Buffer.from('short '), Buffer.from('writev world!')];
+    const expected = Buffer.concat(chunks);
+    const limits = [3, 3, 5, 4, 100];
+    let calls = 0;
+    const handle = {
+      writev: async (buffers: readonly Buffer[], position?: number | null) => {
+        const cap = limits[calls++] ?? 100;
+        let written = 0;
+        for (const buf of buffers) {
+          const take = Math.min(buf.length, cap - written);
+          buf.copy(out, (position ?? 0) + written, 0, take);
+          written += take;
+          if (written === cap) break;
+        }
+        return { bytesWritten: written };
+      },
+    };
+    await writevAll(handle, chunks, 10);
+    assert.equal(calls, 5);
+    assert.ok(out.subarray(10, 10 + expected.length).equals(expected));
+  });
+
+  it('throws when writev writes 0 bytes', async () => {
+    const handle = {
+      writev: async () => ({ bytesWritten: 0 }),
+    };
+    await assert.rejects(writevAll(handle, [Buffer.from('abc')], 0), /0 bytes/);
   });
 });
 
@@ -459,5 +572,18 @@ describe('connection limits', () => {
     limits.closeDevice('phone');
     assert.deepEqual(closed, ['a']);
     assert.equal(limits.size, 1);
+  });
+
+  it('rejects missing addresses and duplicate keys, and scoped release does not remove another entry', () => {
+    const limits = new ConnectionLimits();
+    const closeA = () => {};
+    const closeB = () => {};
+    assert.equal(limits.admit('?|0', '', closeA), false);
+    assert.equal(limits.admit('10.0.0.1|1234', '10.0.0.1', closeA), true);
+    assert.equal(limits.admit('10.0.0.1|1234', '10.0.0.1', closeB), false);
+    limits.release('10.0.0.1|1234', closeB);
+    assert.equal(limits.size, 1);
+    limits.release('10.0.0.1|1234', closeA);
+    assert.equal(limits.size, 0);
   });
 });

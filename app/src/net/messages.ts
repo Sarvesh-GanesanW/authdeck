@@ -26,6 +26,8 @@ import {
   type Response,
 } from '../protocol';
 import { ENV_LIMITS, type EnvFileProblem } from '../envcore/types';
+import { cleanFileName } from '../transfer/fileName';
+import { utf8Encode } from '../vault/bytes';
 import { sealProofShapeProblem } from '../vault/sealProof';
 import { MAX_ICON_BASE64_CHARS, isIconSizedPng } from './pngIcon';
 
@@ -427,17 +429,31 @@ const TRANSFER_ID = /^[0-9a-f]{32}$/;
 const TRANSFER_TOKEN = /^ft1_[A-Za-z0-9_-]{16,128}$/;
 /** Lowercase hex SHA-256. */
 const SPKI_SHA256 = /^[0-9a-f]{64}$/;
-/** The most a device may ask for per chunk (protocol.ts DEFAULT_TRANSFER_CHUNK_SIZE). */
+/** Minimum and maximum chunk sizes the protocol allows (1–64 MiB). */
+const MIN_CHUNK_SIZE = 1024 * 1024;
 const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
+/** Maximum file size: 1 TiB, matching the agent. */
+const MAX_FILE_SIZE = 2 ** 40;
+/** Most file systems cap a single name at 255 UTF-8 bytes. */
+const MAX_FILE_NAME_BYTES = 255;
+/** Path separators and NUL are never valid inside a plain file name. */
+const FORBIDDEN_FILE_NAME_CHARS = /[/\\\0]/;
 
 const isTransferId = (v: unknown): v is string => isString(v) && TRANSFER_ID.test(v);
-const isFileName = (v: unknown): v is string => isText(LIMITS.fsName)(v) && v.length > 0;
-const isFileSize = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-const isChunkSize = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= MAX_CHUNK_SIZE;
+const isFileName = (v: unknown): v is string => {
+  if (!isString(v) || v.length === 0 || v.length > MAX_FILE_NAME_BYTES) return false;
+  if (FORBIDDEN_FILE_NAME_CHARS.test(v) || v === '.' || v === '..') return false;
+  if (utf8Encode(v).byteLength > MAX_FILE_NAME_BYTES) return false;
+  const cleaned = cleanFileName(v);
+  return cleaned.length > 0 && cleaned !== '.' && cleaned !== '..';
+};
+const isByteCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const isFileSize = (v: unknown): v is number => isByteCount(v) && v <= MAX_FILE_SIZE;
+const isChunkSize = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= MIN_CHUNK_SIZE && (v as number) <= MAX_CHUNK_SIZE;
 const isFileEndpoint = (r: Fields): boolean => isPort(r.port) && isString(r.spkiSha256) && SPKI_SHA256.test(r.spkiSha256);
 const isFileTicket = (r: Fields): boolean => isFileEndpoint(r) && isTransferId(r.transferId) && isString(r.token) && TRANSFER_TOKEN.test(r.token);
 const isStartedFile = (r: Fields): boolean => isFileTicket(r) && isFileName(r.name) && isFileSize(r.size) && isChunkSize(r.chunkSize);
-const isOfferRefusal = (r: Fields): boolean => isFileEndpoint(r) && r.refused === 'insufficient_space' && isFileSize(r.needed) && isFileSize(r.free);
+const isOfferRefusal = (r: Fields): boolean => isFileEndpoint(r) && r.refused === 'insufficient_space' && isByteCount(r.needed) && isByteCount(r.free);
 
 /** One check per file method the app calls. */
 const FILE_RESULTS: Record<FileMethod, (result: Fields) => boolean> = {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { grantTrayLines, liveGrants } from '../shared/envView';
 import { clockTime } from '../renderer/format';
 import type { ViewState } from '../shared/state';
-import { sendFilesTrayItems } from './trayTransfers';
+import { escapeMenuLabel, sendFilesTrayItems } from './trayTransfers';
 
 export interface TrayActions {
   open: () => void;
@@ -54,6 +54,8 @@ function trayImage(resources: string, isMac: boolean): Electron.NativeImage {
 export class AgentTray {
   private readonly tray: Tray;
   private readonly isMac: boolean;
+  private lastTooltip = 'AuthDeck Agent';
+  private lastMenuKey: string | null = null;
 
   constructor(
     resources: string,
@@ -62,7 +64,7 @@ export class AgentTray {
   ) {
     this.isMac = platform === 'macos';
     this.tray = new Tray(trayImage(resources, this.isMac));
-    this.tray.setToolTip('AuthDeck Agent');
+    this.tray.setToolTip(this.lastTooltip);
     // On macOS a click opens the menu; on Windows a click opens the window and right-click the menu.
     if (!this.isMac) this.tray.on('click', () => this.actions.open());
   }
@@ -72,10 +74,25 @@ export class AgentTray {
     const labels = this.isMac ? LABELS.macos : LABELS.other;
     const now = Date.now();
     const grantLines = grantTrayLines(state.grants, now, clockTime);
-    const status = [agentLine(state), ...deviceLines(state), ...grantLines].map((label): MenuItemConstructorOptions => ({ label, enabled: false }));
+    const statusLabels = [agentLine(state), ...deviceLines(state), ...grantLines].map((label) => escapeMenuLabel(label, this.isMac));
     const openGrants = liveGrants(state.grants, now).length;
-    const endGrants: MenuItemConstructorOptions[] = openGrants > 0 ? [{ label: openGrants === 1 ? labels.endGrant : labels.endGrants, click: this.actions.endGrants }] : [];
-    this.tray.setToolTip(grantLines.length > 0 ? `AuthDeck Agent: ${grantLines.join(', ')}` : 'AuthDeck Agent');
+    const endGrantLabel = openGrants > 0 ? (openGrants === 1 ? labels.endGrant : labels.endGrants) : null;
+    const tooltip = grantLines.length > 0 ? `AuthDeck Agent: ${grantLines.join(', ')}` : 'AuthDeck Agent';
+    if (tooltip !== this.lastTooltip) {
+      this.lastTooltip = tooltip;
+      this.tray.setToolTip(tooltip);
+    }
+    const receivers = state.receiveDir !== null ? state.receivers : [];
+    const menuKey = JSON.stringify({
+      statusLabels,
+      endGrantLabel,
+      receivers: receivers.map((receiver) => [receiver.deviceId, receiver.deviceName]),
+      startAtSignIn: state.startAtSignIn,
+    });
+    if (menuKey === this.lastMenuKey) return;
+    this.lastMenuKey = menuKey;
+    const status = statusLabels.map((label): MenuItemConstructorOptions => ({ label, enabled: false }));
+    const endGrants: MenuItemConstructorOptions[] = endGrantLabel ? [{ label: endGrantLabel, click: this.actions.endGrants }] : [];
     const template: MenuItemConstructorOptions[] = [
       ...status,
       ...endGrants,
@@ -83,7 +100,7 @@ export class AgentTray {
       { label: 'Open AuthDeck Agent', click: this.actions.open },
       { label: labels.openDeck, click: this.actions.openDeck },
       { label: labels.pair, click: this.actions.pair },
-      ...sendFilesTrayItems(state.receivers, this.isMac, this.actions.sendFiles),
+      ...sendFilesTrayItems(receivers, this.isMac, this.actions.sendFiles),
       { type: 'separator' },
       { label: labels.startAtSignIn, type: 'checkbox', checked: state.startAtSignIn, click: (item) => this.actions.setStartAtSignIn(item.checked) },
       { type: 'separator' },

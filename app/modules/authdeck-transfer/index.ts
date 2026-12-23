@@ -138,17 +138,19 @@ export interface AuthdeckTransferNative {
   /** Starts (or, for an id native already knows, resumes) an upload. Resolves once queued. */
   startUpload(start: UploadStart): Promise<void>;
   startDownload(start: DownloadStart): Promise<void>;
-  /** A fresh token after `onNeedsToken`; the transfer carries on. */
-  provideToken(transferId: string, token: string): Promise<void>;
+  /** A fresh token after `onNeedsToken`; the transfer carries on (updating host/port/pin if changed). */
+  provideToken(transferId: string, token: string, endpoint?: AgentEndpoint): Promise<void>;
   pause(transferId: string): Promise<void>;
-  /** Resumes a paused transfer; pass a token if the old one may have ended. */
-  resume(transferId: string, token?: string): Promise<void>;
+  /** Resumes a paused transfer; pass a token (and updated endpoint) if the old one may have ended. */
+  resume(transferId: string, token?: string, endpoint?: AgentEndpoint): Promise<void>;
   cancel(transferId: string): Promise<void>;
   /** Drops a finished, failed or cancelled transfer from `listTransfers`. */
   forget(transferId: string): Promise<void>;
   listTransfers(): Promise<TransferRecord[]>;
   /** Files shared to AuthDeck since the last call (the app may have been started by the share). */
   takeSharedItems(): Promise<SharedItem[]>;
+  /** Deletes staged shared-inbox files that the person dismissed without sending. */
+  dismissShared?(uris: string[]): Promise<void>;
   addListener<E extends keyof Events>(event: E, listener: Events[E]): EventSubscription;
 }
 

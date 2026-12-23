@@ -12,7 +12,7 @@ export interface Timers {
 const realTimers: Timers = {
   set: (run, ms) => setTimeout(run, ms),
   clear: (handle) => clearTimeout(handle as NodeJS.Timeout),
-  now: Date.now,
+  now: () => performance.now(),
 };
 
 export class Throttle {
@@ -30,7 +30,9 @@ export class Throttle {
 
   request(): void {
     if (this.pending !== null) return;
-    const wait = this.lastRunAt + this.intervalMs - this.timers.now();
+    const rawWait = this.lastRunAt + this.intervalMs - this.timers.now();
+    // Clamp in case an injected or wall clock stepped backwards.
+    const wait = Math.max(0, Math.min(rawWait, this.intervalMs));
     if (wait <= 0) return this.run();
     this.pending = this.timers.set(() => this.run(), wait);
   }

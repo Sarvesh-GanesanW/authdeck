@@ -22,9 +22,41 @@ describe('computer deck bridge contract', () => {
   });
 
   it('keeps file paths inside the deck folder', () => {
-    for (const ok of ['authdeck-vault-v1/v1/manifest-a.json', 'authdeck-env-v1/abc.a.json', 'a/b/c/d']) assert.equal(deckFilePathProblem(ok), null, ok);
+    for (const ok of ['authdeck-vault-v1/v1/manifest-a.json', 'authdeck-env-v1/abc.a.json', 'a/b/c/d', 'COM0', 'LPT0', 'CONSOLE', 'NULL']) {
+      assert.equal(deckFilePathProblem(ok), null, ok);
+    }
     assert.equal(deckFilePathProblem('', { allowRoot: true }), null);
-    for (const bad of ['', '..', '../x', 'a/../b', '/etc/passwd', 'a//b', '.hidden', 'a/./b', 'C:\\x', 'a\\b', 'a/b/c/d/e', 'a b', 5]) assert.notEqual(deckFilePathProblem(bad), null, String(bad));
+    for (const bad of [
+      '',
+      '..',
+      '../x',
+      'a/../b',
+      '/etc/passwd',
+      'a//b',
+      '.hidden',
+      'a/./b',
+      'C:\\x',
+      'a\\b',
+      'a/b/c/d/e',
+      'a b',
+      'CON',
+      'con.txt',
+      'PRN',
+      'AUX.json',
+      'NUL',
+      'nul.a.b',
+      'COM1',
+      'com9.log',
+      'LPT1',
+      'lpt9.json',
+      'a/CON/b.json',
+      'a.',
+      'a./b.json',
+      'foo..',
+      5,
+    ]) {
+      assert.notEqual(deckFilePathProblem(bad), null, String(bad));
+    }
     assert.equal(MAX_DECK_PATH_DEPTH, 4);
   });
 

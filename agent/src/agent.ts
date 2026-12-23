@@ -176,6 +176,20 @@ function scannerFor(host: HostContext): AppScanner {
   }
 }
 
+/** Paired device ids that were removed or re-keyed between two snapshots of agent.json. */
+function revokedDeviceIds(previous: AgentConfig, current: AgentConfig): Set<string> {
+  const currentKeys = new Map<string, string>();
+  for (const device of current.devices) {
+    if (device.linkKey !== undefined) currentKeys.set(device.deviceId, device.linkKey);
+  }
+  const revoked = new Set<string>();
+  for (const device of previous.devices) {
+    if (device.linkKey === undefined) continue;
+    if (currentKeys.get(device.deviceId) !== device.linkKey) revoked.add(device.deviceId);
+  }
+  return revoked;
+}
+
 /** Terminal scripts written for Windows terminal windows are only needed for a moment. */
 function removeOldRunScripts(dir: string): void {
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
@@ -296,15 +310,29 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   // agent.json as last read or written. The pairing check before every request reads this, not the
   // file: this process's writes land here at once, other processes' through the watch below.
   let cachedConfig = config;
+  const notifyRevoked = (deviceIds: Iterable<string>) => {
+    for (const deviceId of deviceIds) {
+      envAgent?.deviceUnpaired(deviceId);
+      files?.deviceUnpaired(deviceId);
+      emit({ type: 'device.revoked', deviceId });
+    }
+  };
+  const reloadConfig = () => {
+    const previous = cachedConfig;
+    cachedConfig = loadConfig(home);
+    computerName = cachedConfig.name;
+    const revoked = revokedDeviceIds(previous, cachedConfig);
+    if (server) {
+      for (const deviceId of server.dropUnpaired()) revoked.add(deviceId);
+    }
+    notifyRevoked(revoked);
+  };
   const update = (change: (config: AgentConfig) => void) => (cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS));
   const pairing = new Pairing({
     load: () => loadConfig(home),
     update,
     cached: () => cachedConfig,
-    refresh: () => {
-      cachedConfig = loadConfig(home);
-      computerName = cachedConfig.name;
-    },
+    refresh: reloadConfig,
     newPin: generatePin,
     newPairSecret: generatePairSecret,
     onPairingChanged: pairingMaybeChanged,
@@ -382,13 +410,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     // `devices --revoke-all` and `pair` from a terminal write agent.json; act on them right away.
     stopWatchingConfig = watchConfig(home, () => {
       try {
-        cachedConfig = loadConfig(home);
-        computerName = cachedConfig.name;
-        for (const deviceId of server.dropUnpaired()) {
-          envAgent?.deviceUnpaired(deviceId);
-          files?.deviceUnpaired(deviceId);
-          emit({ type: 'device.revoked', deviceId });
-        }
+        reloadConfig();
         pairingMaybeChanged();
       } catch (err) {
         // agent.json mid-change or unreadable: the next change, or the keepalive check, catches up.

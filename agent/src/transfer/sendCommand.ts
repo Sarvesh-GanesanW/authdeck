@@ -102,7 +102,9 @@ export async function handleSend(deps: SendDeps, request: SocketRequest): Promis
   };
   const unsubscribe = deps.subscribe(listener);
   const cancelOpen = () => {
-    for (const [index, id] of cancelIds.entries()) if (!FINAL_STATES.has(files[index]!.state)) void deps.cancelOnComputer(id);
+    for (const [index, id] of cancelIds.entries()) {
+      if (!FINAL_STATES.has(files[index]!.state)) void deps.cancelOnComputer(id).catch(() => {});
+    }
   };
   request.signal.addEventListener('abort', cancelOpen);
   try {

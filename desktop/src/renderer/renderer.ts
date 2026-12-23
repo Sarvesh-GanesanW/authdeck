@@ -396,7 +396,7 @@ function pairedView(state: ViewState): Child[] {
     ...state.activity.map((item) => ({ at: item.at, row: activityRow(item) })),
     ...state.transfers.map((transfer) => ({ at: transfer.at, row: transferRow(transfer, state) })),
   ].sort((a, b) => b.at - a.at);
-  const emptyText = state.receivers.length > 0 ? 'Nothing yet. Press a key on your device, or drop files here to send them to it.' : 'Nothing yet. Press a key on your device and it shows up here.';
+  const emptyText = canAcceptDrop(state) ? 'Nothing yet. Press a key on your device, or drop files here to send them to it.' : 'Nothing yet. Press a key on your device and it shows up here.';
   const list = rows.length > 0 ? h('ol', {}, rows.map(({ row }) => row)) : h('p', { class: 'empty' }, [emptyText]);
   const activity = h('section', { class: 'activity well c2', attrs: { 'aria-labelledby': 'activity-title' } }, [
     h('div', { class: 'activity-head' }, [h('h2', { class: 'panel-title', attrs: { id: 'activity-title' } }, ['Activity']), h('span', {}, ['What your devices ran, newest first'])]),
@@ -482,6 +482,11 @@ function cliPathControl(cliPath: CliPathState): HTMLElement {
   return raised(control);
 }
 
+/** True when dropping files on the window can send them right now. */
+function canAcceptDrop(state: ViewState | null): boolean {
+  return state !== null && state.receiveDir !== null && state.receivers.length > 0;
+}
+
 /** Dragging files over the window shows where they will go; dropping sends them. */
 function dropHint(state: ViewState | null): string {
   if (!state || state.receiveDir === null) return 'File transfer is off';
@@ -513,7 +518,7 @@ function watchDrops(): void {
   document.addEventListener('dragover', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    event.dataTransfer!.dropEffect = latest?.receivers.length ? 'copy' : 'none';
+    event.dataTransfer!.dropEffect = canAcceptDrop(latest) ? 'copy' : 'none';
   });
   document.addEventListener('dragleave', (event) => {
     if (!carriesFiles(event)) return;

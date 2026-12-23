@@ -87,7 +87,7 @@ describe('file transfer in startAgent', () => {
         const { execFileSync } = await import('node:child_process');
         assert.match(execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path.join(receiveDir, 'note.txt')]).toString(), /^0081;[0-9a-f]+;AuthDeck Agent;/);
       }
-      assert.ok(events.some((e) => e.type === 'transfer.ended' && e.outcome === 'done' && e.savedPath === path.join(receiveDir, 'note.txt')));
+      assert.ok(events.some((e) => e.type === 'transfer.ended' && e.outcome === 'done' && e.savedPath === path.join(receiveDir, 'note.txt') && e.receiveDir === receiveDir));
 
       const source = path.join(tempDir(), 'photo.jpg');
       fs.writeFileSync(source, 'jpeg');
@@ -95,7 +95,7 @@ describe('file transfer in startAgent', () => {
       assert.equal((await phone.event('file.offered')).data.offerId, offered.offerId);
       const open = (await phone.request('file.offer', { name: 'big.bin', size: 5 * 1024 * 1024 })).result;
       assert.equal(agent.revokeDevice('phone'), true);
-      await until(() => fs.readdirSync(path.join(home, 'transfers')).length === 0);
+      await until(() => events.some((e) => e.type === 'transfer.ended' && e.transferId === open.transferId && e.outcome === 'cancelled'));
       assert.deepEqual(fs.readdirSync(path.join(receiveDir, '.authdeck-partial')), []);
       assert.deepEqual(fs.readdirSync(path.join(home, 'transfers')), []);
       assert.ok(events.some((e) => e.type === 'transfer.ended' && e.transferId === open.transferId && e.outcome === 'cancelled'));
@@ -131,6 +131,80 @@ describe('file transfer in startAgent', () => {
     try {
       assert.notEqual(agent.transferPort, DEFAULT_TRANSFER_PORT);
       assert.ok(agent.transferPort! > 0);
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('external unpairing in agent.json ends transfers and emits device.revoked even without an active WebSocket', async () => {
+    const { home, receiveDir } = homeWithReceiveDir();
+    const events: AgentEvent[] = [];
+    const agent = await startAgent({ port: TEST_PORTS.agentLink, transferPort: TEST_PORTS.agentTransfer, dryRun: true, onEvent: (event) => events.push(event) }, () => {});
+    try {
+      const window1 = agent.openPairing();
+      const offlinePhone = await pairByQr(agent.port, loadLinkKey(home).public, window1.pairSecret, newDeviceKey(), { deviceId: 'offline-phone', deviceName: 'Offline Phone' });
+      const window2 = agent.openPairing();
+      const onlinePhone = await pairByQr(agent.port, loadLinkKey(home).public, window2.pairSecret, newDeviceKey(), { deviceId: 'online-phone', deviceName: 'Online Phone' });
+
+      const openUpload = (await offlinePhone.request('file.offer', { name: 'pending.bin', size: 2 * 1024 * 1024 })).result;
+      const source = path.join(tempDir(), 'offer.txt');
+      fs.writeFileSync(source, 'offer-bytes');
+      const openOffer = await agent.offerToDevice('offline-phone', source);
+
+      // Disconnect offline-phone so it has NO active WebSocket when agent.json is updated externally.
+      offlinePhone.close();
+      await offlinePhone.closed;
+      await until(() => !agent.connectedDeviceIds().has('offline-phone'));
+
+      // External unpair (e.g. `authdeck-agent devices --revoke-all`).
+      updateConfig(home, (config) => {
+        config.devices = [];
+      });
+
+      await until(
+        () =>
+          events.some((e) => e.type === 'device.revoked' && e.deviceId === 'offline-phone') &&
+          events.some((e) => e.type === 'device.revoked' && e.deviceId === 'online-phone') &&
+          events.some((e) => e.type === 'transfer.ended' && e.transferId === openUpload.transferId),
+      );
+      await onlinePhone.closed;
+
+      assert.deepEqual(fs.readdirSync(path.join(home, 'transfers')), []);
+      assert.deepEqual(fs.readdirSync(path.join(receiveDir, '.authdeck-partial')), []);
+      assert.ok(events.some((e) => e.type === 'transfer.ended' && e.transferId === openUpload.transferId && e.outcome === 'cancelled'));
+      assert.ok(events.some((e) => e.type === 'transfer.offerEnded' && e.offerId === openOffer.offerId && e.outcome === 'cancelled'));
+      assert.equal(events.filter((e) => e.type === 'device.revoked' && e.deviceId === 'offline-phone').length, 1);
+      assert.equal(events.filter((e) => e.type === 'device.revoked' && e.deviceId === 'online-phone').length, 1);
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('external re-keying in agent.json revokes the old pairing even without an active WebSocket', async () => {
+    const { home, receiveDir } = homeWithReceiveDir();
+    const events: AgentEvent[] = [];
+    const agent = await startAgent({ port: TEST_PORTS.agentLink, transferPort: TEST_PORTS.agentTransfer, dryRun: true, onEvent: (event) => events.push(event) }, () => {});
+    try {
+      const window = agent.openPairing();
+      const phone = await pairByQr(agent.port, loadLinkKey(home).public, window.pairSecret, newDeviceKey(), { deviceId: 'rekeyed', deviceName: 'Phone' });
+      const openUpload = (await phone.request('file.offer', { name: 'old.bin', size: 1024 * 1024 })).result;
+      phone.close();
+      await phone.closed;
+      await until(() => !agent.connectedDeviceIds().has('rekeyed'));
+
+      updateConfig(home, (config) => {
+        const entry = config.devices.find((d) => d.deviceId === 'rekeyed');
+        if (entry) entry.linkKey = Buffer.from(crypto.randomBytes(32)).toString('base64url');
+      });
+
+      await until(
+        () =>
+          events.some((e) => e.type === 'device.revoked' && e.deviceId === 'rekeyed') &&
+          events.some((e) => e.type === 'transfer.ended' && e.transferId === openUpload.transferId),
+      );
+      assert.deepEqual(fs.readdirSync(path.join(home, 'transfers')), []);
+      assert.deepEqual(fs.readdirSync(path.join(receiveDir, '.authdeck-partial')), []);
+      assert.ok(events.some((e) => e.type === 'transfer.ended' && e.transferId === openUpload.transferId && e.outcome === 'cancelled'));
     } finally {
       await agent.stop();
     }

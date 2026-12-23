@@ -40,6 +40,7 @@ export function shotTransferModule(): AuthdeckTransferNative {
     forget: done,
     listTransfers: async () => SHOT_RECORDS.map((record) => ({ ...record })),
     takeSharedItems: async () => SHOT_SHARED.splice(0),
+    dismissShared: done,
     addListener: () => ({ remove: () => undefined }),
   };
 }

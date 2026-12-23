@@ -24,9 +24,14 @@ interface Picked {
 }
 
 /** The last part of a URI's path, for pickers that don't give a name. */
-function nameFromUri(uri: string): string {
-  const last = decodeURIComponent(uri.split('?')[0]!.split('/').pop() ?? '');
-  return last || 'file';
+export function nameFromUri(uri: string): string {
+  const raw = uri.split('?')[0]!.split('/').pop() ?? '';
+  if (!raw) return 'file';
+  try {
+    return decodeURIComponent(raw) || 'file';
+  } catch {
+    return raw || 'file';
+  }
 }
 
 function sizeOf(item: Picked): number | null {

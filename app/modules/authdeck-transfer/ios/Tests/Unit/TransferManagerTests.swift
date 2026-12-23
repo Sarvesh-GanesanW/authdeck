@@ -166,4 +166,227 @@ final class TransferManagerTests: XCTestCase {
 
     XCTAssertTrue(FileManager.default.fileExists(atPath: picked.path))
   }
+
+  func testForgetSucceedsImmediatelyAfterCancelWhileJobIsStopping() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let shared = try temporaryFolder()
+    let file = try sharedFile(in: shared)
+    let manager = try manager(store: store, sharedFolder: shared)
+    let request = TransferRequest(transferId: String(repeating: "3", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "shared.pdf", size: 10, sourceUri: file.absoluteString)
+
+    try manager.startUpload(request)
+    XCTAssertEqual(code { try manager.forget(request.transferId) }, .notAllowed)
+    try manager.cancel(request.transferId)
+    try manager.forget(request.transferId)
+    XCTAssertTrue(manager.list().isEmpty)
+    XCTAssertEqual(code { try manager.forget(request.transferId) }, .unknownTransfer)
+
+    waitForEvent(.onCancelled)
+    XCTAssertTrue(manager.list().isEmpty)
+    XCTAssertTrue(store.loadAll().isEmpty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+  }
+
+  func testCancelOverridesPauseWhileJobIsStopping() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let manager = try manager(store: store)
+    let request = TransferRequest(transferId: String(repeating: "4", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "a.bin", size: 10, sourceUri: nil)
+
+    try manager.startDownload(request)
+    try manager.pause(request.transferId)
+    try manager.cancel(request.transferId)
+    waitForEvent(.onCancelled)
+
+    XCTAssertEqual(eventsLock.withLock { events.filter { $0.0 == .onPaused }.count }, 0)
+    XCTAssertEqual(manager.list().first?["state"] as? String, "cancelled")
+    XCTAssertTrue(store.loadAll().isEmpty)
+  }
+
+  func testResumeWhileJobIsStoppingAutomaticallyRestartsWithoutPausing() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let manager = try manager(store: store)
+    let request = TransferRequest(transferId: String(repeating: "5", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "b.bin", size: 10, sourceUri: nil)
+
+    try manager.startDownload(request)
+    try manager.pause(request.transferId)
+    try manager.resume(request.transferId, token: "ft1_new")
+    Thread.sleep(forTimeInterval: 0.15)
+
+    XCTAssertEqual(eventsLock.withLock { events.filter { $0.0 == .onPaused }.count }, 0)
+    XCTAssertEqual(manager.list().first?["state"] as? String, "running")
+    try manager.cancel(request.transferId)
+    waitForEvent(.onCancelled)
+  }
+
+  func testProvideTokenWhileJobIsStoppingRestartsWithUpdatedEndpoint() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let manager = try manager(store: store)
+    let request = TransferRequest(transferId: "a" + String(repeating: "5", count: 31), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "b2.bin", size: 10, sourceUri: nil)
+    let newPin = String(repeating: "de", count: 32)
+
+    try manager.startDownload(request)
+    try manager.pause(request.transferId)
+    try manager.provideToken(request.transferId, token: "ft1_fresh", endpoint: ["host": "127.0.0.1", "port": 47750, "spkiSha256": newPin])
+    Thread.sleep(forTimeInterval: 0.15)
+
+    XCTAssertEqual(eventsLock.withLock { events.filter { $0.0 == .onPaused }.count }, 0)
+    XCTAssertEqual(manager.list().first?["state"] as? String, "running")
+    let stored = try XCTUnwrap(store.loadAll().first)
+    XCTAssertEqual(stored.port, 47750)
+    XCTAssertEqual(stored.spkiSha256, newPin)
+    try manager.cancel(request.transferId)
+    waitForEvent(.onCancelled)
+  }
+
+  func testStartupSweepsOldUnreferencedSharedBatchesAndKeepsActiveUploads() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let shared = try temporaryFolder()
+    let orphanBatch = shared.appendingPathComponent("old-orphan", isDirectory: true)
+    let activeBatch = shared.appendingPathComponent("old-active", isDirectory: true)
+    try FileManager.default.createDirectory(at: orphanBatch, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: activeBatch, withIntermediateDirectories: true)
+    let orphanFile = orphanBatch.appendingPathComponent("orphan.pdf")
+    let activeFile = activeBatch.appendingPathComponent("active.pdf")
+    try Data("1".utf8).write(to: orphanFile)
+    try Data("2".utf8).write(to: activeFile)
+    let twoDaysAgo = Date(timeIntervalSinceNow: -2 * 24 * 60 * 60)
+    try FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: orphanBatch.path)
+    try FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: activeBatch.path)
+
+    var record = sampleRecord("b" + String(repeating: "0", count: 31), state: .waitingToken)
+    record.direction = .upload
+    record.sourcePath = activeFile.path
+    try store.save(record)
+
+    _ = try manager(store: store, sharedFolder: shared)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: orphanBatch.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: activeFile.path))
+  }
+
+  func testResumeAfterInterruptionWhileJobIsStoppingForBackgroundLimitRestarts() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let background = NoBackgroundTime()
+    let manager = TransferManager(store: store, documentsFolder: try temporaryFolder(), background: background,
+                                  policy: RetryPolicy(firstDelay: 0.01, maxDelay: 0.01, maxAttempts: 1000)) { [weak self] event, body in
+      guard let self else { return }
+      self.eventsLock.withLock { self.events.append((event, body)) }
+    }
+    let request = TransferRequest(transferId: String(repeating: "6", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47749,
+                                  spkiSha256: String(repeating: "ab", count: 32), chunkSize: 16 * 1024 * 1024, connections: 1,
+                                  name: "c.bin", size: 10, sourceUri: nil)
+
+    try manager.startDownload(request)
+    background.onExpired?(request.transferId)
+    manager.resumeAfterInterruption([.backgroundLimit])
+    Thread.sleep(forTimeInterval: 0.15)
+
+    XCTAssertEqual(eventsLock.withLock { events.filter { $0.0 == .onPaused }.count }, 0)
+    XCTAssertEqual(manager.list().first?["state"] as? String, "running")
+    try manager.cancel(request.transferId)
+    waitForEvent(.onCancelled)
+  }
+
+  func testProvideTokenAndResumeUpdateAndPersistEndpoint() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    var paused = sampleRecord("7" + String(repeating: "0", count: 31), state: .paused)
+    paused.pausedReason = .person
+    try store.save(paused)
+    let manager = try manager(store: store)
+    let pin1 = String(repeating: "cd", count: 32)
+    let pin2 = String(repeating: "ef", count: 32)
+
+    XCTAssertEqual(code {
+      try manager.provideToken(paused.transferId, token: "ft1_1", endpoint: ["host": "bad host", "port": 48000, "spkiSha256": pin1])
+    }, .badInput)
+    XCTAssertEqual(code {
+      try manager.provideToken(paused.transferId, token: "ft1_1", endpoint: ["host": "192.168.1.9", "port": true, "spkiSha256": pin1])
+    }, .badInput)
+
+    try manager.provideToken(paused.transferId, token: "ft1_1", endpoint: ["host": "[fe80::1%en0]", "port": 48001, "spkiSha256": pin1])
+    let afterProvide = try XCTUnwrap(store.loadAll().first)
+    XCTAssertEqual(afterProvide.host, "fe80::1%en0")
+    XCTAssertEqual(afterProvide.port, 48001)
+    XCTAssertEqual(afterProvide.spkiSha256, pin1)
+
+    try manager.resume(paused.transferId, token: "ft1_2", endpoint: ["host": "127.0.0.1", "port": 47749, "spkiSha256": pin2])
+    let afterResume = try XCTUnwrap(store.loadAll().first)
+    XCTAssertEqual(afterResume.host, "127.0.0.1")
+    XCTAssertEqual(afterResume.port, 47749)
+    XCTAssertEqual(afterResume.spkiSha256, pin2)
+
+    try manager.cancel(paused.transferId)
+    waitForEvent(.onCancelled)
+  }
+
+  func testDismissSharedDeletesOnlyUnreferencedFilesInsideSharedFolder() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let shared = try temporaryFolder()
+    let outsideFolder = try temporaryFolder()
+    let outsideFile = outsideFolder.appendingPathComponent("secret.txt")
+    try Data("secret".utf8).write(to: outsideFile)
+
+    let dismissedFile = try sharedFile(in: shared)
+    let activeBatch = shared.appendingPathComponent("batch-active", isDirectory: true)
+    try FileManager.default.createDirectory(at: activeBatch, withIntermediateDirectories: true)
+    let activeFile = activeBatch.appendingPathComponent("uploading.pdf")
+    try Data("busy".utf8).write(to: activeFile)
+    let escapeLink = activeBatch.appendingPathComponent("escape.txt")
+    try FileManager.default.createSymbolicLink(at: escapeLink, withDestinationURL: outsideFile)
+
+    var record = sampleRecord("8" + String(repeating: "0", count: 31), state: .paused)
+    record.direction = .upload
+    record.sourcePath = activeFile.path
+    try store.save(record)
+
+    let manager = try manager(store: store, sharedFolder: shared)
+    let traversal = shared.appendingPathComponent("batch-1/../../\(outsideFolder.lastPathComponent)/secret.txt")
+    manager.dismissShared([
+      dismissedFile.absoluteString,
+      activeFile.absoluteString,
+      outsideFile.absoluteString,
+      escapeLink.absoluteString,
+      traversal.absoluteString,
+      shared.absoluteString,
+      "https://example.com/file.pdf",
+    ])
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: dismissedFile.path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: dismissedFile.deletingLastPathComponent().path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: activeFile.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: shared.path))
+  }
+
+  func testClearEmitterOnlyClearsMatchingOwner() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    let record = sampleRecord("9" + String(repeating: "0", count: 31), state: .waitingToken)
+    try store.save(record)
+    let manager = try manager(store: store)
+
+    let oldModule = NSObject()
+    let newModule = NSObject()
+    var oldEvents = 0
+    var newEvents = 0
+    manager.setEmitter(owner: ObjectIdentifier(oldModule)) { _, _ in oldEvents += 1 }
+    manager.setEmitter(owner: ObjectIdentifier(newModule)) { _, _ in newEvents += 1 }
+    // Old module's OnDestroy runs after new module's OnCreate during a JS reload.
+    manager.clearEmitter(for: ObjectIdentifier(oldModule))
+
+    try manager.pause(record.transferId)
+    XCTAssertEqual(oldEvents, 0)
+    XCTAssertEqual(newEvents, 1)
+
+    manager.clearEmitter(for: ObjectIdentifier(newModule))
+    try manager.cancel(record.transferId)
+    XCTAssertEqual(newEvents, 1)
+  }
 }

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { diskFiles, FileSending, isInsideFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
+import { diskFiles, FileSending, isInsideFolder, isWritableFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
 import type { ReceiverView } from '../src/shared/state.ts';
 
 const pixel: ReceiverView = { deviceId: 'pixel', deviceName: 'Pixel 8', connected: true };
@@ -28,7 +28,7 @@ fs.writeFileSync(one, '1');
 fs.writeFileSync(two, '2');
 fs.writeFileSync(path.join(agentHome, 'transfer-tls-key.pem'), 'key');
 
-function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelId?: string | null } = {}) {
+function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelId?: string | null; setReceiveDirError?: Error } = {}) {
   const calls: unknown[][] = [];
   const deps: FileSendingDeps = {
     agent: () =>
@@ -44,7 +44,10 @@ function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: Re
               calls.push(['cancel', id]);
               return true;
             },
-            setReceiveDir: (folder) => void calls.push(['setReceiveDir', folder]),
+            setReceiveDir: (folder) => {
+              calls.push(['setReceiveDir', folder]);
+              if (options.setReceiveDirError) throw options.setReceiveDirError;
+            },
           },
     receivers: () => options.receivers ?? [pixel],
     receiveDir: () => '/Users/ada/Downloads/AuthDeck',
@@ -207,5 +210,35 @@ describe('Save received files to', () => {
     await missing.sending.chooseReceiveDir();
     assert.equal(missing.calls.at(-1)![0], 'error');
     assert.ok(!missing.calls.some((call) => call[0] === 'setReceiveDir'));
+  });
+
+  it('reports setReceiveDir errors via showError instead of rejecting and skips changed()', async () => {
+    const failing = setUp({ folder: temp, setReceiveDirError: new Error('ENOSPC: no space left') });
+    await failing.sending.chooseReceiveDir();
+    assert.deepEqual(failing.calls.map((c) => c[0]), ['pickFolder', 'setReceiveDir', 'error']);
+    assert.match(String(failing.calls[2]![2]), /ENOSPC: no space left/);
+  });
+});
+
+describe('isWritableFolder', () => {
+  it('on win32 probes directory writability with a temporary file and removes the probe', async () => {
+    const writable = path.join(temp, 'win-probe-ok');
+    fs.mkdirSync(writable);
+    assert.equal(await isWritableFolder(writable, 'win32'), true);
+    assert.deepEqual(fs.readdirSync(writable), [], 'probe file must be deleted after checking');
+    assert.equal(await isWritableFolder(one, 'win32'), false, 'regular file is not a writable folder');
+    assert.equal(await isWritableFolder(path.join(temp, 'does-not-exist'), 'win32'), false);
+  });
+
+  it('on win32 returns false for a read-only directory without leaving probe files', async () => {
+    if (process.getuid?.() === 0) return;
+    const readOnly = path.join(temp, 'win-probe-ro');
+    fs.mkdirSync(readOnly, { mode: 0o555 });
+    try {
+      assert.equal(await isWritableFolder(readOnly, 'win32'), false);
+      assert.deepEqual(fs.readdirSync(readOnly), []);
+    } finally {
+      fs.chmodSync(readOnly, 0o755);
+    }
   });
 });

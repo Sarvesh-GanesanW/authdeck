@@ -4,8 +4,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { deckBridgeErrorCode } from '../src/shared/deckBridge.ts';
 import { DeckLock, emptyLockRecord, parseLockRecord, type LockRecord, type TouchId } from '../src/main/deck/deckLock.ts';
+import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
 import { FREE_PASSCODE_TRIES, passcodePauseMs, SCRYPT_COST } from '../src/main/deck/passcode.ts';
-import { SealedJsonFile } from '../src/main/deck/sealedFile.ts';
+import { SealedJsonFile, type Sealer } from '../src/main/deck/sealedFile.ts';
+import { DeckSecretStore } from '../src/main/deck/secretStore.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
 
 /** Cheap scrypt, so tests run fast; the app uses SCRYPT_COST. */
@@ -231,5 +233,168 @@ describe('deck app lock: a relock during a check', () => {
 
     assert.deepEqual(await lock.confirm({ reason: 'x', passcode: PASSCODE }), { ok: true });
     assert.equal(await lock.isLocked(), false);
+  });
+
+  it('refuses to save a first passcode when a relock happens during Touch ID', async () => {
+    let pass!: () => void;
+    let prompted!: () => void;
+    const promptStarted = new Promise<void>((resolve) => {
+      prompted = resolve;
+    });
+    const touchId: TouchId = {
+      canPrompt: () => true,
+      prompt: () =>
+        new Promise<void>((resolve) => {
+          pass = resolve;
+          prompted();
+        }),
+    };
+    const { lock } = makeLock({ touchId });
+    await lock.setEnabled(true);
+    const setting = lock.setPasscode({ current: null, next: PASSCODE });
+    await promptStarted;
+    lock.relockFromSystem();
+    pass();
+    assert.deepEqual(await setting, { ok: false, failure: 'cancelled' });
+    assert.equal((await lock.state()).passcodeSet, false);
+  });
+
+  it('refuses to commit a passcode change or setEnabled(false) when relocked before commit', async () => {
+    let hold: { started: () => void; release: Promise<void> } | null = null;
+    const sealer: Sealer = {
+      async seal(text) {
+        if (hold) {
+          const current = hold;
+          hold = null;
+          current.started();
+          await current.release;
+        }
+        return fakeSealer.seal(text);
+      },
+      open: (sealed) => fakeSealer.open(sealed),
+    };
+    const holdNextSeal = () => {
+      let release!: () => void;
+      const releasePromise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        hold = { started: resolve, release: releasePromise };
+      });
+      return { started, release };
+    };
+
+    const dir = path.join(tempHome(), 'deck');
+    const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, sealer);
+    const lock = new DeckLock({ file: record.lock, touchId: fakeTouchId(), cost: TEST_COST, now: () => 1_000_000 });
+    const secrets = new DeckSecretStore({ file: record.secrets, protection: async () => 'keychain', isLocked: () => lock.isLocked(), lock });
+
+    await lock.setPasscode({ current: null, next: PASSCODE });
+    await lock.setEnabled(true);
+    await secrets.set('authdeck_keys_a', 'original');
+
+    // Hold a secret write's seal; queue setEnabled(false) behind it, then relock before it commits.
+    const disableHold = holdNextSeal();
+    const inFlightWrite = secrets.set('authdeck_keys_b', 'v1');
+    await disableHold.started;
+    const disabling = lock.setEnabled(false);
+    lock.relockFromSystem();
+    disableHold.release();
+    await rejectsWith(inFlightWrite, 'locked');
+    await rejectsWith(disabling, 'locked');
+    assert.equal((await lock.state()).enabled, true, 'app lock stayed enabled');
+    assert.equal(await lock.isLocked(), true);
+
+    // Unlock again, start changing passcode, and relock while the passcode write is sealing.
+    assert.deepEqual(await lock.confirm({ reason: 'x', passcode: PASSCODE }), { ok: true });
+    // First two writes inside checkPasscode (increment failures, reset failures) run before the final passcode seal;
+    // hook after checkPasscode by holding the seal once we enter the final write.
+    let sealCount = 0;
+    let releasePasscodeSeal!: () => void;
+    let passcodeSealStarted!: () => void;
+    const passcodeSealing = new Promise<void>((resolve) => {
+      passcodeSealStarted = resolve;
+    });
+    const gatedSealer: Sealer = {
+      async seal(text) {
+        sealCount += 1;
+        // Writes 1 & 2 are setup (setPasscode, setEnabled); 3 & 4 are checkPasscode; 5 is new passcode write.
+        if (sealCount === 5) {
+          passcodeSealStarted();
+          await new Promise<void>((resolve) => {
+            releasePasscodeSeal = resolve;
+          });
+        }
+        return fakeSealer.seal(text);
+      },
+      open: (sealed) => fakeSealer.open(sealed),
+    };
+    const dir2 = path.join(tempHome(), 'deck');
+    const record2 = new DeckRecordFile({ record: path.join(dir2, 'secrets.bin'), legacyLock: path.join(dir2, 'lock.bin') }, gatedSealer);
+    const lock2 = new DeckLock({ file: record2.lock, touchId: fakeTouchId(), cost: TEST_COST, now: () => 1_000_000 });
+    await lock2.setPasscode({ current: null, next: PASSCODE });
+    await lock2.setEnabled(true);
+    const changing = lock2.setPasscode({ current: PASSCODE, next: 'attacker passcode' });
+    await passcodeSealing;
+    lock2.relockFromSystem();
+    releasePasscodeSeal();
+    assert.deepEqual(await changing, { ok: false, failure: 'cancelled' });
+    assert.deepEqual(await lock2.confirm({ reason: 'x', passcode: 'attacker passcode' }), { ok: false, failure: 'wrong-passcode' });
+    assert.deepEqual(await lock2.confirm({ reason: 'x', passcode: PASSCODE }), { ok: true }, 'original passcode is intact');
+  });
+
+  it('refuses queued DeckSecretStore get/set/delete if relock runs while waiting on an in-flight seal', async () => {
+    let hold: { started: () => void; release: Promise<void> } | null = null;
+    const sealer: Sealer = {
+      async seal(text) {
+        if (hold) {
+          const current = hold;
+          hold = null;
+          current.started();
+          await current.release;
+        }
+        return fakeSealer.seal(text);
+      },
+      open: (sealed) => fakeSealer.open(sealed),
+    };
+    const dir = path.join(tempHome(), 'deck');
+    const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, sealer);
+    const lock = new DeckLock({ file: record.lock, touchId: fakeTouchId(), cost: TEST_COST, now: () => 1_000_000 });
+    const secrets = new DeckSecretStore({ file: record.secrets, protection: async () => 'keychain', isLocked: () => lock.isLocked(), lock });
+
+    await lock.setPasscode({ current: null, next: PASSCODE });
+    await lock.setEnabled(true);
+    await secrets.set('authdeck_link_v1', 'link-key');
+    await secrets.set('authdeck_keys_a', 'keep-me');
+
+    let release!: () => void;
+    const releasePromise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      hold = { started: resolve, release: releasePromise };
+    });
+
+    // Hold an unlocked link-key write's seal so subsequent secret operations queue behind it.
+    const linkWrite = secrets.set('authdeck_link_v1', 'link-key-2');
+    await started;
+
+    const queuedGet = secrets.get('authdeck_keys_a');
+    const queuedSet = secrets.set('authdeck_keys_a', 'overwritten-while-locked');
+    const queuedDelete = secrets.delete('authdeck_keys_a');
+    // Let allowed() complete and enqueue onto the sealed record, then relock before releasing the seal.
+    await new Promise((resolve) => setImmediate(resolve));
+    lock.relockFromSystem();
+    release();
+
+    await linkWrite;
+    await rejectsWith(queuedGet, 'locked');
+    await rejectsWith(queuedSet, 'locked');
+    await rejectsWith(queuedDelete, 'locked');
+
+    // Unlock and verify nothing was mutated or deleted while locked.
+    assert.deepEqual(await lock.confirm({ reason: 'x', passcode: PASSCODE }), { ok: true });
+    assert.equal(await secrets.get('authdeck_keys_a'), 'keep-me');
+    assert.equal(await secrets.get('authdeck_link_v1'), 'link-key-2');
   });
 });

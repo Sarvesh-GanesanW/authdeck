@@ -96,10 +96,47 @@ final class FileNamingTests: XCTestCase {
   func testOnlyPlainNamesAreAccepted() {
     XCTAssertTrue(isPlainFileName("report final.pdf"))
     XCTAssertFalse(isPlainFileName(""))
+    XCTAssertFalse(isPlainFileName("."))
     XCTAssertFalse(isPlainFileName(".."))
     XCTAssertFalse(isPlainFileName("../etc/passwd"))
     XCTAssertFalse(isPlainFileName("a/b"))
+    XCTAssertFalse(isPlainFileName("a\\b"))
     XCTAssertFalse(isPlainFileName("a\0b"))
     XCTAssertFalse(isPlainFileName(String(repeating: "x", count: 256)))
+    XCTAssertFalse(isPlainFileName(String(repeating: "é", count: 128)))
+  }
+
+  func testCandidateNameTruncatesLongUTF8StemsTo255Bytes() throws {
+    let asciiMax = String(repeating: "a", count: 251) + ".jpg"
+    XCTAssertEqual(asciiMax.utf8.count, 255)
+    let first = candidateName(asciiMax, attempt: 1)
+    let last = candidateName(asciiMax, attempt: 9999)
+    XCTAssertEqual(first.utf8.count, 255)
+    XCTAssertTrue(first.hasSuffix(" (1).jpg"))
+    XCTAssertEqual(last.utf8.count, 255)
+    XCTAssertTrue(last.hasSuffix(" (9999).jpg"))
+
+    let accentMax = String(repeating: "é", count: 125) + ".txt"
+    let accentCandidate = candidateName(accentMax, attempt: 12)
+    XCTAssertLessThanOrEqual(accentCandidate.utf8.count, 255)
+    XCTAssertTrue(accentCandidate.hasSuffix(" (12).txt"))
+
+    let emojiMax = String(repeating: "😀", count: 63) + "z"
+    let emojiCandidate = candidateName(emojiMax, attempt: 3)
+    XCTAssertLessThanOrEqual(emojiCandidate.utf8.count, 255)
+    XCTAssertTrue(emojiCandidate.hasSuffix(" (3)"))
+
+    let hugeExt = "a." + String(repeating: "x", count: 253)
+    let hugeExtCandidate = candidateName(hugeExt, attempt: 1)
+    XCTAssertLessThanOrEqual(hugeExtCandidate.utf8.count, 255)
+    XCTAssertTrue(hugeExtCandidate.hasSuffix(" (1)"))
+
+    // Real filesystem placement of a colliding 255-byte name succeeds without ENAMETOOLONG.
+    let folder = try temporaryFolder()
+    try Data("old".utf8).write(to: folder.appendingPathComponent(asciiMax))
+    let part = folder.appendingPathComponent("x.part")
+    try Data("new".utf8).write(to: part)
+    let placed = try placeWithoutOverwrite(part: part, folder: folder, name: asciiMax)
+    XCTAssertEqual(placed.lastPathComponent, first)
   }
 }

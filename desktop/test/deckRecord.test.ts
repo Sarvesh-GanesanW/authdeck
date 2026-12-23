@@ -112,6 +112,7 @@ describe('deck sealed record', () => {
       { format: 2, secrets: {}, lock: null },
       { format: 2, secrets: {} },
       { format: 3, secrets: {}, lock },
+      { format: 2, secrets: 'not-an-object', lock },
       { format: 2, secrets: { 'bad/name': 'x' }, lock },
       { format: 2, secrets: {}, lock: { ...lock, enabled: 'yes' } },
       { format: 2, secrets: {}, lock, extra: 1 },
@@ -124,5 +125,83 @@ describe('deck sealed record', () => {
       await rejectsWith(deck.secrets.get('authdeck_link_v1'), 'storage-damaged');
       await rejectsWith(deck.lock.state(), 'storage-damaged');
     }
+  });
+
+  it('migrates a legacy v1 file that contains a secret named format', async () => {
+    const dir = path.join(tempHome(), 'deck');
+    await writeSealed(paths(dir).record, { format: 'legacy-format-secret', authdeck_keys_a: 'k' });
+    const { lock, secrets } = startDeck(dir);
+    assert.equal(await secrets.get('format'), 'legacy-format-secret');
+    assert.equal(await secrets.get('authdeck_keys_a'), 'k');
+    assert.equal((await lock.state()).enabled, false);
+    const stored = await readSealed(paths(dir).record);
+    assert.equal(stored.format, 2);
+    assert.equal(stored.secrets.format, 'legacy-format-secret');
+  });
+
+  it('does not write secrets.bin on read-only access of a fresh empty deck', async () => {
+    const dir = path.join(tempHome(), 'deck');
+    let sealCalls = 0;
+    const countingSealer = {
+      seal: async (text: string) => {
+        sealCalls += 1;
+        return fakeSealer.seal(text);
+      },
+      open: (sealed: Uint8Array) => fakeSealer.open(sealed),
+    };
+    const record = new DeckRecordFile(paths(dir), countingSealer);
+    const lock = new DeckLock({ file: record.lock, touchId: NO_TOUCH_ID, cost: TEST_COST, now: () => 1_000_000 });
+    const secrets = new DeckSecretStore({ file: record.secrets, protection: async () => 'keychain', isLocked: () => lock.isLocked(), lock });
+
+    assert.equal((await lock.state()).enabled, false);
+    assert.equal(await lock.isLocked(), false);
+    assert.equal(await secrets.get('authdeck_link_v1'), null);
+    assert.equal(await secrets.get('authdeck_keys_a'), null);
+    assert.equal(sealCalls, 0, 'read-only access does not seal');
+    assert.equal(fs.existsSync(paths(dir).record), false, 'secrets.bin is not created on read');
+    assert.equal(fs.existsSync(dir), false, 'deck directory is not created on read');
+
+    await secrets.set('authdeck_link_v1', 'link');
+    assert.equal(sealCalls, 1);
+    assert.equal(fs.existsSync(paths(dir).record), true);
+  });
+
+  it('retire() awaits an in-flight migration before resolving so deletion leaves nothing behind', async () => {
+    const dir = path.join(tempHome(), 'deck');
+    await legacyDeck(dir);
+    let releaseSeal!: () => void;
+    let sealStarted!: () => void;
+    const sealing = new Promise<void>((resolve) => {
+      sealStarted = resolve;
+    });
+    const sealer = {
+      seal: async (text: string) => {
+        sealStarted();
+        await new Promise<void>((resolve) => {
+          releaseSeal = resolve;
+        });
+        return fakeSealer.seal(text);
+      },
+      open: (sealed: Uint8Array) => fakeSealer.open(sealed),
+    };
+    const record = new DeckRecordFile(paths(dir), sealer);
+    const readDuringMigration = record.secrets.read().catch(() => 'retired');
+    await sealing;
+
+    let retireResolved = false;
+    const retiring = record.retire().then(() => {
+      retireResolved = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(retireResolved, false, 'retire() waits while migration is still in flight');
+
+    releaseSeal();
+    await retiring;
+    assert.equal(retireResolved, true);
+    await readDuringMigration;
+
+    fs.rmSync(dir, { recursive: true, force: true });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fs.existsSync(dir), false, 'migration cannot touch disk after retire() resolves');
   });
 });

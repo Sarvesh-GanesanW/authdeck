@@ -48,12 +48,19 @@ export class TransferHttpsServer {
     // The raw TCP socket, before TLS: counted from its first byte.
     this.server.on('connection', (socket: Socket) => {
       socket.on('error', () => socket.destroy());
-      const key = connectionKey(socket.remoteAddress, socket.remotePort);
-      if (!this.limits.admit(key, socket.remoteAddress ?? '', () => socket.destroy())) {
+      // Early-reset sockets arrive without peer endpoints and would all collide on "?|0".
+      if (socket.destroyed || !socket.remoteAddress || !socket.remotePort) {
         socket.destroy();
         return;
       }
-      socket.once('close', () => this.limits.release(key));
+      const key = connectionKey(socket.remoteAddress, socket.remotePort);
+      const close = () => socket.destroy();
+      if (!this.limits.admit(key, socket.remoteAddress, close)) {
+        socket.destroy();
+        return;
+      }
+      socket.once('close', () => this.limits.release(key, close));
+      if (socket.destroyed) this.limits.release(key, close);
     });
     this.server.on('tlsClientError', (_err, socket) => socket.destroy());
     this.server.on('clientError', (_err, socket) => socket.destroy());

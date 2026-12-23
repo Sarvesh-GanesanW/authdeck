@@ -7,7 +7,7 @@ import { DECK_STORAGE_DAMAGED_MESSAGE, deckBridgeErrorCode } from '../src/shared
 import { DECK_IPC } from '../src/shared/deckIpc.ts';
 import { registerDeckIpc, type DeckHandlers } from '../src/main/deck/deckIpcHandlers.ts';
 import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
-import { agentForUnpairing, checkAgentRunningForDeckPage, DeckPageResetGate, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, DeckPageResetGate, DeckResetCoordinator, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from '../src/main/deck/deckReset.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
 
 const DEVICES = [
@@ -67,12 +67,13 @@ describe('Reset deck', () => {
     assert.deepEqual(revoked, ['deck-1'], 'the phone stays paired');
   });
 
-  it('leaves a fresh, readable record behind for the next pairing', async () => {
+  it('leaves a fresh, readable record behind for the next pairing without writing secrets.bin on read', async () => {
     const dir = damagedDeckDir();
     await resetDeck(steps(dir, { confirmed: true }).reset);
     const record = new DeckRecordFile({ record: path.join(dir, 'secrets.bin'), legacyLock: path.join(dir, 'lock.bin') }, fakeSealer);
-    assert.deepEqual(await record.secrets.read(), {});
+    assert.deepEqual(await record.secrets.read(), Object.create(null));
     assert.equal((await record.lock.read()).enabled, false);
+    assert.equal(fs.existsSync(path.join(dir, 'secrets.bin')), false, 'reading an empty record does not create secrets.bin');
   });
 
   it('does nothing when the person cancels', async () => {
@@ -165,5 +166,83 @@ describe('Reset deck asked for by the deck page', () => {
     await assert.rejects(page.ask(true), (err: unknown) => deckBridgeErrorCode(err) === 'agent-not-running');
     assert.deepEqual(calls, []);
     assert.deepEqual(page.after, []);
+  });
+});
+
+describe('DeckResetCoordinator', () => {
+  it('shares one confirmation mutex and reset gate across agent-window and deck-page resets', async () => {
+    const dir = damagedDeckDir();
+    const coordinator = new DeckResetCoordinator();
+    let resolveConfirm!: (ok: boolean) => void;
+    let resolveRetire!: () => void;
+    let confirmCalls = 0;
+    let pageConfirmCalls = 0;
+    const afterCalls: string[] = [];
+    const base = steps(dir, { confirmed: true });
+
+    const agentSteps: DeckResetSteps = {
+      ...base.reset,
+      confirm: () => {
+        confirmCalls += 1;
+        return new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        });
+      },
+      retireStorage: () =>
+        new Promise<void>((resolve) => {
+          resolveRetire = resolve;
+        }),
+    };
+    const pageSteps: DeckResetSteps = {
+      ...base.reset,
+      confirm: async () => {
+        pageConfirmCalls += 1;
+        return true;
+      },
+    };
+
+    const fromAgent = coordinator.fromAgentWindow(agentSteps);
+    const fromAgentAgain = coordinator.fromAgentWindow(agentSteps);
+    const fromPage = coordinator.fromDeckPage(pageSteps, { showAgentWindow: () => void afterCalls.push('showAgentWindow') });
+
+    assert.equal(confirmCalls, 1, 'only one confirmation dialog opens');
+    assert.equal(pageConfirmCalls, 0, 'deck-page reset joins the open agent-window reset');
+    assert.equal(coordinator.gate.isResetting, false, 'gate stays open while dialog is shown');
+
+    resolveConfirm(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(coordinator.gate.isResetting, true, 'agent-window reset activates the IPC reset gate');
+    assert.throws(() => coordinator.gate.check(), (err: unknown) => deckBridgeErrorCode(err) === 'resetting');
+
+    resolveRetire();
+    assert.deepEqual(await Promise.all([fromAgent, fromAgentAgain, fromPage]), [true, true, true]);
+    assert.equal(coordinator.gate.isResetting, false, 'gate reopens once reset finishes');
+    assert.deepEqual(afterCalls, []);
+  });
+
+  it('allows a fresh reset after a cancelled confirmation dialog', async () => {
+    const dir = damagedDeckDir();
+    const coordinator = new DeckResetCoordinator();
+    let confirms = 0;
+    const cancelled = steps(dir, { confirmed: false });
+    const confirmed = steps(dir, { confirmed: true });
+
+    const first = coordinator.fromDeckPage(
+      {
+        ...cancelled.reset,
+        confirm: async () => {
+          confirms += 1;
+          return false;
+        },
+      },
+      { showAgentWindow: () => undefined },
+    );
+    const joined = coordinator.fromAgentWindow(confirmed.reset);
+    assert.deepEqual(await Promise.all([first, joined]), [false, false]);
+    assert.equal(confirms, 1);
+    assert.equal(coordinator.gate.isResetting, false);
+
+    assert.equal(await coordinator.fromAgentWindow(confirmed.reset), true);
+    assert.equal(fs.existsSync(dir), false);
   });
 });

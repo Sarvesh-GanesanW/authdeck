@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { settingsMenuItems } from '../src/main/settingsMenu.ts';
 import { Throttle, type Timers } from '../src/main/throttle.ts';
-import { sendFilesLabel, sendFilesTrayItems } from '../src/main/trayTransfers.ts';
+import { escapeMenuLabel, sendFilesLabel, sendFilesTrayItems } from '../src/main/trayTransfers.ts';
 
 describe('tray', () => {
   it('one "Send Files to <device>…" per device that can receive, in title case on macOS only', () => {
@@ -20,6 +20,13 @@ describe('tray', () => {
     assert.deepEqual(sendFilesTrayItems([], true, () => {}), [], 'none with no device that can receive');
     assert.equal(sendFilesLabel('Pixel 8', false), 'Send files to Pixel 8…');
   });
+
+  it('escapes & as && in menu labels on non-macOS only', () => {
+    assert.equal(escapeMenuLabel('R&D & Ops', false), 'R&&D && Ops');
+    assert.equal(escapeMenuLabel('R&D & Ops', true), 'R&D & Ops');
+    assert.equal(sendFilesLabel('Tom & Jerry', false), 'Send files to Tom && Jerry…');
+    assert.equal(sendFilesLabel('Tom & Jerry', true), 'Send Files to Tom & Jerry…');
+  });
 });
 
 describe('settings menu', () => {
@@ -31,6 +38,14 @@ describe('settings menu', () => {
     (items[2]!.click as () => void)();
     assert.equal(chosen, 1);
     assert.equal(settingsMenuItems({ short: 'x', full: 'x' }, false, { chooseReceiveDir: () => {} })[2]!.label, 'Choose another folder…');
+  });
+
+  it('escapes & in the folder label on Windows and Linux while keeping the tooltip raw', () => {
+    const nonMac = settingsMenuItems({ short: '~\\R&D\\Files', full: 'C:\\Users\\Ada\\R&D\\Files' }, false, { chooseReceiveDir: () => {} });
+    assert.equal(nonMac[1]!.label, '~\\R&&D\\Files');
+    assert.equal(nonMac[1]!.toolTip, 'C:\\Users\\Ada\\R&D\\Files');
+    const mac = settingsMenuItems({ short: '~/R&D/Files', full: '/Users/ada/R&D/Files' }, true, { chooseReceiveDir: () => {} });
+    assert.equal(mac[1]!.label, '~/R&D/Files');
   });
 });
 
@@ -82,5 +97,52 @@ describe('Throttle', () => {
     clock.advance(500);
     assert.equal(runs, 1);
     assert.equal(clock.pending.length, 0);
+  });
+
+  it('clamps wait to intervalMs when the clock jumps backwards', () => {
+    let now = 10_000;
+    const scheduled: { ms: number; run: () => void }[] = [];
+    const timers: Timers = {
+      set: (run, ms) => {
+        const entry = { ms, run };
+        scheduled.push(entry);
+        return entry;
+      },
+      clear: (handle) => {
+        const idx = scheduled.indexOf(handle as (typeof scheduled)[number]);
+        if (idx >= 0) scheduled.splice(idx, 1);
+      },
+      now: () => now,
+    };
+    let runs = 0;
+    const throttle = new Throttle(() => runs++, 250, timers);
+    throttle.request();
+    assert.equal(runs, 1);
+    // Simulate a 1-hour backward wall-clock jump.
+    now -= 3_600_000;
+    throttle.request();
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0]!.ms, 250, 'wait must be clamped to intervalMs');
+    scheduled.shift()!.run();
+    assert.equal(runs, 2);
+  });
+
+  it('uses monotonic performance.now() by default (unaffected by Date.now jumping backwards)', async () => {
+    const originalDateNow = Date.now;
+    let fakeWallClock = 1_700_000_000_000;
+    Date.now = () => fakeWallClock;
+    try {
+      let runs = 0;
+      const throttle = new Throttle(() => runs++, 25);
+      throttle.request();
+      assert.equal(runs, 1);
+      // Step wall clock back by an hour; default monotonic clock should still fire in ~25ms.
+      fakeWallClock -= 3_600_000;
+      throttle.request();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.equal(runs, 2);
+    } finally {
+      Date.now = originalDateNow;
+    }
   });
 });

@@ -270,13 +270,27 @@ describe('review 2: an unpairing sticks', () => {
         return deckBridgeErrorCode(err);
       }
     };
-    return { requests, ticketCode, dialogs: () => dialogs };
+    return { requests, tickets, agent, ticketCode, dialogs: () => dialogs };
   }
 
   it('Open Deck pairs a deck that was never unpaired', () => {
     const { requests, ticketCode } = deck(tempHome());
     requests.openedFromMenu();
     assert.equal(ticketCode(), null);
+  });
+
+  it('unpairedHere() disarms any armed ticket and closes any open deck pairing window', () => {
+    const first = deck(tempHome());
+    first.requests.openedFromMenu();
+    first.tickets.ticket();
+    assert.notEqual(first.agent.pairingWindow(), null, 'pairing window is open');
+    first.requests.unpairedHere();
+    assert.equal(first.agent.pairingWindow(), null, 'unpairedHere closed the open pairing window');
+
+    const second = deck(tempHome());
+    second.requests.openedFromMenu();
+    second.requests.unpairedHere();
+    assert.equal(second.ticketCode(), 'not-armed', 'unpairedHere disarmed the unused ticket');
   });
 
   it('Open Deck after an unpairing arms nothing, also after a restart', () => {

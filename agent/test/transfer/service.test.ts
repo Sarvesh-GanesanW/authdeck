@@ -215,8 +215,9 @@ describe('file.offer and the upload routes', () => {
     const finish = await sendFile(h, offer, content);
     assert.deepEqual(finish.json, { savedAs: '_evil_Report.pdf', size: content.length });
     const saved = path.join(h.receiveDir, '_evil_Report.pdf');
+    const part = path.join(h.receiveDir, '.authdeck-partial', `${offer.transferId}.part`);
     assert.deepEqual(fs.readFileSync(saved), content);
-    assert.deepEqual(h.marked, [saved]);
+    assert.deepEqual(h.marked, [part]);
     assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), []);
     assert.deepEqual(fs.readdirSync(path.join(h.home, 'transfers')), []);
     const progress = h.events.filter((e) => e.type === 'transfer.progress');
@@ -224,7 +225,16 @@ describe('file.offer and the upload routes', () => {
     const { bytesPerSecond, ...last } = progress.at(-1) as Extract<AgentEvent, { type: 'transfer.progress' }>;
     assert.deepEqual(last, { type: 'transfer.progress', transferId: offer.transferId, deviceId: 'phone', direction: 'upload', name: '_evil_Report.pdf', bytesDone: content.length, bytesTotal: content.length });
     assert.ok(bytesPerSecond >= 0);
-    assert.deepEqual(h.events.find((e) => e.type === 'transfer.ended'), { type: 'transfer.ended', transferId: offer.transferId, deviceId: 'phone', direction: 'upload', name: '_evil_Report.pdf', outcome: 'done', savedPath: saved });
+    assert.deepEqual(h.events.find((e) => e.type === 'transfer.ended'), {
+      type: 'transfer.ended',
+      transferId: offer.transferId,
+      deviceId: 'phone',
+      direction: 'upload',
+      name: '_evil_Report.pdf',
+      outcome: 'done',
+      savedPath: saved,
+      receiveDir: h.receiveDir,
+    });
     const reuse = await call(h, 'GET', `/ft/v1/transfers/${offer.transferId}`, offer.token);
     assert.deepEqual([reuse.status, reuse.json.error], [401, 'token_used']);
     assert.ok(!h.logs.join('\n').includes(offer.token), 'a token reached the log');

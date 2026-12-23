@@ -193,7 +193,9 @@ describe('native events', () => {
     h.native.emit('onNeedsToken', { transferId: id(1) });
     await settle();
     assert.deepEqual(h.link.sentOf('file.token'), [{ transferId: id(1) }]);
-    assert.deepEqual(h.native.callsOf('provideToken'), [{ method: 'provideToken', transferId: id(1), token: token(7) }]);
+    assert.deepEqual(h.native.callsOf('provideToken'), [
+      { method: 'provideToken', transferId: id(1), token: token(7), endpoint: { host: MAC.host, port: 47475, spkiSha256: PIN } },
+    ]);
   });
 
   it('waits for the transfer’s own computer before asking for a token', async () => {
@@ -288,9 +290,11 @@ describe('a transfer the system paused while the app is open', () => {
     await pauseAndWait(h, 'background-limit', LONG_AFTER);
     assert.equal(h.native.callsOf('resume').length, 3);
 
+    await h.controller.resume(id(1));
+    assert.equal(h.native.callsOf('resume').length, 4);
     h.native.emit('onProgress', { transferId: id(1), bytesDone: 60, bytesTotal: 100, bytesPerSecond: 10 });
     await pauseAndWait(h, 'background-limit', FIRST);
-    assert.equal(h.native.callsOf('resume').length, 4);
+    assert.equal(h.native.callsOf('resume').length, 5);
   });
 
   it('leaves it paused while the computer is offline; reconnecting resumes it', async (t) => {
@@ -336,8 +340,9 @@ describe('why a transfer is paused', () => {
 
   it('forgets the reason once the row runs again', async () => {
     const h = await sending();
+    h.link.on('file.token', () => ({ transferId: id(1), token: token(5), port: 47475, spkiSha256: PIN }));
     h.native.emit('onPaused', { transferId: id(1), reason: 'background-limit' });
-    h.native.emit('onProgress', { transferId: id(1), bytesDone: 50, bytesTotal: 100, bytesPerSecond: 10 });
+    await h.controller.resume(id(1));
     const row = h.controller.view().rows[0]!;
     assert.equal(row.state, 'running');
     assert.equal('pauseReason' in row, false);
@@ -513,6 +518,6 @@ describe('files shared from another app', () => {
     h.controller.dismissShared();
     assert.deepEqual(h.controller.view().shared, []);
     assert.equal(h.link.sent.length, 0);
-    assert.equal(h.native.calls.length, 0);
+    assert.deepEqual(h.native.calls, [{ method: 'dismissShared', uris: [item.uri] }]);
   });
 });

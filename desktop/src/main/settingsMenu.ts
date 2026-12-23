@@ -4,6 +4,7 @@
  */
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ReceiveDirView } from '../shared/state.ts';
+import { escapeMenuLabel } from './trayTransfers.ts';
 
 export interface SettingsActions {
   chooseReceiveDir(): void;
@@ -14,7 +15,7 @@ export function settingsMenuItems(receiveDir: ReceiveDirView, isMac: boolean, ac
   return [
     { label: isMac ? 'Save Received Files To' : 'Save received files to', enabled: false },
     // macOS shows a menu item's tooltip; the button's own tooltip has the full path everywhere.
-    { label: receiveDir.short, enabled: false, toolTip: receiveDir.full },
+    { label: escapeMenuLabel(receiveDir.short, isMac), enabled: false, toolTip: receiveDir.full },
     { label: isMac ? 'Choose Another Folder…' : 'Choose another folder…', click: () => actions.chooseReceiveDir() },
   ];
 }

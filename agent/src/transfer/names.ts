@@ -40,10 +40,11 @@ export function sanitizeName(raw: string): string {
   const trimmed = replaced.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
   if (trimmed.length === 0) throw new InvalidNameError('The file name is empty after removing characters that are not allowed.');
   const safe = isWindowsReserved(trimmed) ? `_${trimmed}` : trimmed;
-  // Cutting can leave a trailing dot or space again.
+  // Cutting can leave a trailing dot or space again, exposing a reserved stem that had text after it.
   const cut = truncateUtf8(safe, MAX_NAME_BYTES).replace(/[.\s]+$/, '');
   if (cut.length === 0) throw new InvalidNameError('The file name is empty after removing characters that are not allowed.');
-  return cut;
+  if (!isWindowsReserved(cut)) return cut;
+  return truncateUtf8(`_${cut}`, MAX_NAME_BYTES).replace(/[.\s]+$/, '');
 }
 
 export function candidateName(name: string, attempt: number): string {

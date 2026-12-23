@@ -12,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSink
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** Bytes moved between a socket and a file per read or write. */
@@ -21,8 +22,11 @@ private val JSON = "application/json".toMediaType()
 private val OCTET_STREAM = "application/octet-stream".toMediaType()
 private const val HTTP_PARTIAL_CONTENT = 206
 
-/** An error reply is a small JSON object; more than this is read no further. */
+/** An error or chunk reply is a small JSON object; more than this is read no further. */
 const val MAX_ERROR_BODY_BYTES = 64L * 1024
+
+/** A status or finish JSON reply can list chunk hashes, but never more than this. */
+const val MAX_JSON_STATUS_BODY_BYTES = 2L * 1024 * 1024
 
 /** The `code` of an [AgentRefusal] whose body went past [MAX_ERROR_BODY_BYTES]. */
 const val REPLY_TOO_LARGE = "reply_too_large"
@@ -65,18 +69,21 @@ class AgentApi(
 
   fun status(token: String): AgentStatus =
     execute(authorized(token, "").get().build()) { response ->
-      val json = JSONObject(response.body!!.string())
-      val chunks = json.getJSONArray("chunks")
-      val hashes = (0 until chunks.length()).associate { i ->
-        chunks.getJSONObject(i).let { it.getInt("index") to it.getString("sha256") }
+      parseJsonReply(response, MAX_JSON_STATUS_BODY_BYTES) { json ->
+        val chunks = json.getJSONArray("chunks")
+        val hashes = (0 until chunks.length()).associate { i ->
+          chunks.getJSONObject(i).let { it.getInt("index") to it.getString("sha256") }
+        }
+        AgentStatus(json.getLong("size"), json.getInt("chunkSize"), hashes)
       }
-      AgentStatus(json.getLong("size"), json.getInt("chunkSize"), hashes)
     }
 
   /** Sends one chunk and returns the agent's SHA-256 of what it wrote. */
   fun putChunk(token: String, index: Int, body: RequestBody): String =
     execute(authorized(token, "/chunks/$index").put(body).build()) { response ->
-      JSONObject(response.body!!.string()).getString("sha256")
+      parseJsonReply(response, MAX_ERROR_BODY_BYTES) { json ->
+        json.getString("sha256")
+      }
     }
 
   /** Fetches chunk [index] of [plan] and hands its bytes to [onBytes] as they arrive. */
@@ -101,7 +108,9 @@ class AgentApi(
   fun finishUpload(token: String, manifest: List<String>): String {
     val body = JSONObject().put("sha256", JSONArray(manifest)).toString().toRequestBody(JSON)
     return execute(authorized(token, "/finish").post(body).build()) { response ->
-      JSONObject(response.body!!.string()).getString("savedAs")
+      parseJsonReply(response, MAX_JSON_STATUS_BODY_BYTES) { json ->
+        json.getString("savedAs")
+      }
     }
   }
 
@@ -142,18 +151,36 @@ class AgentApi(
 
   /** The refusal a non-2xx reply stands for, read from a body of at most [MAX_ERROR_BODY_BYTES]. */
   private fun refusalFrom(response: Response): AgentRefusal {
-    val text = boundedErrorBody(response) ?: return AgentRefusal(response.code, REPLY_TOO_LARGE)
+    val text = boundedBody(response, MAX_ERROR_BODY_BYTES) ?: return AgentRefusal(response.code, REPLY_TOO_LARGE)
     val json = runCatching { JSONObject(text) }.getOrNull()
     val code = json?.optString("error").takeUnless { it.isNullOrEmpty() } ?: "http_${response.code}"
-    val chunks = json?.optJSONArray("chunks")?.let { array -> (0 until array.length()).map(array::getInt) }.orEmpty()
+    val chunks = json?.optJSONArray("chunks")?.let(::parseChunkIndices).orEmpty()
     return AgentRefusal(response.code, code, chunks)
   }
 
-  /** The error body as text, or null when it is longer than [MAX_ERROR_BODY_BYTES]: then it is not read further. */
-  private fun boundedErrorBody(response: Response): String? {
+  private fun <T> parseJsonReply(response: Response, maxBytes: Long, parse: (JSONObject) -> T): T {
+    val text = boundedBody(response, maxBytes) ?: throw AgentRefusal(response.code, REPLY_TOO_LARGE)
+    return try {
+      parse(JSONObject(text))
+    } catch (malformed: JSONException) {
+      throw IOException("The computer sent a malformed JSON reply.", malformed)
+    }
+  }
+
+  private fun parseChunkIndices(array: JSONArray): List<Int> =
+    (0 until array.length()).mapNotNull { i ->
+      when (val element = array.opt(i)) {
+        is Int -> element
+        is Long -> element.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+        else -> null
+      }
+    }.distinct()
+
+  /** The response body as text, or null when it is longer than [maxBytes]: then it is not read further. */
+  private fun boundedBody(response: Response, maxBytes: Long): String? {
     val source = response.body?.source() ?: return ""
     // request() buffers at most the bytes asked for; true means there is more than the limit.
-    if (source.request(MAX_ERROR_BODY_BYTES + 1)) return null
+    if (source.request(maxBytes + 1)) return null
     return source.buffer.readUtf8()
   }
 }

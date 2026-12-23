@@ -130,24 +130,41 @@ describe('finish of an upload', () => {
     assert.ok(fs.readFileSync(path.join(rig.receiveDir, String(done.body.savedAs))).equals(Buffer.concat(chunks)));
   });
 
-  it('and a cancel never interleave: a placed file is always marked, a cancelled one never placed', async () => {
-    const marked = new Set<string>();
-    rig = await startRig(PORTS.cancelDuringFinish, { markReceived: async (file) => void marked.add(path.basename(file)) });
+  it('and a cancel never interleave: a placed file is always marked before placement, a cancelled one never placed', async () => {
+    const markedParts = new Set<string>();
+    const idToName = new Map<string, string>();
+    rig = await startRig(PORTS.cancelDuringFinish, {
+      markReceived: async (file) => {
+        const id = path.basename(file, '.part');
+        const expectedName = idToName.get(id);
+        if (expectedName) assert.equal(fs.existsSync(path.join(rig!.receiveDir, expectedName)), false, 'marked before moving into receiveDir');
+        markedParts.add(id);
+      },
+    });
     const outcomes = new Set<number>();
+    const placedIds = new Set<string>();
     for (let trial = 0; trial < 12; trial++) {
       const bytes = crypto.randomBytes(MIB);
-      const ticket = await offerUpload(rig.files, `race${trial}.bin`, MIB);
+      const name = `race${trial}.bin`;
+      const ticket = await offerUpload(rig.files, name, MIB);
+      idToName.set(ticket.transferId, name);
       assert.equal((await putChunk(PORTS.cancelDuringFinish, ticket, 0, bytes)).status, 200);
       const finishing = finish(PORTS.cancelDuringFinish, ticket, [sha256(bytes)]);
       await new Promise((resolve) => setTimeout(resolve, trial));
       await rig.files.handleLink('phone', 'file.cancel', { transferId: ticket.transferId });
       const reply = await finishing;
       outcomes.add(reply.status);
+      if (reply.status === 200) placedIds.add(ticket.transferId);
       // 200: finish went first. 401 or 404: the cancel did, before or after finish was let in.
       assert.ok([200, 401, 404].includes(reply.status), `finish ended ${reply.status} ${JSON.stringify(reply.body)}`);
     }
     const placed = placedFiles(rig.receiveDir);
-    assert.deepEqual(placed.sort(), [...marked].sort(), 'every placed file got its quarantine mark, and no other file was placed');
+    assert.deepEqual(
+      placed.sort(),
+      [...placedIds].map((id) => idToName.get(id)!).sort(),
+      'only finished uploads were placed',
+    );
+    assert.deepEqual([...markedParts].sort(), [...placedIds].sort(), 'every placed file got its quarantine mark before placement, and no other file was marked');
     console.log(`finish outcomes across the trials: ${[...outcomes].join(', ')}; placed ${placed.length}`);
   });
 });

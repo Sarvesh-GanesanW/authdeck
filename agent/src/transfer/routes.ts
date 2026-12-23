@@ -12,7 +12,6 @@
  * Every request carries `Authorization: Bearer <token>` for that transfer.
  */
 import crypto from 'node:crypto';
-import { once } from 'node:events';
 import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
@@ -65,6 +64,8 @@ export interface RouteContext {
     set: (record: TransferRecord, bytesDone: number) => void;
     add: (record: TransferRecord, bytes: number) => void;
   };
+  /** Marks the upload's `.part` as downloaded (quarantine/MOTW) before it moves into the receive folder. */
+  markPart: (record: UploadRecord) => Promise<void>;
   /** An upload was placed at `savedAs` in its receive folder. */
   uploaded: (record: UploadRecord, savedAs: string) => Promise<void>;
   downloaded: (record: DownloadRecord) => void;
@@ -98,10 +99,56 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, heade
  */
 function closeAfterResponse(req: http.IncomingMessage): void {
   const socket = req.socket;
+  if (!socket || socket.destroyed) return;
   socket.destroySoon = () => {
     socket.end();
   };
-  setTimeout(() => socket.destroy(), REFUSED_SOCKET_GRACE_MS).unref();
+  const timer = setTimeout(() => socket.destroy(), REFUSED_SOCKET_GRACE_MS);
+  timer.unref();
+  socket.once('close', () => clearTimeout(timer));
+}
+
+/** Waits for `res` to drain; returns false if the response closed or errored instead. */
+async function waitForDrain(res: http.ServerResponse): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) return false;
+  let onDrain!: () => void;
+  let onAbort!: () => void;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      onDrain = () => resolve(true);
+      onAbort = () => resolve(false);
+      res.once('drain', onDrain);
+      res.once('close', onAbort);
+      res.once('error', onAbort);
+    });
+  } finally {
+    res.off('drain', onDrain);
+    res.off('close', onAbort);
+    res.off('error', onAbort);
+  }
+}
+
+/** Writes every byte of `buffers` at `offset`, looping if the OS performs a short writev. */
+export async function writevAll(
+  handle: { writev(buffers: readonly Buffer[], position?: number | null): Promise<{ bytesWritten: number }> },
+  buffers: readonly Buffer[],
+  offset: number,
+): Promise<void> {
+  let remaining: Buffer[] = buffers.filter((buf) => buf.length > 0);
+  let position = offset;
+  while (remaining.length > 0) {
+    const { bytesWritten } = await handle.writev(remaining, position);
+    if (bytesWritten <= 0) throw new Error('Short writev wrote 0 bytes.');
+    position += bytesWritten;
+    let skip = bytesWritten;
+    let index = 0;
+    while (index < remaining.length && skip >= remaining[index]!.length) {
+      skip -= remaining[index]!.length;
+      index += 1;
+    }
+    remaining = remaining.slice(index);
+    if (skip > 0 && remaining.length > 0) remaining[0] = remaining[0]!.subarray(skip);
+  }
 }
 
 async function readJson(req: http.IncomingMessage): Promise<unknown> {
@@ -169,6 +216,21 @@ function rangeChunk(record: DownloadRecord, header: string | undefined): number 
 const sourceChanged = (): HttpError =>
   new HttpError(409, 'source_changed', 'The file changed or moved on the computer since the transfer started; start it again.');
 
+const transferGone = (): HttpError => new HttpError(404, 'transfer_unknown', 'The transfer was cancelled.');
+
+/** Internal signal that the `.part` was swapped or linked; handled inside `exclusive`. */
+class PartTamperedError extends Error {}
+
+interface InFlight {
+  settled: Promise<unknown>;
+  abort: () => void;
+}
+
+interface DownloadInFlight extends InFlight {
+  index: number;
+  sent: number;
+}
+
 /** The SHA-256 of one chunk as it is now in the `.part`, read through the transfer's handle. */
 async function hashChunkOnDisk(handle: fsp.FileHandle, record: UploadRecord, index: number): Promise<string> {
   const start = index * record.chunkSize;
@@ -188,7 +250,9 @@ export class TransferRoutes {
   /** The handle each transfer reads or writes through: an upload's `.part`, a download's source. */
   private readonly openFiles = new Map<string, Promise<fsp.FileHandle>>();
   /** Chunk PUTs being received, by `<id>/<index>`: each settles when its write is stored or failed. */
-  private readonly chunksInFlight = new Map<string, Promise<unknown>>();
+  private readonly chunksInFlight = new Map<string, InFlight>();
+  /** Chunk GETs being served, by `<id>`: tracked so cancel/finish/stop never closes a handle mid-read. */
+  private readonly downloadsInFlight = new Map<string, Set<DownloadInFlight>>();
   /** Uploads whose finish has started: no new chunk is taken. */
   private readonly finishing = new Set<string>();
   /** The last queued finish or cancel per transfer (see `exclusive`). */
@@ -224,6 +288,15 @@ export class TransferRoutes {
     return run;
   }
 
+  /** Aborts and waits for any chunk uploads or downloads of `id` still in flight. */
+  async abortInFlight(id: string): Promise<void> {
+    const uploads = [...this.chunksInFlight].filter(([key]) => key.startsWith(`${id}/`)).map(([, entry]) => entry);
+    const downloads = [...(this.downloadsInFlight.get(id) ?? [])];
+    const all = [...uploads, ...downloads];
+    for (const entry of all) entry.abort();
+    await Promise.all(all.map((entry) => entry.settled));
+  }
+
   /** Closes the transfer's handle, if one is open. */
   async closeFile(id: string): Promise<void> {
     const handle = this.openFiles.get(id);
@@ -234,6 +307,15 @@ export class TransferRoutes {
     } catch {
       // It never opened, or is closed already.
     }
+  }
+
+  /** Aborts all in-flight transfers and closes every open file handle (on shutdown). */
+  async closeAllFiles(): Promise<void> {
+    const all: InFlight[] = [...this.chunksInFlight.values()];
+    for (const set of this.downloadsInFlight.values()) all.push(...set);
+    for (const entry of all) entry.abort();
+    await Promise.all(all.map((entry) => entry.settled));
+    await Promise.all([...this.openFiles.keys()].map((id) => this.closeFile(id)));
   }
 
   private async route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -272,6 +354,7 @@ export class TransferRoutes {
       record.startedAt = now;
       this.ctx.progress.set(record, doneBytes(record));
       await this.ctx.transfers.save(record);
+      if (this.ctx.transfers.get(id) !== record) throw transferGone();
     }
     return record;
   }
@@ -287,25 +370,35 @@ export class TransferRoutes {
 
   /** The `.part` handle; after an agent restart, the `.part` reopened, refusing a link or another file. */
   private async partHandle(record: UploadRecord): Promise<fsp.FileHandle> {
+    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
     let handle = this.openFiles.get(record.id);
     if (!handle) {
       handle = reopenPart(record.partFile, record.partIdentity);
       this.openFiles.set(record.id, handle);
     }
+    let opened: fsp.FileHandle;
     try {
-      return await handle;
+      opened = await handle;
     } catch (err) {
-      this.openFiles.delete(record.id);
+      if (this.openFiles.get(record.id) === handle) this.openFiles.delete(record.id);
       const isTampered = err instanceof UnsafePartialDirError || (err as NodeJS.ErrnoException).code === 'ELOOP';
-      if (isTampered) throw await this.partTampered(record);
+      if (isTampered) throw new PartTamperedError();
       throw err;
     }
+    if (this.ctx.transfers.get(record.id) !== record) {
+      if (this.openFiles.get(record.id) === handle) this.openFiles.delete(record.id);
+      await opened.close().catch(() => {});
+      throw transferGone();
+    }
+    return opened;
   }
 
-  /** Ends an upload whose `.part` was swapped or linked; the log names no path. */
+  /** Ends an upload whose `.part` was swapped or linked; the log names no path. Must run inside `exclusive`. */
   private async partTampered(record: UploadRecord): Promise<HttpError> {
-    this.ctx.log(`File transfer: the unfinished file for "${record.name}" was replaced by something else on the computer; the transfer was stopped.`);
-    await this.ctx.failed(record);
+    if (this.ctx.transfers.get(record.id) === record) {
+      this.ctx.log(`File transfer: the unfinished file for "${record.name}" was replaced by something else on the computer; the transfer was stopped.`);
+      await this.ctx.failed(record);
+    }
     return new HttpError(409, 'part_replaced', 'The unfinished file on the computer was replaced by another program; send the file again.');
   }
 
@@ -334,13 +427,14 @@ export class TransferRoutes {
     let batch: Buffer[] = [];
     let batchBytes = 0;
     const flush = async (): Promise<void> => {
-      if (batchBytes === 0) return;
-      await handle.writev(batch, offset + received - batchBytes);
+      if (batchBytes === 0 || this.ctx.transfers.get(record.id) !== record) return;
+      await writevAll(handle, batch, offset + received - batchBytes);
       this.ctx.progress.add(record, batchBytes);
       batch = [];
       batchBytes = 0;
     };
     for await (const raw of req as AsyncIterable<Buffer>) {
+      if (this.ctx.transfers.get(record.id) !== record) return null;
       const piece = corrupt && received === 0 ? flipFirstByte(raw) : raw;
       if (received + piece.length > expected) throw new HttpError(400, 'chunk_too_long', 'The body is longer than its Content-Length.');
       hash.update(piece);
@@ -354,6 +448,7 @@ export class TransferRoutes {
         return null;
       }
     }
+    if (this.ctx.transfers.get(record.id) !== record) return null;
     await flush();
     return received === expected ? hash.digest('hex') : null;
   }
@@ -366,16 +461,28 @@ export class TransferRoutes {
     if (req.headers['content-length'] === undefined) throw new HttpError(411, 'length_required', 'Send the chunk with a Content-Length.');
     const declared = Number(req.headers['content-length']);
     if (declared !== expected) throw new HttpError(400, 'wrong_length', `Chunk ${index} is ${expected} bytes, not ${declared}.`);
+    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
     if (this.finishing.has(record.id)) throw new HttpError(409, 'chunk_busy', 'The transfer is finishing; it takes no more chunks. Wait for the finish reply.');
     const key = `${record.id}/${index}`;
     if (this.chunksInFlight.has(key)) throw new HttpError(409, 'chunk_busy', `Chunk ${index} is already being received.`);
+    let tampered = false;
     const work = this.storeChunk(req, res, record, index, expected);
-    this.chunksInFlight.set(key, work.catch(() => undefined));
+    this.chunksInFlight.set(key, {
+      settled: work.catch(() => undefined),
+      abort: () => {
+        if (!req.complete) req.destroy();
+        if (!res.writableEnded) res.destroy();
+      },
+    });
     try {
       await work;
+    } catch (err) {
+      if (err instanceof PartTamperedError) tampered = true;
+      else throw err;
     } finally {
       this.chunksInFlight.delete(key);
     }
+    if (tampered) throw await this.exclusive(record.id, () => this.partTampered(record));
   }
 
   private async storeChunk(req: http.IncomingMessage, res: http.ServerResponse, record: UploadRecord, index: number, expected: number): Promise<void> {
@@ -383,6 +490,7 @@ export class TransferRoutes {
       if (record.chunkSha256[index] !== null) {
         // Overwriting a done chunk: forget it first, so a crash mid-write cannot leave it marked done.
         record.chunkSha256[index] = null;
+        this.ctx.progress.set(record, doneBytes(record));
         await this.ctx.transfers.save(record);
       }
       const handle = await this.partHandle(record);
@@ -392,12 +500,12 @@ export class TransferRoutes {
         return;
       }
       await handle.datasync();
-      if (this.ctx.transfers.get(record.id) !== record) throw new HttpError(404, 'transfer_unknown', 'The transfer was cancelled.');
+      if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
       record.chunkSha256[index] = sha256;
       await this.ctx.transfers.save(record);
       sendJson(res, 200, { index, sha256 });
     } catch (error) {
-      this.ctx.progress.set(record, doneBytes(record));
+      if (!(error instanceof PartTamperedError)) this.ctx.progress.set(record, doneBytes(record));
       throw error;
     }
   }
@@ -405,7 +513,7 @@ export class TransferRoutes {
   /** Settles once every chunk PUT of the transfer that is arriving now has been stored or failed. */
   private async chunksSettled(id: string): Promise<void> {
     const arriving = [...this.chunksInFlight].filter(([key]) => key.startsWith(`${id}/`));
-    await Promise.all(arriving.map(([, settled]) => settled));
+    await Promise.all(arriving.map(([, entry]) => entry.settled));
   }
 
   /** Forgets chunks that must be sent again and tells the phone which. */
@@ -434,12 +542,13 @@ export class TransferRoutes {
   }
 
   private async finishUpload(req: http.IncomingMessage, res: http.ServerResponse, record: UploadRecord): Promise<void> {
-    const body = (await readJson(req)) as { sha256?: unknown };
+    const body = await readJson(req);
+    const manifest = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { sha256?: unknown }).sha256 : undefined;
     await this.exclusive(record.id, async () => {
       this.finishing.add(record.id);
       try {
         await this.chunksSettled(record.id);
-        await this.placeUpload(res, record, body.sha256);
+        await this.placeUpload(res, record, manifest);
       } finally {
         this.finishing.delete(record.id);
       }
@@ -447,14 +556,20 @@ export class TransferRoutes {
   }
 
   private async placeUpload(res: http.ServerResponse, record: UploadRecord, manifest: unknown): Promise<void> {
-    if (this.ctx.transfers.get(record.id) !== record) throw new HttpError(404, 'transfer_unknown', 'The transfer was cancelled.');
+    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
     const missing = missingChunks(record);
     if (missing.length > 0) throw new HttpError(409, 'chunks_missing', 'Send the missing chunks first.', { chunks: missing });
     const mismatched = mismatchedChunks(record, manifest);
     if (mismatched.length > 0) throw await this.refuseChunks(record, mismatched);
     // Every check and change goes through the handle, never the path, which another program may
     // have swapped for a link.
-    const handle = await this.partHandle(record);
+    let handle: fsp.FileHandle;
+    try {
+      handle = await this.partHandle(record);
+    } catch (err) {
+      if (err instanceof PartTamperedError) throw await this.partTampered(record);
+      throw err;
+    }
     await handle.sync();
     const { size } = await handle.stat();
     if (size !== record.size) throw new HttpError(500, 'size_mismatch', `The received file is ${size} bytes, not ${record.size}.`);
@@ -463,8 +578,10 @@ export class TransferRoutes {
       this.ctx.log(`File transfer: ${changed.length} chunk(s) of "${record.name}" changed on the computer after they arrived; the phone sends them again.`);
       throw await this.refuseChunks(record, changed);
     }
-    // The .part is owner-only while it fills; the finished file gets ordinary permissions.
-    await handle.chmod(RECEIVED_FILE_MODE);
+    // The .part is owner-only while it fills; on volumes with POSIX permissions, give the finished file ordinary permissions.
+    if (record.partPrivate) await handle.chmod(RECEIVED_FILE_MODE);
+    // Mark the .part before moving it into the receive folder so it never appears there unmarked.
+    await this.ctx.markPart(record);
     const savedAs = await placeWithoutOverwrite(record.partFile, record.receiveDir, record.name);
     await this.assertPlacedIsPart(record, handle, savedAs);
     await this.closeFile(record.id);
@@ -478,64 +595,116 @@ export class TransferRoutes {
 
   /** The source's handle; after an agent restart, the source reopened, refusing a link or another file. */
   private async sourceHandle(record: DownloadRecord): Promise<fsp.FileHandle> {
+    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
     let handle = this.openFiles.get(record.id);
     if (!handle) {
       handle = openSource(record);
       this.openFiles.set(record.id, handle);
     }
+    let opened: fsp.FileHandle;
     try {
-      return await handle;
+      opened = await handle;
     } catch (err) {
-      this.openFiles.delete(record.id);
+      if (this.openFiles.get(record.id) === handle) this.openFiles.delete(record.id);
       if (err instanceof SourceChangedError) throw sourceChanged();
       throw err;
     }
+    if (this.ctx.transfers.get(record.id) !== record) {
+      if (this.openFiles.get(record.id) === handle) this.openFiles.delete(record.id);
+      await opened.close().catch(() => {});
+      throw transferGone();
+    }
+    return opened;
+  }
+
+  /** Total bytes served for `record` plus the furthest in-flight progress of each unserved chunk. */
+  private downloadBytesDone(record: DownloadRecord): number {
+    let total = doneBytes(record);
+    const active = this.downloadsInFlight.get(record.id);
+    if (!active || active.size === 0) return total;
+    const perChunk = new Map<number, number>();
+    for (const entry of active) {
+      if (record.chunkSha256[entry.index] !== null) continue;
+      perChunk.set(entry.index, Math.max(perChunk.get(entry.index) ?? 0, entry.sent));
+    }
+    for (const sent of perChunk.values()) total += sent;
+    return Math.min(record.size, total);
   }
 
   private async getChunk(req: http.IncomingMessage, res: http.ServerResponse, record: TransferRecord): Promise<void> {
     if (record.direction !== 'download') throw new HttpError(405, 'wrong_direction', 'Only a download has data to read.');
     const index = rangeChunk(record, req.headers.range);
-    const handle = await this.sourceHandle(record);
-    // An edit in place keeps the file's identity: its size or modification time shows it.
-    const stats = await handle.stat();
-    if (stats.size !== record.size || stats.mtimeMs !== record.sourceMtimeMs) throw sourceChanged();
-    const start = index * record.chunkSize;
-    const length = chunkLength(record, index);
-    const corrupt = this.takeFault('corruptChunk', index);
-    const drop = this.takeFault('dropChunk', index);
-    res.writeHead(206, {
-      'content-type': 'application/octet-stream',
-      'content-length': length,
-      'content-range': `bytes ${start}-${start + length - 1}/${record.size}`,
-      'x-chunk-index': index,
-    });
-    const hash = crypto.createHash('sha256');
-    for (let sent = 0; sent < length; ) {
-      const piece = Buffer.allocUnsafe(Math.min(READ_BUFFER_BYTES, length - sent));
-      const { bytesRead } = await handle.read(piece, 0, piece.length, start + sent);
-      if (bytesRead === 0) {
-        // The file shrank since the stat above.
-        res.destroy();
-        return;
+    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
+    let set = this.downloadsInFlight.get(record.id);
+    if (!set) this.downloadsInFlight.set(record.id, (set = new Set()));
+    let resolveSettled!: () => void;
+    const entry: DownloadInFlight = {
+      index,
+      sent: 0,
+      settled: new Promise<void>((resolve) => (resolveSettled = resolve)),
+      abort: () => {
+        if (!res.writableEnded) res.destroy();
+      },
+    };
+    set.add(entry);
+    let completed = false;
+    try {
+      const handle = await this.sourceHandle(record);
+      // An edit in place keeps the file's identity: its size or modification time shows it.
+      const stats = await handle.stat();
+      if (stats.size !== record.size || stats.mtimeMs !== record.sourceMtimeMs) throw sourceChanged();
+      if (res.destroyed || res.writableEnded || this.ctx.transfers.get(record.id) !== record) return;
+      const start = index * record.chunkSize;
+      const length = chunkLength(record, index);
+      const corrupt = this.takeFault('corruptChunk', index);
+      const drop = this.takeFault('dropChunk', index);
+      res.writeHead(206, {
+        'content-type': 'application/octet-stream',
+        'content-length': length,
+        'content-range': `bytes ${start}-${start + length - 1}/${record.size}`,
+        'x-chunk-index': index,
+      });
+      const hash = crypto.createHash('sha256');
+      for (let sent = 0; sent < length; ) {
+        if (res.destroyed || res.writableEnded || this.ctx.transfers.get(record.id) !== record) return;
+        const piece = Buffer.allocUnsafe(Math.min(READ_BUFFER_BYTES, length - sent));
+        const { bytesRead } = await handle.read(piece, 0, piece.length, start + sent);
+        if (bytesRead === 0) {
+          // The file shrank since the stat above.
+          res.destroy();
+          return;
+        }
+        if (res.destroyed || res.writableEnded || this.ctx.transfers.get(record.id) !== record) return;
+        const data = piece.subarray(0, bytesRead);
+        hash.update(data);
+        const outgoing = corrupt && sent === 0 ? flipFirstByte(data) : data;
+        sent += bytesRead;
+        if (drop && sent >= length / 2) {
+          this.ctx.log(`test fault: dropping the connection halfway through chunk ${index}`);
+          res.socket?.destroy();
+          return;
+        }
+        // Marked served before its last bytes go out, so a finish the phone sends on another
+        // connection the moment they arrive already sees it.
+        entry.sent = sent;
+        if (sent === length) {
+          this.markServed(record, index, hash.digest('hex'));
+          completed = true;
+          this.ctx.progress.set(record, this.downloadBytesDone(record));
+          res.end(outgoing);
+        } else {
+          const flushed = res.write(outgoing);
+          this.ctx.progress.set(record, this.downloadBytesDone(record));
+          if (!flushed && !(await waitForDrain(res))) return;
+        }
       }
-      const data = piece.subarray(0, bytesRead);
-      hash.update(data);
-      const outgoing = corrupt && sent === 0 ? flipFirstByte(data) : data;
-      sent += bytesRead;
-      if (drop && sent >= length / 2) {
-        this.ctx.log(`test fault: dropping the connection halfway through chunk ${index}`);
-        res.socket?.destroy();
-        return;
-      }
-      // Marked served before its last bytes go out, so a finish the phone sends on another
-      // connection the moment they arrive already sees it.
-      if (sent === length) this.markServed(record, index, hash.digest('hex'));
-      const flushed = res.write(outgoing);
-      this.ctx.progress.add(record, bytesRead);
-      if (!flushed) await once(res, 'drain');
+      if (this.ctx.transfers.get(record.id) === record) await this.ctx.transfers.save(record);
+    } finally {
+      set.delete(entry);
+      if (set.size === 0) this.downloadsInFlight.delete(record.id);
+      if (!completed) this.ctx.progress.set(record, this.downloadBytesDone(record));
+      resolveSettled();
     }
-    res.end();
-    if (this.ctx.transfers.get(record.id) === record) await this.ctx.transfers.save(record);
   }
 
   private markServed(record: DownloadRecord, index: number, sha256: string): void {
@@ -544,12 +713,13 @@ export class TransferRoutes {
 
   private finishDownload(res: http.ServerResponse, record: DownloadRecord): Promise<void> {
     return this.exclusive(record.id, async () => {
-      if (this.ctx.transfers.get(record.id) !== record) throw new HttpError(404, 'transfer_unknown', 'The transfer was cancelled.');
+      if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
       const missing = missingChunks(record);
       if (missing.length > 0) throw new HttpError(409, 'chunks_missing', 'Read every chunk before finishing.', { chunks: missing });
       this.ctx.tokens.revokeTransfer(record.id);
-      await this.closeFile(record.id);
       await this.ctx.transfers.remove(record.id);
+      await this.abortInFlight(record.id);
+      await this.closeFile(record.id);
       this.ctx.downloaded(record);
       sendJson(res, 200, { size: record.size });
     });
@@ -559,21 +729,27 @@ export class TransferRoutes {
 
   private sendError(req: http.IncomingMessage, res: http.ServerResponse, error: unknown): void {
     if (error instanceof HttpError) {
-      const closes = error.status === 401 || error.status === 403 || error.status === 503;
+      const closes = error.status === 401 || error.status === 403 || error.status === 503 || error.status === 413 || !req.complete;
       if (closes) closeAfterResponse(req);
-      if (!res.headersSent) sendJson(res, error.status, { error: error.code, message: error.message, ...error.details }, closes ? { connection: 'close' } : {});
-      else res.destroy();
+      if (!res.headersSent && !res.destroyed) {
+        sendJson(res, error.status, { error: error.code, message: error.message, ...error.details }, closes ? { connection: 'close' } : {});
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
       return;
     }
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOSPC') {
-      if (!res.headersSent) sendJson(res, 507, { error: 'disk_full', message: 'The computer ran out of space.' });
+      closeAfterResponse(req);
+      if (!res.headersSent && !res.destroyed) sendJson(res, 507, { error: 'disk_full', message: 'The computer ran out of space.' }, { connection: 'close' });
+      else if (!res.destroyed) res.destroy();
       return;
     }
     if (code === 'ECONNRESET' || code === 'ERR_STREAM_PREMATURE_CLOSE' || (error as Error).message === 'aborted') return;
     // A file-system message names paths; the log gets the code only.
     this.ctx.log(`file transfer: unexpected ${code ?? (error as Error).name ?? 'error'} in ${req.method} request`);
-    if (!res.headersSent) sendJson(res, 500, { error: 'internal', message: 'The agent hit an unexpected error; see its log.' });
-    else res.destroy();
+    closeAfterResponse(req);
+    if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal', message: 'The agent hit an unexpected error; see its log.' }, { connection: 'close' });
+    else if (!res.destroyed) res.destroy();
   }
 }

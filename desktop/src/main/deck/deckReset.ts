@@ -43,21 +43,26 @@ export interface DeckResetSteps {
  * first: if that fails, the deck stays paired and its row (with Reset deck) stays to try again.
  * Resolves false when the person cancelled, having changed nothing.
  */
-export async function resetDeck(steps: DeckResetSteps): Promise<boolean> {
+export async function resetDeck(steps: DeckResetSteps, gate?: DeckPageResetGate): Promise<boolean> {
   steps.checkCanUnpair();
   if (!(await steps.confirm())) return false;
-  steps.closeWindow();
-  await steps.retireStorage();
+  gate?.begin();
   try {
-    await fs.rm(steps.deckDir, { recursive: true, force: true });
-    await steps.clearBrowserStorage();
+    steps.closeWindow();
+    await steps.retireStorage();
+    try {
+      await fs.rm(steps.deckDir, { recursive: true, force: true });
+      await steps.clearBrowserStorage();
+    } finally {
+      // Retired storage refuses everything, so even a reset that failed here leaves working storage
+      // (reading whatever is still on disk) for Reset deck to try again.
+      steps.reopenStorage();
+    }
+    steps.unpairDeck();
+    return true;
   } finally {
-    // Retired storage refuses everything, so even a reset that failed here leaves working storage
-    // (reading whatever is still on disk) for Reset deck to try again.
-    steps.reopenStorage();
+    gate?.end();
   }
-  steps.unpairDeck();
-  return true;
 }
 
 /** What follows a reset the deck page asked for. */
@@ -67,9 +72,9 @@ export interface AfterDeckPageReset {
 }
 
 /**
- * Refuses the deck page's IPC with 'resetting' from the moment a reset from the deck page is
- * confirmed until the reset is done, so a call from the old page already on its way can't touch
- * the storage that is going, nor the fresh one.
+ * Refuses the deck page's IPC with 'resetting' from the moment a reset is confirmed until the
+ * reset is done, so a call from the old page already on its way can't touch the storage that is
+ * going, nor the fresh one.
  */
 export class DeckPageResetGate {
   private resetting = false;
@@ -99,21 +104,34 @@ export class DeckPageResetGate {
  * confirmation until the reset is done, `gate` refuses the page's other calls.
  */
 export async function resetFromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset, gate: DeckPageResetGate): Promise<boolean> {
-  const gated: DeckResetSteps = {
-    ...steps,
-    confirm: async () => {
-      const confirmed = await steps.confirm();
-      if (confirmed) gate.begin();
-      return confirmed;
-    },
-  };
-  try {
-    if (!(await resetDeck(gated))) return false;
-  } finally {
-    gate.end();
-  }
+  if (!(await resetDeck(steps, gate))) return false;
   after.showAgentWindow();
   return true;
+}
+
+/**
+ * Coordinates resets from both the agent window and the deck page behind one shared mutex and
+ * reset gate, so at most one confirmation dialog or reset runs at a time and deck IPC calls are
+ * refused from confirmation until completion on either path.
+ */
+export class DeckResetCoordinator {
+  readonly gate = new DeckPageResetGate();
+  private inFlight: Promise<boolean> | null = null;
+
+  fromAgentWindow(steps: DeckResetSteps): Promise<boolean> {
+    return this.shared(() => resetDeck(steps, this.gate));
+  }
+
+  fromDeckPage(steps: DeckResetSteps, after: AfterDeckPageReset): Promise<boolean> {
+    return this.shared(() => resetFromDeckPage(steps, after, this.gate));
+  }
+
+  private shared(run: () => Promise<boolean>): Promise<boolean> {
+    this.inFlight ??= run().finally(() => {
+      this.inFlight = null;
+    });
+    return this.inFlight;
+  }
 }
 
 /** The part of the running agent unpairing needs. */

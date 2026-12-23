@@ -4,6 +4,7 @@
  */
 import type { PausedEvent, TransferDirection, TransferErrorCode } from '../../modules/authdeck-transfer';
 import { THIS_DEVICE, THIS_DEVICE_START } from '../platform/deviceNoun';
+export { cleanFileName } from './fileName';
 
 const UNITS = ['KB', 'MB', 'GB', 'TB'] as const;
 const STEP = 1000;
@@ -141,18 +142,6 @@ export function failureWords(code: TransferErrorCode, direction: TransferDirecti
 /** A transfer the computer forgot (cancelled there, or ended after a long pause). */
 export function goneWords(direction: TransferDirection, computerName: string): FailureWords {
   return failureWords('transfer_unknown', direction, computerName);
-}
-
-/** Control, format (bidi overrides, zero-width marks) and line or paragraph separator characters. */
-const UNSAFE_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-/**
- * A file name as the phone shows and uses it: control, bidi and other format characters and
- * line breaks removed, so "invoice‮gpj.exe" can't pass for a picture on screen. Every name
- * from a computer, another app or native goes through this before it is shown or compared.
- */
-export function cleanFileName(name: string): string {
-  return name.replace(UNSAFE_NAME_CHARS, '');
 }
 
 /** The computer's `file.pull` answered with another file or size than it offered. */

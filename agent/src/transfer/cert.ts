@@ -85,20 +85,30 @@ function createOwnerOnly(file: string, contents: string): void {
   }
 }
 
-/**
- * Makes a key and its certificate. The certificate is written first and the key last, so a key
- * on disk always has its certificate; two agents starting together keep whichever key won.
- */
-function createIdentity(home: string, now: Date): void {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const certFile = path.join(home, CERT_FILE);
-  fs.rmSync(certFile, { force: true });
-  createOwnerOnly(certFile, selfSignedCertificate(privateKey, publicKey, now));
+/** Writes `contents` beside `file` and links it into place; ignores EEXIST so a concurrent starter wins. */
+function createOwnerOnlyIfMissing(file: string, contents: string): void {
   try {
-    createOwnerOnly(path.join(home, KEY_FILE), privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    createOwnerOnly(file, contents);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   }
+}
+
+/**
+ * Ensures the private key exists on disk first (atomic link; one concurrent starter wins), so any
+ * certificate written afterwards is always signed by the winning key.
+ */
+function ensureKeyFile(keyFile: string): void {
+  if (fs.existsSync(keyFile)) return;
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  createOwnerOnlyIfMissing(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+}
+
+/** Ensures the self-signed certificate exists for `privateKey`, without replacing an existing file. */
+function ensureCertFile(certFile: string, privateKey: crypto.KeyObject, now: Date): void {
+  if (fs.existsSync(certFile)) return;
+  const publicKey = crypto.createPublicKey(privateKey);
+  createOwnerOnlyIfMissing(certFile, selfSignedCertificate(privateKey, publicKey, now));
 }
 
 function assertOwnerOnly(file: string): void {
@@ -115,13 +125,15 @@ export function loadOrCreateIdentity(home: string, now = new Date()): TlsIdentit
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const keyFile = path.join(home, KEY_FILE);
   const certFile = path.join(home, CERT_FILE);
-  if (!fs.existsSync(keyFile)) createIdentity(home, now);
+  ensureKeyFile(keyFile);
   assertOwnerOnly(keyFile);
-  assertOwnerOnly(certFile);
   const keyPem = fs.readFileSync(keyFile, 'utf8');
+  const privateKey = crypto.createPrivateKey(keyPem);
+  ensureCertFile(certFile, privateKey, now);
+  assertOwnerOnly(certFile);
   const certPem = fs.readFileSync(certFile, 'utf8');
   const certificate = new crypto.X509Certificate(certPem);
-  if (!certificate.checkPrivateKey(crypto.createPrivateKey(keyPem)) || !certificate.verify(certificate.publicKey)) {
+  if (!certificate.checkPrivateKey(privateKey) || !certificate.verify(certificate.publicKey)) {
     throw new Error(`${CERT_FILE} does not match ${KEY_FILE} in the AuthDeck folder; delete both to make a new pair.`);
   }
   return { keyPem, certPem, spkiSha256: spkiSha256(certificate.publicKey) };

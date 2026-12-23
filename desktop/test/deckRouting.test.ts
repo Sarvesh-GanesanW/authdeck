@@ -21,11 +21,15 @@ function setUp(options: { devices?: (typeof DECK)[]; quitting?: boolean } = {}) 
   const home = tempHome();
   let devices = options.devices ?? [DECK, PHONE];
   let armings = 0;
+  let disarms = 0;
+  let dones = 0;
   const calls: string[] = [];
   let pairingRequested = true;
   const requests = new DeckPairingRequests({
     tickets: {
       arm: () => void (armings += 1),
+      disarm: () => void (disarms += 1),
+      done: () => void (dones += 1),
       armIfConfirmed: async () => false,
     },
     unpaired: new DeckUnpairedMark(path.join(home, 'deck', 'unpaired')),
@@ -59,7 +63,18 @@ function setUp(options: { devices?: (typeof DECK)[]; quitting?: boolean } = {}) 
     return true;
   };
   const setDevices = (next: (typeof DECK)[]) => void (devices = next);
-  return { routing, requests, revoke, setDevices, calls, armings: () => armings, pairingRequested: () => pairingRequested, devices: () => devices };
+  return {
+    routing,
+    requests,
+    revoke,
+    setDevices,
+    calls,
+    armings: () => armings,
+    disarms: () => disarms,
+    dones: () => dones,
+    pairingRequested: () => pairingRequested,
+    devices: () => devices,
+  };
 }
 
 const DECK_LEFT = ['deck.close', 'agentWindow.pairingRequested=false', 'agentWindow.show'];
@@ -69,6 +84,8 @@ describe('the deck stops being paired', () => {
     const t = setUp();
     // main.ts confirmUnpair: the mark first, then the revoke.
     t.requests.unpairedHere();
+    assert.equal(t.disarms(), 1, 'unpairing disarms any pending ticket');
+    assert.equal(t.dones(), 1, 'unpairing closes any open pairing window');
     t.revoke(DECK.deviceId);
     assert.deepEqual(t.calls, DECK_LEFT);
     assert.equal(t.pairingRequested(), false, 'the pairing view does not open because the deck left');
@@ -87,13 +104,21 @@ describe('the deck stops being paired', () => {
     assert.deepEqual(t.calls, DECK_LEFT);
   });
 
-  it('an unpairing from the CLI, seen in the config before its event, still closes the deck', () => {
+  it('an unpairing from the CLI closes the deck as soon as it leaves config, and acts once if its event follows', () => {
     const t = setUp();
     t.setDevices([PHONE]);
-    // Another agent change (an env event, say) reads the config after the CLI wrote it.
+    // Another agent change reads the config after the CLI wrote it: closes the deck right away.
     t.routing.agentChanged();
-    assert.deepEqual(t.calls, []);
+    assert.deepEqual(t.calls, DECK_LEFT);
+    // A subsequent device.revoked event for the same id is a no-op.
     t.routing.agentChanged({ type: 'device.revoked', deviceId: DECK.deviceId });
+    assert.deepEqual(t.calls, DECK_LEFT);
+  });
+
+  it('closes a disconnected deck revoked via CLI even when no device.revoked event is emitted', () => {
+    const t = setUp();
+    t.setDevices([PHONE]);
+    t.routing.agentChanged({ type: 'pairing.closed' } satisfies AgentEvent);
     assert.deepEqual(t.calls, DECK_LEFT);
   });
 

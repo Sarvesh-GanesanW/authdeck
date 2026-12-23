@@ -140,4 +140,28 @@ describe('handleSend', () => {
     }
     assert.deepEqual(agent.offered, []);
   });
+
+  it('a rejecting cancelOnComputer during abort or rollback never triggers an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const agent = stubAgent([device('a', 'Pixel 8')]);
+      agent.deps.cancelOnComputer = async () => {
+        throw new Error('disk failure');
+      };
+      // Case 1: abort while an offer is open.
+      const { socketRequest, abort } = request(['/one']);
+      const answer = handleSend(agent.deps, socketRequest);
+      await tick();
+      abort.abort();
+      await answer;
+      // Case 2: second file fails, triggering rollback cancelOpen.
+      await assert.rejects(handleSend(agent.deps, request(['/one', '/bad']).socketRequest));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

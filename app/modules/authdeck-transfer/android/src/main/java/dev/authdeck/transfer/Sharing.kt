@@ -14,6 +14,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.util.UUID
 import kotlin.concurrent.thread
 
@@ -51,6 +52,24 @@ private fun hasUserInfo(authority: String?): Boolean =
 /** The authority ContentResolver opens: it strips a `<userId>@` prefix first. */
 private fun withoutUserId(authority: String): String = authority.substringAfterLast('@')
 
+/**
+ * Returns the file referenced by [uri] if and only if it is a `file://` URI whose canonical
+ * path sits inside [stagingDir]; null for everything else so arbitrary files can never be deleted.
+ */
+internal fun ownedSharedFile(uri: String, stagingDir: File): File? {
+  if (!uri.startsWith("file://", ignoreCase = true)) return null
+  val parsed = runCatching { URI(uri) }.getOrNull() ?: return null
+  if (!parsed.scheme.equals("file", ignoreCase = true)) return null
+  if (!parsed.authority.isNullOrEmpty() || parsed.rawQuery != null || parsed.rawFragment != null) return null
+  val path = parsed.path ?: return null
+  if (path.isEmpty()) return null
+  val root = runCatching { stagingDir.canonicalFile }.getOrNull() ?: return null
+  val candidate = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+  val rootPrefix = root.path.trimEnd(File.separatorChar) + File.separatorChar
+  if (!candidate.path.startsWith(rootPrefix) || candidate == root || candidate.isDirectory) return null
+  return candidate
+}
+
 /** A file another app shared to AuthDeck: the contract's `SharedItem`. */
 data class SharedItem(val uri: String, val name: String, val size: Long, val mimeType: String?)
 
@@ -71,6 +90,22 @@ class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> 
 
   @Synchronized
   fun take(): List<SharedItem> = waiting.toList().also { waiting.clear() }
+
+  /** Deletes [uri] if it is a staged copy owned by this inbox. */
+  fun discardStaged(uri: String?) {
+    if (uri == null) return
+    ownedSharedFile(uri, stagingDir)?.delete()
+  }
+
+  /** Drops dismissed items from the inbox and deletes any staged copies they point to. */
+  fun dismiss(uris: List<String>) {
+    if (uris.isEmpty()) return
+    val dismissed = uris.toSet()
+    synchronized(this) { waiting.removeAll { it.uri in dismissed } }
+    for (uri in dismissed) {
+      ownedSharedFile(uri, stagingDir)?.delete()
+    }
+  }
 
   /** The [uris] that may be read: `content://` ones other apps serve (see [isReadableShare]). */
   fun readable(uris: List<Uri>): List<Uri> = uris.filter { uri ->
@@ -119,9 +154,19 @@ class SharedInbox(context: Context, private val onShared: (List<SharedItem>) -> 
 
   private fun stage(uri: Uri, name: String): SharedItem {
     stagingDir.mkdirs()
-    val copy = File(stagingDir, "${UUID.randomUUID()}-${name.replace('/', '_')}")
-    val size = (resolver.openInputStream(uri) ?: throw IOException("no stream")).use { input ->
-      copy.outputStream().use { input.copyTo(it, IO_BUFFER_BYTES) }
+    val copy = File(stagingDir, "${UUID.randomUUID()}.shared")
+    val size = try {
+      val stream = resolver.openInputStream(uri) ?: throw IOException("no stream")
+      stream.use { input ->
+        copy.outputStream().use { output -> copyBounded(input, output, TransferLimits.MAX_FILE_SIZE + 1) }
+      }
+    } catch (error: Exception) {
+      copy.delete()
+      throw error
+    }
+    if (size > TransferLimits.MAX_FILE_SIZE) {
+      copy.delete()
+      throw IOException("shared item exceeds maximum supported size")
     }
     return SharedItem(Uri.fromFile(copy).toString(), name, size, resolver.getType(uri))
   }

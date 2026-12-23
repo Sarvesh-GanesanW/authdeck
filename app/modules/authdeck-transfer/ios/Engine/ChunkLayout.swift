@@ -6,11 +6,23 @@ struct ChunkLayout: Equatable {
   let size: Int64
   let chunkSize: Int
 
-  var count: Int { Int((size + Int64(chunkSize) - 1) / Int64(chunkSize)) }
+  var count: Int {
+    guard size > 0, chunkSize > 0 else { return 0 }
+    return Int((size - 1) / Int64(chunkSize) + 1)
+  }
 
-  func offset(of index: Int) -> Int64 { Int64(index) * Int64(chunkSize) }
+  func contains(_ index: Int) -> Bool { index >= 0 && index < count }
 
-  func length(of index: Int) -> Int { Int(min(Int64(chunkSize), size - offset(of: index))) }
+  func offset(of index: Int) -> Int64 {
+    guard contains(index) else { return 0 }
+    let (product, overflow) = Int64(index).multipliedReportingOverflow(by: Int64(chunkSize))
+    return overflow ? size : product
+  }
+
+  func length(of index: Int) -> Int {
+    guard contains(index) else { return 0 }
+    return Int(min(Int64(chunkSize), size - offset(of: index)))
+  }
 
   /// The `Range` header value that asks the agent for exactly one chunk.
   func rangeHeader(for index: Int) -> String {
@@ -18,9 +30,14 @@ struct ChunkLayout: Equatable {
     return "bytes=\(start)-\(start + Int64(length(of: index)) - 1)"
   }
 
-  /// Bytes held by the given done chunks.
+  /// Bytes held by the given done chunks (ignoring out-of-range and duplicate indices).
   func bytes(in indices: some Sequence<Int>) -> Int64 {
-    indices.reduce(0) { $0 + Int64(length(of: $1)) }
+    var seen = Set<Int>()
+    var total: Int64 = 0
+    for index in indices where contains(index) && seen.insert(index).inserted {
+      total += Int64(length(of: index))
+    }
+    return total
   }
 
   /// Indices not in `done`, in order.

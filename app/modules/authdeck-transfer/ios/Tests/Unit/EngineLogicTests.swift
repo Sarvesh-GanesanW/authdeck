@@ -48,18 +48,58 @@ final class TransferRequestTests: XCTestCase {
     assertBadInput { $0.token = "" }
     assertBadInput { $0.token = "ft1_a\r\nX-Evil: 1" }
     assertBadInput { $0.host = " " }
+    assertBadInput { $0.host = "bad host" }
+    assertBadInput { $0.host = "192.168.1.5:8080" }
+    assertBadInput { $0.host = "user@192.168.1.5" }
+    assertBadInput { $0.host = "192.168.1.5?q=1" }
+    assertBadInput { $0.host = "192.168.1.5#frag" }
+    assertBadInput { $0.host = "[192.168.1.5]" }
+    assertBadInput { $0.host = "[::1" }
+    assertBadInput { $0.host = "fe80::1%" }
+    assertBadInput { $0.host = "[fe80::1%25]" }
     assertBadInput { $0.port = 0 }
     assertBadInput { $0.port = 70000 }
     assertBadInput { $0.spkiSha256 = "short" }
     assertBadInput { $0.chunkSize = 1000 }
+    assertBadInput { $0.chunkSize = Double(1024 * 1024 - 1) }
+    assertBadInput { $0.chunkSize = Double(64 * 1024 * 1024 + 1) }
     assertBadInput { $0.chunkSize = 16 * 1024 * 1024 + 0.5 }
     assertBadInput { $0.connections = 9 }
     assertBadInput { $0.connections = 0 }
     assertBadInput { $0.size = -1 }
     assertBadInput { $0.size = 1.5 }
+    assertBadInput { $0.size = Double((Int64(1) << 40) + 1) }
+    assertBadInput { $0.name = "." }
+    assertBadInput { $0.name = ".." }
     assertBadInput { $0.name = "../x" }
+    assertBadInput { $0.name = "a\\b" }
+    assertBadInput { $0.name = "a\0b" }
+    assertBadInput { $0.name = String(repeating: "a", count: 256) }
     assertBadInput { $0.sourceUri = "content://media/1" }
     assertBadInput { $0.sourceUri = nil }
+  }
+
+  func testLocalNetworkHostsAndIPv6ZoneIdsNormalizeAndBuildValidURLs() throws {
+    let oneTiB = Double(Int64(1) << 40)
+    let validMax = try request { $0.size = oneTiB }.validated(isUpload: false)
+    XCTAssertEqual(validMax.size, Int64(1) << 40)
+
+    let cases: [(input: String, normalized: String, expectedAuthority: String)] = [
+      ("192.168.1.5", "192.168.1.5", "192.168.1.5:47475"),
+      ("my-mac.local", "my-mac.local", "my-mac.local:47475"),
+      ("::1", "::1", "[::1]:47475"),
+      ("[::1]", "::1", "[::1]:47475"),
+      ("fe80::1%en0", "fe80::1%en0", "[fe80::1%25en0]:47475"),
+      ("[fe80::1%en0]", "fe80::1%en0", "[fe80::1%25en0]:47475"),
+      ("[fe80::1%25en0]", "fe80::1%en0", "[fe80::1%25en0]:47475"),
+    ]
+    for item in cases {
+      let valid = try request { $0.host = item.input }.validated(isUpload: false)
+      XCTAssertEqual(valid.host, item.normalized, item.input)
+      let endpoint = AgentEndpoint(host: valid.host, port: valid.port, pin: valid.pin, transferId: valid.transferId, connections: 1)
+      let url = try endpoint.url(suffix: "/chunks/0")
+      XCTAssertEqual(url.absoluteString, "https://\(item.expectedAuthority)/ft/v1/transfers/\(valid.transferId)/chunks/0")
+    }
   }
 
   func testADownloadNeedsNoSource() throws {
@@ -105,6 +145,87 @@ final class JobControlTests: XCTestCase {
     control.abort()
     control.stop(.cancel)
     XCTAssertEqual(control.stopReason, .cancel)
+  }
+
+  func testCancelOverridesPauseAndPauseCannotOverrideCancel() {
+    let control = JobControl(token: "t") {}
+    control.stop(.backgroundLimit)
+    XCTAssertEqual(control.stopReason, .backgroundLimit)
+    control.stop(.cancel)
+    XCTAssertEqual(control.stopReason, .cancel)
+    control.stop(.person)
+    XCTAssertEqual(control.stopReason, .cancel)
+  }
+
+  func testStopIfRunningDoesNotOverrideAbortOrPause() {
+    let aborted = JobControl(token: "t") {}
+    aborted.abort()
+    aborted.stopIfRunning(.network)
+    XCTAssertNil(aborted.stopReason)
+    XCTAssertTrue(aborted.isHalted)
+
+    let running = JobControl(token: "t") {}
+    running.stopIfRunning(.network)
+    XCTAssertEqual(running.stopReason, .network)
+  }
+}
+
+final class ChunkPumpTests: XCTestCase {
+  func testStopUnblocksFullBufferWhenInputWasNeverOpenedAndJoinsBeforeClose() throws {
+    let folder = try temporaryFolder()
+    let file = folder.appendingPathComponent("chunk.bin")
+    let length = 3 * 1024 * 1024
+    try Data(repeating: 0x5A, count: length).write(to: file)
+    let fd = open(file.path, O_RDONLY)
+    XCTAssertGreaterThanOrEqual(fd, 0)
+    var fdClosed = false
+    defer { if !fdClosed { close(fd) } }
+
+    let lock = NSLock()
+    var stopped = false
+    var callbacksAfterStop = 0
+    let pump = ChunkPump(fd: fd, offset: 0, length: length) { _ in
+      lock.withLock {
+        if stopped { callbacksAfterStop += 1 }
+      }
+    }
+    // Let the pump fill the 1 MiB bound stream buffer and block on `output.write`.
+    Thread.sleep(forTimeInterval: 0.05)
+
+    let started = Date()
+    pump.stop()
+    lock.withLock { stopped = true }
+    close(fd)
+    fdClosed = true
+
+    XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    Thread.sleep(forTimeInterval: 0.05)
+    XCTAssertEqual(lock.withLock { callbacksAfterStop }, 0)
+  }
+
+  func testNormalCompletionThenStopDoesNotDeadlock() throws {
+    let folder = try temporaryFolder()
+    let file = folder.appendingPathComponent("small.bin")
+    let payload = Data((0..<(256 * 1024)).map { UInt8(truncatingIfNeeded: $0) })
+    try payload.write(to: file)
+    let fd = open(file.path, O_RDONLY)
+    XCTAssertGreaterThanOrEqual(fd, 0)
+    defer { close(fd) }
+
+    let pump = ChunkPump(fd: fd, offset: 0, length: payload.count) { _ in }
+    pump.input.open()
+    var received = Data()
+    var buf = [UInt8](repeating: 0, count: 64 * 1024)
+    while true {
+      let n = pump.input.read(&buf, maxLength: buf.count)
+      if n <= 0 { break }
+      received.append(contentsOf: buf[0..<n])
+    }
+    let expectedHash = try hashFileRange(fd: fd, offset: 0, length: payload.count)
+    XCTAssertEqual(received, payload)
+    XCTAssertEqual(try pump.sha256(), expectedHash)
+    pump.stop()
+    pump.stop()
   }
 }
 
@@ -156,5 +277,44 @@ final class SharedInboxTests: XCTestCase {
 
   func testWithoutAnAppGroupNothingIsShared() throws {
     XCTAssertEqual(try SharedInbox(inbox: nil, destination: try temporaryFolder()).take(), [])
+  }
+
+  func testTakeExcludesDestinationFromBackup() throws {
+    let root = try temporaryFolder()
+    let destination = root.appendingPathComponent("app", isDirectory: true)
+    let inbox = SharedInbox(inbox: root.appendingPathComponent("group"), destination: destination)
+    _ = try writeBatch(in: root.appendingPathComponent("group"), files: ["1.pdf": "hello"],
+                       manifest: #"{"items":[{"file":"1.pdf","name":"Report.pdf"}]}"#)
+
+    _ = try inbox.take()
+
+    XCTAssertEqual(try destination.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+  }
+
+  func testSweepDeletesOldUnreferencedBatchesAndPreservesFreshOrActiveOnes() throws {
+    let shared = try temporaryFolder()
+    let oldUnreferenced = shared.appendingPathComponent("old-orphan", isDirectory: true)
+    let oldMixed = shared.appendingPathComponent("old-mixed", isDirectory: true)
+    let fresh = shared.appendingPathComponent("fresh", isDirectory: true)
+    for dir in [oldUnreferenced, oldMixed, fresh] {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    let orphanFile = oldUnreferenced.appendingPathComponent("orphan.pdf")
+    let activeFile = oldMixed.appendingPathComponent("active.pdf")
+    let staleSibling = oldMixed.appendingPathComponent("stale.pdf")
+    let freshFile = fresh.appendingPathComponent("fresh.pdf")
+    for file in [orphanFile, activeFile, staleSibling, freshFile] {
+      try Data("x".utf8).write(to: file)
+    }
+    let twoDaysAgo = Date(timeIntervalSinceNow: -2 * 24 * 60 * 60)
+    try FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: oldUnreferenced.path)
+    try FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: oldMixed.path)
+
+    sweepSharedFolder(in: shared, keepingPaths: [activeFile.path])
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: oldUnreferenced.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: activeFile.path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: staleSibling.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: freshFile.path))
   }
 }

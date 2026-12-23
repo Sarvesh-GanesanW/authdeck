@@ -134,4 +134,97 @@ describe('deck pairing ticket', () => {
     assert.equal(await deck.armIfConfirmed(async () => true), true);
     assert.equal(codeOf(() => deck.ticket()), null);
   });
+
+  it('catches errors in done() from the timer and retries closing the pairing window', () => {
+    let failuresLeft = 2;
+    const base = fakeAgent();
+    const flaky: TicketAgent & { attempts: number; window: PairingWindow | null } = {
+      ...base,
+      attempts: 0,
+      get window() {
+        return base.window;
+      },
+      pairingWindow: () => base.pairingWindow(),
+      openPairing: () => base.openPairing(),
+      closePairing() {
+        flaky.attempts += 1;
+        if (failuresLeft > 0) {
+          failuresLeft -= 1;
+          throw new Error('transient close failure');
+        }
+        base.closePairing();
+      },
+    };
+    const timers: { ms: number; run: () => void }[] = [];
+    const deck = new DeckPairingTickets({
+      agent: () => flaky,
+      pairLink: (secret, port) => `authdeck://pair?p=${port}&h=127.0.0.1&s=${secret}`,
+      agentWindowServesPairing: () => false,
+      now: () => NOW,
+      setTimer: (run, ms) => {
+        const entry = { ms, run };
+        timers.push(entry);
+        return () => {
+          const idx = timers.indexOf(entry);
+          if (idx >= 0) timers.splice(idx, 1);
+        };
+      },
+    });
+    deck.arm();
+    deck.ticket();
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0]!.ms, DECK_TICKET_MS);
+
+    // 60s timer fires; closePairing throws twice, then succeeds on the 3rd attempt.
+    assert.doesNotThrow(() => timers[0]!.run());
+    assert.equal(flaky.attempts, 1);
+    assert.notEqual(flaky.window, null, 'still open while retrying');
+    assert.equal(timers.length, 1, 'retry timer scheduled');
+
+    assert.doesNotThrow(() => timers[0]!.run());
+    assert.equal(flaky.attempts, 2);
+    assert.equal(timers.length, 1, 'second retry timer scheduled');
+
+    assert.doesNotThrow(() => timers[0]!.run());
+    assert.equal(flaky.attempts, 3);
+    assert.equal(flaky.window, null, 'pairing window finally closed');
+    assert.equal(timers.length, 0, 'no further retries once closed');
+  });
+
+  it('caps close retries when closePairing keeps throwing forever', () => {
+    const base = fakeAgent();
+    const broken: TicketAgent = {
+      ...base,
+      openPairing: () => base.openPairing(),
+      pairingWindow: () => {
+        throw new Error('agent wedged');
+      },
+      closePairing: () => {
+        throw new Error('agent wedged');
+      },
+    };
+    const timers: (() => void)[] = [];
+    const deck = new DeckPairingTickets({
+      agent: () => broken,
+      pairLink: () => 'x',
+      agentWindowServesPairing: () => false,
+      now: () => NOW,
+      setTimer: (run) => {
+        timers.push(run);
+        return () => {
+          const idx = timers.indexOf(run);
+          if (idx >= 0) timers.splice(idx, 1);
+        };
+      },
+    });
+    deck.arm();
+    deck.ticket();
+    let ticks = 0;
+    while (timers.length > 0 && ticks < 50) {
+      ticks += 1;
+      assert.doesNotThrow(() => timers[0]!());
+    }
+    assert.equal(timers.length, 0, 'retries stop after the cap');
+    assert.ok(ticks > 1 && ticks <= 15, `bounded retry count (${ticks})`);
+  });
 });

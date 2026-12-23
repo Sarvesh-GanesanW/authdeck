@@ -160,6 +160,7 @@ export class AgentHost {
 
   /** Phones and tablets that can be sent files now, connected ones first. */
   receivers(): ReceiverView[] {
+    if (this.agent?.transferPort == null) return [];
     const usable = this.devices().map((device) => ({ ...device, canConnect: !device.needsRepair }));
     return receivingDevices(usable, Date.now()).map(({ deviceId, deviceName, connected }) => ({ deviceId, deviceName, connected }));
   }
@@ -256,7 +257,8 @@ export class AgentHost {
       case 'transfer.offerEnded':
       case 'transfer.progress':
       case 'transfer.ended': {
-        const notice = this.transfers.apply(event, this.deviceNames(), this.receiveDir());
+        const receiveDir = event.type === 'transfer.ended' && event.receiveDir ? event.receiveDir : this.receiveDir();
+        const notice = this.transfers.apply(event, this.deviceNames(), receiveDir);
         if (notice) this.notify(notice);
         break;
       }
