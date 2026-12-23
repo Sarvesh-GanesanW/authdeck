@@ -19,7 +19,7 @@ import { MAX_ICON_BASE64_CHARS, isMethodResult } from '../src/net/messages';
 import { checkedComputers, checkedDecks, checkedIconCache } from '../src/net/storedData';
 import { PairFlowController } from '../src/screens/pair/pairFlow';
 import { NO_SAVED_KEY_WORDS, type PairTarget, targetFromComputer } from '../src/screens/pair/pairing';
-import { keyWordsOf } from '../src/net/linkState';
+import { inTwoLines, keyWordsOf } from '../src/net/linkState';
 import { useLive } from '../src/state/live';
 import type { Computer, Deck } from '../src/state/model';
 import { useStore } from '../src/state/store';
@@ -257,7 +257,7 @@ describe('F4: a PIN pairing with a computer saved before link keys', () => {
     assert.match(detail, new RegExp(`Key words saved for ${NAME}:\\n${NO_SAVED_KEY_WORDS.replace(/[()]/g, '\\$&')}\\n`));
     const answered = detail.split('Key words of the computer that answered:\n')[1]!.split('\n');
     assert.equal(answered.length, 2);
-    assert.equal(answered.join(' · '), keyWordsOf(toBase64Url(agentKey.public)));
+    assert.equal(answered.join('\n'), inTwoLines(keyWordsOf(toBase64Url(agentKey.public))));
     assert.deepEqual(useStore.getState().computers, [legacy]);
   });
 });
