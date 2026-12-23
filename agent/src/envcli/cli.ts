@@ -1,13 +1,14 @@
-/** `authdeck env …`: parses the arguments, runs one command, and turns how it ended into an exit code. */
+/** `authdeck env …` and `authdeck send …`: parses the arguments, runs one command, and turns how it ended into an exit code. */
 import packageJson from '../../package.json';
 import { ENV_CLI_NAME, ENV_EXIT } from '../envSocketContract';
-import { parseEnvArgs, ENV_HELP, type EnvCliCommand } from './args';
+import { parseEnvArgs, ENV_HELP, SEND_HELP, type EnvCliCommand } from './args';
 import { envInit } from './commands/init';
 import { envLs } from './commands/ls';
 import { envMerge } from './commands/merge';
 import { envPull } from './commands/pull';
 import { envPush } from './commands/push';
 import { envRun } from './commands/run';
+import { send } from './commands/send';
 import type { EnvCliDeps } from './context';
 import { EnvCliCancelled, EnvCliFailure, failureText } from './failure';
 import { commandLine } from './words';
@@ -26,7 +27,7 @@ export async function runEnvCli(deps: EnvCliDeps, run: EnvCliRun): Promise<numbe
   } catch (err) {
     // Bad arguments: the error, then the whole help.
     const code = reportFailure(deps, err);
-    deps.stderr.write(`\n${ENV_HELP}\n`);
+    deps.stderr.write(`\n${run.argv[0] === 'send' ? SEND_HELP : ENV_HELP}\n`);
     return code;
   }
   try {
@@ -57,6 +58,11 @@ function runCommand(deps: EnvCliDeps, command: EnvCliCommand, run: EnvCliRun): P
       return envRun(deps, { set: command.set, allow: command.allow, command: command.command, invocation, hasTerminal: run.hasTerminal });
     case 'merge':
       return envMerge(deps, command);
+    case 'send':
+      return send(deps, command);
+    case 'send-help':
+      deps.stdout.write(`${SEND_HELP}\n`);
+      return ENV_EXIT.ok;
   }
 }
 

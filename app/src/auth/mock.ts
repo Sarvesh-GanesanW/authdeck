@@ -17,6 +17,7 @@ import type {
   VaultSnapshot,
 } from './contract';
 import { unpairSentence } from './engine/unpair';
+import { announceVaultLocked } from './vaultLocked';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -152,6 +153,9 @@ export const mockActions: Omit<VaultApi, keyof MockState> = {
     return { saved: true };
   },
   endRecoveryFlow() {},
+  recoveryPhrase() {
+    return get().status === 'open' ? SAMPLE_PHRASE : null;
+  },
   async newRecoveryPhrase() {
     await wait();
     set({ recovery: { savedAt: null } });
@@ -176,6 +180,7 @@ export const mockActions: Omit<VaultApi, keyof MockState> = {
   },
   lock() {
     set({ status: 'locked', accounts: [], locksAt: null });
+    announceVaultLocked();
   },
   async setAppLock(on) {
     set({ appLock: on });

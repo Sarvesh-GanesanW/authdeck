@@ -2,8 +2,9 @@
  * The vault, full screen: accounts, trusted devices, backup and the signed history.
  * Three columns on wide screens, stacked sections on phones and portrait tablets.
  */
+import { device } from '../../platform/device';
 import { type ReactNode, useEffect, useState } from 'react';
-import { BackHandler, Platform, ScrollView, View } from 'react-native';
+import { BackHandler, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SurfaceProps, VaultApi, VaultWarning } from '../../auth/contract';
@@ -397,8 +398,8 @@ function Locked({ vault, onLeave }: { vault: VaultApi; onLeave: () => void }) {
       ) : (
         <Text tone="dim">
           {vault.appLock
-            ? `Unlock with ${deviceUnlockWords(Platform.OS)} to see your codes and env sets. ${REQUESTS_WHILE_LOCKED}`
-            : `Open the vault to see your codes and env sets. ${REQUESTS_WHILE_LOCKED} Turn on app lock in Settings to ask for ${deviceUnlockWords(Platform.OS)} first.`}
+            ? `Unlock with ${deviceUnlockWords(device.identity.lockPlatform())} to see your codes and env sets. ${REQUESTS_WHILE_LOCKED}`
+            : `Open the vault to see your codes and env sets. ${REQUESTS_WHILE_LOCKED} Turn on app lock in Settings to ask for ${deviceUnlockWords(device.identity.lockPlatform())} first.`}
         </Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

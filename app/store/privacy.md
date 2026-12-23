@@ -1,10 +1,10 @@
 # AuthDeck privacy policy
 
-Effective 19 November 2026. Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
+Effective TBD (the 0.5 release date). Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
 
 ## The short version
 
-AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
+AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
 
 ## What stays on your phone or tablet
 
@@ -28,20 +28,45 @@ AuthDeck Agent keeps on your computer:
 - the icons of your installed apps, saved so it doesn't have to draw them again
 - your 2FA vault folder
 - the env set files in your projects (`.authdeck/<set>.env`), which it writes when your phone or tablet makes a change, and the list of project folders it has seen them in
+- files your devices send it, in the folder you chose for them, and while a transfer runs, its record and the half-received file
 
 While it runs, the agent window lists the recent actions your devices sent, without 2FA codes or other secrets. The list is kept in memory only and is gone when the agent quits.
 
 The vault folder is an encrypted, signed backup of the vault on your phone or tablet. The agent can't read your 2FA secrets; only your device, or your recovery phrase, can open them.
 
+## The computer deck
+
+The computer deck is the AuthDeck app in a window of AuthDeck Agent, for using AuthDeck without a phone or tablet. If you use it, it keeps on your computer what the app keeps on a phone or tablet:
+- your keys, pages and settings, in the deck window's own storage inside AuthDeck Agent's folder
+- the pairing with the agent on the same computer
+- the deck's own keys: the key it uses to connect to the agent, the keys that sign and open your 2FA vault, and the keys that sign and open your env sets. These are sealed in one file with your computer's key store: the Keychain on a Mac, Windows' data protection, or your Linux keyring.
+- an encrypted copy of your 2FA vault, and a copy of each env set it is a member of, with values encrypted
+- if you set an app lock passcode, a salted hash of it (never the passcode itself) and a count of wrong tries, sealed the same way
+
+All of this stays on your computer, in your AuthDeck folder and AuthDeck Agent's own folder. None of it is sent to us or to anyone else; the deck talks only to the agent on the same computer. Anyone who can sign in as you on the computer, and on Windows and Linux any program running as you, may be able to read the deck's keys. The deck's app lock stops someone using the deck window, not someone with full use of your unlocked account. A phone or tablet keeps the keys apart from the computer.
+
 ## Env sets
 
-An env set keeps a project's `.env` secrets in a file inside that project. Its values are encrypted with a key that only the phones and tablets you made members can open, and every line is signed by the device that wrote it. The agent never holds that key.
+An env set keeps a project's `.env` secrets in a file inside that project. Its values are encrypted with a key that only the phones, tablets and computer decks you made members can open, and every line is signed by the device that wrote it. The agent never holds that key, though a computer deck on the same computer does.
 
 The file also holds, readable by anyone who can read your project: the variable names, each member's label: the person's name, which the app asks for once, and the device's name, such as "Maya Rao · Pixel 8", each member device's public keys, and when each line was changed and by which device. A teammate asking to join adds a request file with their label and public keys. Sets owned by the same person also show the same recovery key id, so someone who can read several of your repositories can tell those sets have one owner.
 
 AuthDeck never commits, pushes or uploads these files, and never contacts a git host. You commit and push them with your own git, to a repository you chose, like any other file in your project, and teammates read them from their copy. Who can see the file is decided by who can read that repository. Nothing goes through us.
 
 When a computer asks for a set's values and you allow it, your phone sends them to that computer only, encrypted for the one command you allowed (or, with "Allow for 15 minutes", for AuthDeck Agent's memory, where they stay until the 15 minutes end, the set file changes, the computer locks or sleeps, or the agent stops). The computer then has them in plain text, in that command, or in a `.env` file if you asked for one. When you send changes from your computer, the new values travel to your phone over the encrypted connection, and the phone encrypts and signs them.
+
+## Files you send
+
+You can send files from your phone or tablet to your computer, and from your computer to your phone or tablet. Files go directly between your phone and your computer over your local network and never through any server; AuthDeck doesn't see them, and nobody else gets a copy. The connection is encrypted, and your phone checks that it reaches the computer it paired with before any file moves. Only the device you paired can send to or fetch from your computer, and it can fetch only the files you chose to send it.
+
+- **On the phone or tablet,** AuthDeck reads only the photos, videos and files you pick, or share to it from another app, and only to send them. Received files are saved in Downloads/AuthDeck on Android, and on iPhone and iPad in the AuthDeck folder of the Files app (On My iPhone or On My iPad → AuthDeck), where you can open, move or delete them. While a transfer runs, AuthDeck keeps a small record of it (the file's name, size, which parts are done, and which computer it's for), deleted when you clear the transfer. On iPhone and iPad, a file shared into AuthDeck is copied into the app until its transfer ends, then deleted.
+- **On the computer,** received files are saved in `Downloads/AuthDeck` in your home folder, or the folder you choose. They are marked as downloaded from the internet (macOS quarantine, or Windows' Mark of the Web), so your system checks apps and scripts from your phone before they run, as it would a download from a website. While a transfer runs, AuthDeck Agent keeps a record of it and the half-received file; an unfinished transfer is deleted after a week. The agent's log names each file received and the device it came from.
+- **Android permissions for transfers:**
+  - Notifications (Android 13 and later asks): to show a transfer's progress, with Pause and Stop, while it runs. If you say no, transfers still run.
+  - Running user-initiated jobs (`RUN_USER_INITIATED_JOBS`, granted at install): so a transfer you started can keep going when you switch apps or turn off the screen. On Android 13 and older, a foreground service and a wake lock do the same job.
+
+  Saving into Downloads/AuthDeck goes through Android's own file store, which needs no storage permission.
+- **Photos on iPhone and iPad:** if iOS asks whether AuthDeck may access your photos, AuthDeck uses that only to read the photos and videos you pick to send.
 
 ## What travels over your network
 
@@ -53,6 +78,8 @@ When another of your devices joins an env set, the two devices' names and the se
 
 When a 2FA key is tapped, only the code's digits are sent, to be typed on your computer. The agent never logs, shows or keeps them.
 
+When you send a file, its name, size and contents go to the other device, over a second encrypted connection to your computer (described under "Files you send").
+
 To find your computer, the app looks for the agent on your local network.
 
 ## Camera
@@ -62,15 +89,17 @@ The app uses the camera only to scan QR codes:
 - the 2FA setup codes that websites show
 - the export codes from Google Authenticator
 
-Images are read on your device and are not saved or sent anywhere. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access.
+Images are read on your device and are not saved or sent anywhere. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access. The computer deck doesn't use the camera.
 
 ## Face ID, fingerprint and passcode
 
 If you turn on app lock, AuthDeck asks for Face ID, your fingerprint or your device passcode before it shows codes. The operating system does that check, and the app only learns whether it passed. AuthDeck never sees or stores your face, fingerprint or passcode.
 
+On the computer deck, app lock uses Touch ID on a Mac that has it; macOS does the check and AuthDeck only learns whether it passed. Elsewhere, you set a passcode for the deck, and AuthDeck keeps only a salted hash of it on your computer, as described under "The computer deck".
+
 ## Screenshots and clipboard
 
-AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output.
+AuthDeck blocks screenshots and screen recording while your recovery phrase is on screen, and while a sheet shows or takes an env set value. It reads the clipboard only when you tap a paste button: "Paste all 12" while restoring a vault, or the paste key when typing a pairing PIN. It writes to the clipboard only when you copy a command's output, and, on the computer deck under Linux with Wayland, when you press a 2FA key: the code is copied for you to paste, because the deck can't type it there. The computer deck hides its window from screenshots and screen sharing while your recovery phrase or an env set value is on screen, on macOS and Windows; on macOS this may not stop every capture tool, and on Linux the deck can't do it at all. On Linux, a 2FA code the deck copies can also be kept by clipboard history or sync tools you run (such as Klipper, GSConnect or KDE Connect); AuthDeck's 30-second clear can't remove those copies, and AuthDeck never sends them anywhere.
 
 ## Local network (iOS)
 

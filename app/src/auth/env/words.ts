@@ -1,5 +1,6 @@
 /** The env engine's words: sentences it throws or shows, and how names and changes read. Pure. */
 import type { EnvFileChange, EnvMember } from '../../envcore';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 export const NOT_UNLOCKED = 'Unlock AuthDeck first: env set keys open with the vault.';
 export const REQUEST_ENDED = 'That request already ended.';
@@ -20,7 +21,7 @@ export function offlineSentence(computerName: string): string {
 }
 
 export function notThePhrase(setName: string): string {
-  return `These words don't open ${setName}. If you set up a new vault on this phone instead of restoring it, restore your vault with this phrase first.`;
+  return `These words don't open ${setName}. If you set up a new vault on ${THIS_DEVICE} instead of restoring it, restore your vault with this phrase first.`;
 }
 
 export function notOurOwner(setName: string): string {

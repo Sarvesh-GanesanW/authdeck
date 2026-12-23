@@ -2,7 +2,7 @@
  * The "Asking Pixel 8 to release them… waiting 0:12" line. On a terminal it counts up in place;
  * elsewhere (a pipe, a log) it is written once per change in the devices asked, without a clock.
  */
-import type { EnvSocketProgress } from '../envSocketContract';
+import type { EnvAskingProgress } from '../envSocketContract';
 import { elapsed, listWords } from './words';
 
 const TICK_MS = 1000;
@@ -43,7 +43,7 @@ export class WaitingLine {
   ) {}
 
   /** Called for each progress line; the first one also starts the clock. */
-  update(progress: EnvSocketProgress): void {
+  update(progress: EnvAskingProgress): void {
     const who = progress.devices.length > 0 ? listWords(progress.devices) : this.wording.nobody;
     const text = this.wording.words(who);
     if (text === this.text) return;

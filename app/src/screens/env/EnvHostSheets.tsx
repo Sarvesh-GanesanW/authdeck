@@ -2,9 +2,11 @@
  * The env sheets AuthHost mounts above every screen, vault open or locked: a computer's request
  * (EnvRequestSheet) and a join request to approve (EnvJoinApproveSheet), one of each at a time.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { EnvJoinRequestView, EnvRequestView } from '../../auth/envContract';
+import { device } from '../../platform/device';
+import { envJoinAttention, envRequestAttention } from '../computerDeck/attention';
 import { EnvJoinApproveSheet } from './EnvJoinApproveSheet';
 import { EnvRequestSheet } from './EnvRequestSheet';
 import { joinToShow, shownRequest, withClosed } from './hostQueue';
@@ -54,10 +56,27 @@ export function EnvHostSheets() {
     );
   };
 
+  // The computer deck's window may be hidden: bring it forward for each new request (a phone is in front already).
+  const requestId = request?.id ?? null;
+  const joinId = join?.id ?? null;
+  useEffect(() => {
+    if (request) callAttention(envRequestAttention(request));
+    // Once per request, not on every newer copy of it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestId]);
+  useEffect(() => {
+    if (join) callAttention(envJoinAttention(join));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joinId]);
+
   return (
     <>
       {join ? <EnvJoinApproveSheet key={join.id} request={join} onClose={closeJoin} /> : null}
       {request ? <EnvRequestSheet key={request.id} request={request} onClose={closeRequest} /> : null}
     </>
   );
+}
+
+function callAttention(attention: Parameters<typeof device.attention.request>[0]): void {
+  device.attention.request(attention).catch((err: unknown) => console.warn('deck attention:', err instanceof Error ? err.message : String(err)));
 }

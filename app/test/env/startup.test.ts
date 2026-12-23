@@ -131,17 +131,25 @@ describe('EnvEngine startup races', () => {
     assert.equal(await engine.reveal(setId, 'API_KEY'), 'sk_live_startup');
   });
 
-  it('calling vaultChanged again after copies load still fetches missing stored dataKeys', async () => {
-    const { store, device, random, setId, fileText } = await seededStore('race-late-keys');
+  it('vaultChanged recovers after StorageRefusal during load() and loads both copies and stored dataKeys', async () => {
+    const { store, device, random, setId, fileText } = await seededStore('race-storage-refusal');
+    const { StorageRefusal } = await import('../../src/platform/storageRefusal');
     const { engine, vault, gate, loadedKeySets } = pausedEngine(store, device, random, fileText, setId);
+    const origLoadPrefs = store.loadPrefs.bind(store);
+    let lockedStore = true;
+    store.loadPrefs = async () => {
+      if (lockedStore) throw new StorageRefusal('locked');
+      return origLoadPrefs();
+    };
 
-    // Direct caller opens vault before load() is even started.
-    vault.state = 'open';
-    await engine.vaultChanged();
+    // Startup while locked hits StorageRefusal and stays unloaded cleanly.
+    await engine.load();
     assert.deepEqual(loadedKeySets, []);
 
+    // Unlocking opens the store: vaultChanged() reads stored copies and loads dataKeys.
+    lockedStore = false;
     gate.resolve();
-    await engine.load();
+    vault.state = 'open';
     await engine.vaultChanged();
     assert.deepEqual(loadedKeySets, [setId]);
     assert.equal(await engine.reveal(setId, 'API_KEY'), 'sk_live_startup');
@@ -151,13 +159,14 @@ describe('EnvEngine startup races', () => {
     const { store, device, random, setId, fileText } = await seededStore('race-lock-mid-open');
     const { engine, vault, gate } = pausedEngine(store, device, random, fileText, setId);
 
-    // First open vault while copies are empty (identity is now cached).
+    // Open vault with copies loaded, then remove the in-memory dataKeys entry (simulating a copy
+    // loaded after identity was already open) and pause loadDataKeys on the second vaultChanged.
+    gate.resolve();
+    await engine.load();
     vault.state = 'open';
     await engine.vaultChanged();
 
-    // Load copies, then pause loadDataKeys on the second vaultChanged so we can lock mid-await.
-    gate.resolve();
-    await engine.load();
+    (engine as unknown as { dataKeys: Map<string, Record<number, Uint8Array>> }).dataKeys.clear();
     const keyGate = deferred();
     const keyStarted = deferred();
     const origLoadDataKeys = store.loadDataKeys.bind(store);

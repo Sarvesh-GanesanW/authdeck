@@ -1,0 +1,62 @@
+/**
+ * File names that arrive from a device are data. They become one plain name inside the receive
+ * folder, never a path, and an existing file is never replaced: the new one becomes "name (1).ext".
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** Most file systems cap a name at 255 bytes; leave room for " (999)". */
+const MAX_NAME_BYTES = 240;
+const MAX_COLLISION_SUFFIX = 9999;
+// Windows refuses these as names whatever the extension.
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+// Control characters, path separators and the characters Windows forbids.
+const FORBIDDEN_CHARACTERS = /[\u0000-\u001f\u007f<>:"/\\|?*]/g;
+const FALLBACK_NAME = 'file';
+
+export class InvalidNameError extends Error {}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  let out = '';
+  for (const character of text) {
+    if (Buffer.byteLength(out + character, 'utf8') > maxBytes) break;
+    out += character;
+  }
+  return out;
+}
+
+/** Turns a device-supplied name into one safe file name. Throws only when nothing usable is left. */
+export function sanitizeName(raw: string): string {
+  const replaced = raw.normalize('NFC').replace(FORBIDDEN_CHARACTERS, '_');
+  // Leading dots would hide the file or make "." and ".."; trailing dots and spaces break Windows.
+  const trimmed = replaced.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
+  if (trimmed.length === 0) throw new InvalidNameError('The file name is empty after removing characters that are not allowed.');
+  const safe = WINDOWS_RESERVED.test(trimmed) ? `_${trimmed}` : trimmed;
+  return truncateUtf8(safe, MAX_NAME_BYTES) || FALLBACK_NAME;
+}
+
+export function candidateName(name: string, attempt: number): string {
+  if (attempt === 0) return name;
+  const extension = path.extname(name);
+  const stem = extension ? name.slice(0, -extension.length) : name;
+  return `${stem} (${attempt})${extension}`;
+}
+
+/**
+ * Moves `partFile` to `folder/name`, or "name (n).ext" for the first n that is free. A hard link
+ * fails with EEXIST instead of replacing, so a file another program creates meanwhile is safe too.
+ */
+export function placeWithoutOverwrite(partFile: string, folder: string, name: string): string {
+  for (let attempt = 0; attempt <= MAX_COLLISION_SUFFIX; attempt++) {
+    const target = path.join(folder, candidateName(name, attempt));
+    try {
+      fs.linkSync(partFile, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    }
+    fs.unlinkSync(partFile);
+    return path.basename(target);
+  }
+  throw new Error(`Every name from "${name}" to "${candidateName(name, MAX_COLLISION_SUFFIX)}" is taken in ${folder}.`);
+}

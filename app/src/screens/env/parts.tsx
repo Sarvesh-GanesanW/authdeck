@@ -222,10 +222,10 @@ export function RevealButton({ shown, name, onPress, disabled }: { shown: boolea
   return <IconButton icon={shown ? 'eye-off' : 'eye'} label={shown ? `Hide ${name}` : `Show ${name}`} onPress={onPress} disabled={disabled} />;
 }
 
-/** Buttons side by side at equal widths, whatever their labels. */
-export function ButtonRow({ children }: { children: ReactNode }) {
+/** Buttons side by side at equal widths, whatever their labels. `reversed` draws them right to left, keeping DOM (tab) order. */
+export function ButtonRow({ children, reversed = false }: { children: ReactNode; reversed?: boolean }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 12 }}>
+    <View style={{ flexDirection: reversed ? 'row-reverse' : 'row', gap: 12 }}>
       {Children.toArray(children).map((child, i) => (
         <View key={i} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0 }}>
           {child}

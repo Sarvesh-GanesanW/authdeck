@@ -26,6 +26,11 @@ const EXAMPLES: Record<EnvCommandErrorCode, EnvCommandError> = {
   'rate-limited': { code: 'rate-limited', retryAfterSec: 4 },
   'agent-version': { code: 'agent-version', agentVersion: '0.5.0', socketVersion: 2 },
   usage: { code: 'usage', detail: 'Bad.' },
+  'not-a-file': { code: 'not-a-file', path: 'photos', reason: 'folder' },
+  'no-receiver': { code: 'no-receiver' },
+  'several-receivers': { code: 'several-receivers', devices: ['Pixel 8', 'iPad mini'] },
+  'unknown-receiver': { code: 'unknown-receiver', device: 'Pixel 9', devices: ['Pixel 8'] },
+  'transfer-off': { code: 'transfer-off' },
   failed: { code: 'failed', detail: 'Broke.' },
 };
 

@@ -6,6 +6,7 @@
  */
 import { View } from 'react-native';
 
+import { deckBridge } from '../../platform/device';
 import type { EnvApi, EnvJoinRequestView, EnvOwnRequestView, EnvSetView } from '../../auth/envContract';
 import { GhostButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
@@ -15,6 +16,7 @@ import { EnvRow, useLineColor } from './parts';
 import { envSheets } from './sheetState';
 import { useEnv } from './source';
 import { envSectionState, joinBanner, orderSets, ownerWords, ownRequestStatus, personName, setRow, when } from './view';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 export function EnvSetsSection({ inColumn = false }: { inColumn?: boolean }) {
   const env = useEnv();
@@ -63,8 +65,7 @@ function SectionBody({ env, state }: { env: EnvApi; state: ReturnType<typeof env
       return (
         <EmptyNote icon="file-text" title="No env sets yet">
           <Text variant="caption" tone="dim" center>
-            In a project folder on your computer, run authdeck env init. Its variables move into the repo, encrypted for your devices, and this phone approves
-            each use.
+            {`In a project folder on your computer, run authdeck env init. Its variables move into the repo, encrypted for your devices, and ${THIS_DEVICE} approves each use.`}
           </Text>
         </EmptyNote>
       );
@@ -80,7 +81,7 @@ function SectionBody({ env, state }: { env: EnvApi; state: ReturnType<typeof env
           {env.ownRequests.map((request) => (
             <OwnRequestRow key={request.setId} env={env} request={request} />
           ))}
-          <Hint style={{ marginTop: 4 }}>Values are encrypted in each project's repo. A computer gets them only when this phone allows it.</Hint>
+          <Hint style={{ marginTop: 4 }}>Values are encrypted in each project's repo. {deckBridge ? 'A program gets them only when this deck allows it.' : 'A computer gets them only when this phone allows it.'}</Hint>
         </>
       );
   }

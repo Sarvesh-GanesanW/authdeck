@@ -1,5 +1,6 @@
 // Fails if the agent and app copies of shared code differ: the wire protocol, the vault core, the
-// encrypted link and the env set file model.
+// encrypted link and the env set file model; and if the app and desktop copies of the computer
+// deck's bridge differ.
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -11,6 +12,19 @@ const agentProtocol = readFileSync(join(root, 'agent/src/protocol.ts'), 'utf8');
 const appProtocol = readFileSync(join(root, 'app/src/protocol.ts'), 'utf8');
 if (agentProtocol !== appProtocol) {
   console.error('agent/src/protocol.ts and app/src/protocol.ts differ. Copy the agent one over the app one.');
+  failed = true;
+}
+
+// The computer deck's bridge (app/src/platform/deckBridge.ts): the app and the desktop main process
+// each compile their own copy.
+const appBridge = readFileSync(join(root, 'app/src/platform/deckBridge.ts'), 'utf8');
+const desktopBridge = readFileSync(join(root, 'desktop/src/shared/deckBridge.ts'), 'utf8');
+if (appBridge !== desktopBridge) {
+  console.error('app/src/platform/deckBridge.ts and desktop/src/shared/deckBridge.ts differ. Copy the app one over the desktop one.');
+  failed = true;
+}
+if (/^\s*import\b/m.test(appBridge)) {
+  console.error('app/src/platform/deckBridge.ts imports something. It must stay types and pure checks only, so both sides compile it.');
   failed = true;
 }
 
@@ -52,4 +66,4 @@ for (const name of files(envcoreDir)) {
 }
 
 if (failed) process.exit(1);
-console.log('protocol, vault core, link and env core copies match');
+console.log('protocol, deck bridge, vault core, link and env core copies match');

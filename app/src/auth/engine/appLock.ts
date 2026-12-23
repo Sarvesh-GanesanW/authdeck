@@ -5,7 +5,7 @@
  * removed after app lock went on), the vault opens with the recovery phrase instead, and once open
  * the switch can always be turned off. Pure.
  */
-import { deviceUnlockSetupWords } from './lockWords';
+import { deviceUnlockSetupWords, isDeckLockPlatform, unlockSetupSentence } from './lockWords';
 
 /** What the device can authenticate with (secrets.ts deviceAuth reads it). */
 export interface DeviceAuth {
@@ -20,10 +20,13 @@ export interface DeviceAuth {
 }
 
 export const SCREEN_LOCK_NEEDED = 'Set a screen lock on this device to unlock AuthDeck.';
+/** On a phone, the screen lock; on the computer deck, Touch ID or the deck passcode. */
+const lockNeeded = (auth: DeviceAuth) => (isDeckLockPlatform(auth.platform) ? deviceUnlockSetupWords(auth.platform) : 'a screen lock');
+const screenLockNeeded = (auth: DeviceAuth) =>
+  isDeckLockPlatform(auth.platform) ? `${unlockSetupSentence(auth.platform)} to unlock AuthDeck on this computer.` : SCREEN_LOCK_NEEDED;
 export const replaceNeedsScreenLock = (auth: DeviceAuth) =>
-  `A new phrase without the old one needs a screen lock. Set up ${deviceUnlockSetupWords(auth.platform)} in your device settings, then try again.`;
-const noScreenLockToTurnOn = (auth: DeviceAuth) =>
-  `App lock needs a screen lock. Set up ${deviceUnlockSetupWords(auth.platform)} in your device settings, then turn app lock on.`;
+  `A new phrase without the old one needs ${lockNeeded(auth)}. ${unlockSetupSentence(auth.platform)}, then try again.`;
+const noScreenLockToTurnOn = (auth: DeviceAuth) => `App lock needs ${lockNeeded(auth)}. ${unlockSetupSentence(auth.platform)}, then turn app lock on.`;
 const UNLOCK_FIRST = 'Unlock the vault with your recovery phrase first, then turn app lock off.';
 
 /** True when the device can confirm it's the owner: enrolled biometrics, or a passcode. */
@@ -36,7 +39,7 @@ export type UnlockRoute = { kind: 'open' } | { kind: 'device' } | { kind: 'phras
 
 export function unlockRoute(appLock: boolean, auth: DeviceAuth): UnlockRoute {
   if (!appLock) return { kind: 'open' };
-  return canAuthenticate(auth) ? { kind: 'device' } : { kind: 'phrase', message: SCREEN_LOCK_NEEDED };
+  return canAuthenticate(auth) ? { kind: 'device' } : { kind: 'phrase', message: screenLockNeeded(auth) };
 }
 
 /**

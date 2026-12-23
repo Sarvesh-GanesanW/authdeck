@@ -2,28 +2,30 @@
  * Where env sets live on the device (EnvStore).
  *
  * - Each set's copy (StoredEnvSet: the set file as written, values still AES-256-GCM boxes, and the
- *   public trust) is a file in the app's private document folder, `authdeck-env-v1/`. Nothing in it
- *   opens a value. Two slots per set (`<id>.a.json`, `<id>.b.json`), each with a generation and a
- *   checksum, so a write torn by a crash leaves the previous copy (expo-file-system can't rename
- *   atomically; see engine/localFiles.ts).
- * - What must not be changed or copied lives in secure storage (iOS Keychain, Android Keystore),
- *   "when unlocked, this device only", so never in backups: the env identity (the vault's device
- *   keys, copied once), each set's data keys by epoch, and each copy's trust anchor (a hash of its
- *   trust and file, plus the rev, header hash and owner it vouches for), so a copy rolled back or
- *   edited on disk is refused instead of trusted, and only a file at or past that point replaces it.
+ *   public trust) is a file in the device's private files (src/platform), `authdeck-env-v1/`.
+ *   Nothing in it opens a value. Two slots per set (`<id>.a.json`, `<id>.b.json`), each with a
+ *   generation and a checksum, so a write torn by a crash leaves the previous copy (expo-file-system
+ *   can't rename atomically; see engine/localFiles.ts).
+ * - What must not be changed or copied lives in secure storage (iOS Keychain, Android Keystore,
+ *   "when unlocked, this device only", so never in backups; the computer deck's safeStorage in
+ *   AuthDeck Agent): the env identity (the vault's device keys, copied once), each set's data
+ *   keys by epoch, and each copy's trust anchor (a hash of its trust and file, plus the rev,
+ *   header hash and owner it vouches for), so a copy rolled back or edited on disk is refused
+ *   instead of trusted, and only a file at or past that point replaces it.
  * - Prefs (member id, own join requests with their pins, the person's name) are public and small:
  *   AsyncStorage. Each pin's check (set id, owner key, header hash) is in secure storage, so an
  *   edited pin is dropped instead of trusted.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Directory, File, Paths } from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
 
 import { canonicalJson } from '../../vault/canonical';
 import { fromBase64Url, toBase64Url, utf8Encode } from '../../vault/bytes';
 import { keysFromSecrets, sha256Bytes, type DeviceKeys } from '../../vault/crypto';
 import { isId, isPlainObject } from '../../vault/entry';
 import { ENV_KEY_WORD_COUNT } from '../../envcore/types';
+import { device } from '../../platform/device';
+import { StorageRefusal } from '../../platform/storageRefusal';
+import { storageWordsFor } from '../../platform/storageWords';
 import type { EnvPrefs, EnvSetAside, EnvStore, StoredEnvSet, StoredOwnRequest } from './host';
 
 const ROOT = 'authdeck-env-v1';
@@ -33,14 +35,13 @@ const PREFS_KEY = 'authdeck-env-prefs-v1';
 const MAX_OWN_REQUESTS = 64;
 /** A name typed once for member labels; checked on save (engine), and again on load. */
 const MAX_PERSON_NAME = 40;
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const IDENTITY_KEY = 'authdeck_env_device_v1';
 const keysName = (setId: string) => `authdeck_env_keys_${checkedId(setId)}`;
 const anchorName = (setId: string) => `authdeck_env_trust_${checkedId(setId)}`;
 const pinName = (setId: string) => `authdeck_env_pin_${checkedId(setId)}`;
 
-const SECURE_FAILED =
-  "AuthDeck couldn't use this device's secure storage for env sets. Unlock the device, close and reopen AuthDeck, then try again.";
+const storageWords = storageWordsFor(device.runtime);
+const SECURE_FAILED = `AuthDeck couldn't use ${storageWords.store} for env sets. ${storageWords.reopen}`;
 const DAMAGED_IDENTITY = "This device's env set keys in secure storage are damaged. Ask the set's owner to add this device again.";
 
 export const EMPTY_ENV_PREFS: EnvPrefs = { memberId: null, ownRequests: [], personName: null };
@@ -55,6 +56,7 @@ async function secure<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (err) {
+    if (err instanceof StorageRefusal) throw err;
     console.warn('env secure storage:', err instanceof Error ? err.message : String(err));
     throw new Error(SECURE_FAILED, { cause: err });
   }
@@ -164,12 +166,11 @@ export class DeviceEnvStore implements EnvStore {
   /** Sets with a pin anchor written or read, so a request that went also takes its anchor. */
   private pinIds = new Set<string>();
 
-  constructor(private readonly root: () => Directory = () => new Directory(Paths.document, ROOT)) {}
+  /** `root`: the folder in the device's private files that holds the copies. */
+  constructor(private readonly root: string = ROOT) {}
 
-  private folder(): Directory {
-    const dir = this.root();
-    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    return dir;
+  private slotPath(setId: string, slot: (typeof SLOTS)[number]): string {
+    return `${this.root}/${checkedId(setId)}.${slot}.json`;
   }
 
   async loadPrefs(): Promise<EnvPrefs> {
@@ -188,7 +189,7 @@ export class DeviceEnvStore implements EnvStore {
     // until the person asks to join again.
     const ownRequests: StoredOwnRequest[] = [];
     for (const request of listed) {
-      const anchor = await secure(() => SecureStore.getItemAsync(pinName(request.setId), STORE_OPTIONS));
+      const anchor = await secure(() => device.secrets.getItem(pinName(request.setId)));
       if (anchor === pinAnchor(request)) ownRequests.push(request);
     }
     if (ownRequests.length < listed.length) console.warn(`Env sets: ${listed.length - ownRequests.length} join request(s) failed their check and were dropped.`);
@@ -200,9 +201,9 @@ export class DeviceEnvStore implements EnvStore {
   async savePrefs(prefs: EnvPrefs): Promise<void> {
     const kept = prefs.ownRequests.slice(-MAX_OWN_REQUESTS);
     // The anchors first: a crash before the prefs are written leaves a pin without its request, never the reverse.
-    for (const request of kept) await secure(() => SecureStore.setItemAsync(pinName(request.setId), pinAnchor(request), STORE_OPTIONS));
+    for (const request of kept) await secure(() => device.secrets.setItem(pinName(request.setId), pinAnchor(request)));
     const ids = new Set(kept.map((r) => r.setId));
-    for (const setId of this.pinIds) if (!ids.has(setId)) await secure(() => SecureStore.deleteItemAsync(pinName(setId), STORE_OPTIONS));
+    for (const setId of this.pinIds) if (!ids.has(setId)) await secure(() => device.secrets.deleteItem(pinName(setId)));
     this.pinIds = ids;
     await AsyncStorage.setItem(
       PREFS_KEY,
@@ -213,13 +214,12 @@ export class DeviceEnvStore implements EnvStore {
   async loadSets(): Promise<{ sets: StoredEnvSet[]; damaged: { setId: string; floor: EnvSetAside | null }[] }> {
     this.slots.clear();
     const bySet = new Map<string, { slot: Slot; gen: number; set: StoredEnvSet }[]>();
-    for (const entry of this.folder().list()) {
-      if (!(entry instanceof File)) continue;
-      const parts = entry.name.split('.');
+    for (const name of await device.files.list(this.root)) {
+      const parts = name.split('.');
       const [setId, slot, ext] = parts;
       if (parts.length !== 3 || ext !== 'json' || !setId || !isId(setId) || !SLOTS.includes(slot as Slot)) continue;
       // A slot that doesn't even read still names its set: the anchor decides what is set aside.
-      const read = readSlot(await entry.text());
+      const read = readSlot((await device.files.readText(`${this.root}/${name}`)) ?? '');
       const list = bySet.get(setId) ?? [];
       if (read && read.set.setId === setId) list.push({ slot: slot as Slot, ...read });
       bySet.set(setId, list);
@@ -227,7 +227,7 @@ export class DeviceEnvStore implements EnvStore {
     const sets: StoredEnvSet[] = [];
     const damaged: { setId: string; floor: EnvSetAside | null }[] = [];
     for (const [setId, found] of bySet) {
-      const anchor = readAnchor(setId, await secure(() => SecureStore.getItemAsync(anchorName(setId), STORE_OPTIONS)));
+      const anchor = readAnchor(setId, await secure(() => device.secrets.getItem(anchorName(setId))));
       // The newest slot the anchor vouches for: a slot written by a save that crashed before its
       // anchor, or edited on disk, is passed over.
       const kept = found.sort((a, b) => b.gen - a.gen).find((entry) => anchor?.check === copyAnchor(entry.set));
@@ -245,25 +245,21 @@ export class DeviceEnvStore implements EnvStore {
     const body = JSON.stringify(set);
     // The slot first, then the anchor that vouches for it: a crash between the two leaves the
     // committed slot untouched, which the anchor still matches.
-    await new File(this.folder(), `${checkedId(set.setId)}.${slot}.json`).write(JSON.stringify({ gen, body, check: slotChecksum(gen, body) }));
+    await device.files.writeText(this.slotPath(set.setId, slot), JSON.stringify({ gen, body, check: slotChecksum(gen, body) }));
     this.slots.set(set.setId, { gen, committed: state.committed });
-    await secure(() => SecureStore.setItemAsync(anchorName(set.setId), anchorRecord(set), STORE_OPTIONS));
+    await secure(() => device.secrets.setItem(anchorName(set.setId), anchorRecord(set)));
     this.slots.set(set.setId, { gen, committed: slot });
   }
 
   async deleteSet(setId: string): Promise<void> {
-    const folder = this.folder();
-    for (const slot of SLOTS) {
-      const file = new File(folder, `${checkedId(setId)}.${slot}.json`);
-      if (file.exists) file.delete();
-    }
+    for (const slot of SLOTS) await device.files.remove(this.slotPath(setId, slot));
     this.slots.delete(setId);
-    await secure(() => SecureStore.deleteItemAsync(anchorName(setId), STORE_OPTIONS));
-    await secure(() => SecureStore.deleteItemAsync(keysName(setId), STORE_OPTIONS));
+    await secure(() => device.secrets.deleteItem(anchorName(setId)));
+    await secure(() => device.secrets.deleteItem(keysName(setId)));
   }
 
   async loadIdentity(): Promise<DeviceKeys | null> {
-    const raw = await secure(() => SecureStore.getItemAsync(IDENTITY_KEY, STORE_OPTIONS));
+    const raw = await secure(() => device.secrets.getItem(IDENTITY_KEY));
     if (raw === null) return null;
     try {
       const stored = JSON.parse(raw) as { ed?: unknown; x?: unknown };
@@ -275,11 +271,11 @@ export class DeviceEnvStore implements EnvStore {
   }
 
   saveIdentity(keys: DeviceKeys): Promise<void> {
-    return secure(() => SecureStore.setItemAsync(IDENTITY_KEY, JSON.stringify({ ed: toBase64Url(keys.edSecret), x: toBase64Url(keys.xSecret) }), STORE_OPTIONS));
+    return secure(() => device.secrets.setItem(IDENTITY_KEY, JSON.stringify({ ed: toBase64Url(keys.edSecret), x: toBase64Url(keys.xSecret) })));
   }
 
   async loadDataKeys(setId: string): Promise<Record<number, Uint8Array>> {
-    const raw = await secure(() => SecureStore.getItemAsync(keysName(setId), STORE_OPTIONS));
+    const raw = await secure(() => device.secrets.getItem(keysName(setId)));
     if (raw === null) return {};
     const keys: Record<number, Uint8Array> = {};
     try {
@@ -295,6 +291,6 @@ export class DeviceEnvStore implements EnvStore {
 
   saveDataKeys(setId: string, keys: Record<number, Uint8Array>): Promise<void> {
     const encoded = Object.fromEntries(Object.entries(keys).map(([epoch, key]) => [epoch, toBase64Url(key)]));
-    return secure(() => SecureStore.setItemAsync(keysName(setId), JSON.stringify(encoded), STORE_OPTIONS));
+    return secure(() => device.secrets.setItem(keysName(setId), JSON.stringify(encoded)));
   }
 }

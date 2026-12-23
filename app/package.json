@@ -1,6 +1,6 @@
 {
   "name": "authdeck",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "FSL-1.1-MIT",
   "main": "index.ts",
   "dependencies": {
@@ -24,6 +24,8 @@
     "expo-file-system": "~58.0.13",
     "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
+    "expo-image-picker": "~58.0.10",
+    "expo-intent-launcher": "~58.0.3",
     "expo-keep-awake": "~58.0.4",
     "expo-linking": "~58.0.17",
     "expo-local-authentication": "~58.0.3",

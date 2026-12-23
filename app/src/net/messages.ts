@@ -5,6 +5,7 @@
  */
 import {
   ENV_FEATURE,
+  FILE_TRANSFER_FEATURE,
   type AgentFeature,
   type AgentInfo,
   type AppIcon,
@@ -14,6 +15,9 @@ import {
   type EnvRequestKind,
   type EventMessage,
   type EventName,
+  type FileEventMessage,
+  type FileEventName,
+  type FileMethod,
   type FocusInfo,
   type HelloResponse,
   type Method,
@@ -400,12 +404,60 @@ export function isEnvMethod(method: string): method is EnvMethod {
   return Object.prototype.hasOwnProperty.call(ENV_RESULTS, method);
 }
 
+const KNOWN_FEATURES: readonly AgentFeature[] = [ENV_FEATURE, FILE_TRANSFER_FEATURE];
+
 /**
- * The features of an agent's info this app knows: ENV_FEATURE when listed. Anything else in the
- * list, or a list that isn't one, is ignored, so a damaged list never stops a 0.3 connection.
+ * The features of an agent's info this app knows (KNOWN_FEATURES), in that order. Anything else in
+ * the list, or a list that isn't one, is ignored, so a damaged list never stops a 0.3 connection.
  */
 export function agentFeatures(features: unknown): AgentFeature[] {
-  return Array.isArray(features) && features.includes(ENV_FEATURE) ? [ENV_FEATURE] : [];
+  if (!Array.isArray(features)) return [];
+  return KNOWN_FEATURES.filter((feature) => features.includes(feature));
+}
+
+// ---------------------------------------------------------------------------
+// File transfer (protocol.ts, "File transfer"): the replies to file.* requests and the
+// file.offered event. The token and pin go straight to the native transfer module, which checks
+// the pin against the computer's certificate; these checks keep their shapes honest.
+// ---------------------------------------------------------------------------
+
+/** Transfer and offer ids: 32 lowercase hex characters. */
+const TRANSFER_ID = /^[0-9a-f]{32}$/;
+/** `ft1_` and base64url of 32 random bytes; a little room either way for a later agent. */
+const TRANSFER_TOKEN = /^ft1_[A-Za-z0-9_-]{16,128}$/;
+/** Lowercase hex SHA-256. */
+const SPKI_SHA256 = /^[0-9a-f]{64}$/;
+/** The most a device may ask for per chunk (protocol.ts DEFAULT_TRANSFER_CHUNK_SIZE). */
+const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
+
+const isTransferId = (v: unknown): v is string => isString(v) && TRANSFER_ID.test(v);
+const isFileName = (v: unknown): v is string => isText(LIMITS.fsName)(v) && v.length > 0;
+const isFileSize = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const isChunkSize = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= MAX_CHUNK_SIZE;
+const isFileEndpoint = (r: Fields): boolean => isPort(r.port) && isString(r.spkiSha256) && SPKI_SHA256.test(r.spkiSha256);
+const isFileTicket = (r: Fields): boolean => isFileEndpoint(r) && isTransferId(r.transferId) && isString(r.token) && TRANSFER_TOKEN.test(r.token);
+const isStartedFile = (r: Fields): boolean => isFileTicket(r) && isFileName(r.name) && isFileSize(r.size) && isChunkSize(r.chunkSize);
+const isOfferRefusal = (r: Fields): boolean => isFileEndpoint(r) && r.refused === 'insufficient_space' && isFileSize(r.needed) && isFileSize(r.free);
+
+/** One check per file method the app calls. */
+const FILE_RESULTS: Record<FileMethod, (result: Fields) => boolean> = {
+  'file.offer': (r) => (r.refused === undefined ? isStartedFile(r) : isOfferRefusal(r)),
+  'file.pull': isStartedFile,
+  'file.token': isFileTicket,
+  'file.cancel': isFileEndpoint,
+};
+
+const FILE_EVENT_DATA: Record<FileEventName, (data: unknown) => boolean> = {
+  'file.offered': (d) => isFields(d) && isTransferId(d.offerId) && isFileName(d.name) && isFileSize(d.size),
+};
+
+function isFileEvent(name: string): name is FileEventName {
+  return Object.prototype.hasOwnProperty.call(FILE_EVENT_DATA, name);
+}
+
+/** Whether `method` is a file transfer method this app knows. */
+export function isFileMethod(method: string): method is FileMethod {
+  return Object.prototype.hasOwnProperty.call(FILE_RESULTS, method);
 }
 
 /**
@@ -440,6 +492,7 @@ const RESULTS: Record<Method, (result: Fields) => boolean> = {
 export function isMethodResult(method: string, result: unknown): boolean {
   if (!isFields(result)) return false;
   if (isEnvMethod(method)) return ENV_RESULTS[method](result);
+  if (isFileMethod(method)) return FILE_RESULTS[method](result);
   if (!Object.prototype.hasOwnProperty.call(RESULTS, method)) return false;
   return RESULTS[method as Method](result);
 }
@@ -466,6 +519,8 @@ export type SessionMessage =
   | { kind: 'event'; message: EventMessage }
   /** An env sets event (protocol "Env sets"), kept apart from the 0.3 events. */
   | { kind: 'env-event'; message: EnvEventMessage }
+  /** A file transfer event (protocol "File transfer"). */
+  | { kind: 'file-event'; message: FileEventMessage }
   /** An event this app does not know (a newer agent): safe to ignore. */
   | { kind: 'unknown-event' }
   | { kind: 'response'; message: Response }
@@ -479,6 +534,10 @@ function readEvent(fields: Fields): SessionMessage {
   if (isEnvEvent(event)) {
     if (!ENV_EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);
     return { kind: 'env-event', message: { event, data } as EnvEventMessage };
+  }
+  if (isFileEvent(event)) {
+    if (!FILE_EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);
+    return { kind: 'file-event', message: { event, data } as FileEventMessage };
   }
   if (!isKnownEvent(event)) return { kind: 'unknown-event' };
   if (!EVENT_DATA[event](data)) return malformed(`a "${event}" event with damaged data`);

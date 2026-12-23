@@ -14,6 +14,16 @@ export interface ActionFailure {
   permission?: MacPermission;
 }
 
+/** Which transfer an event is about, for the desktop's transfers panel. */
+export interface TransferLabel {
+  transferId: string;
+  deviceId: string;
+  /** upload: device to computer; download: computer to device. */
+  direction: 'upload' | 'download';
+  /** The sanitized file name. */
+  name: string;
+}
+
 /**
  * Structured events for a UI hosting the agent (the desktop app). The CLI ignores them and
  * keeps printing its log lines.
@@ -31,6 +41,34 @@ export type AgentEvent =
   | { type: 'device.revoked'; deviceId: string }
   | ({ type: 'action.started'; actionId: number; deviceName: string; at: number } & ActivitySummary)
   | { type: 'action.finished'; actionId: number; ok: true; durationMs: number; exitCode?: number }
-  | { type: 'action.finished'; actionId: number; ok: false; durationMs: number; failure: ActionFailure };
+  | { type: 'action.finished'; actionId: number; ok: false; durationMs: number; failure: ActionFailure }
+  /** At most about 4 a second per transfer, and once more when it ends. */
+  | ({ type: 'transfer.progress'; bytesDone: number; bytesTotal: number; bytesPerSecond: number } & TransferLabel)
+  /**
+   * A transfer is over. `savedPath` is where a finished upload was saved (in the receive folder).
+   * `expired`: never started within 10 minutes, or idle for a week.
+   */
+  | ({ type: 'transfer.ended'; outcome: 'done' | 'cancelled' | 'expired'; savedPath?: string } & TransferLabel)
+  /** The computer put a file up for a device (the window, the tray or `authdeck send`). */
+  | ({ type: 'transfer.offered' } & OfferLabel)
+  /**
+   * An offer is over. accepted: the device took it, and `transferId` names the download that
+   * follows. declined: the device said no. expired: not taken within 10 minutes. cancelled: on the
+   * computer, or the device was unpaired. changed: the file changed or moved before it was taken.
+   */
+  | ({ type: 'transfer.offerEnded'; outcome: OfferOutcome; transferId?: string } & OfferLabel);
+
+/** Which offer an event is about. */
+export interface OfferLabel {
+  offerId: string;
+  deviceId: string;
+  name: string;
+  size: number;
+}
+
+export type OfferOutcome = 'accepted' | 'declined' | 'expired' | 'cancelled' | 'changed';
 
 export type AgentEventListener = (event: AgentEvent) => void;
+
+/** The events file transfer sends (transfer/service.ts). */
+export type TransferEvent = Extract<AgentEvent, { type: `transfer.${string}` }>;

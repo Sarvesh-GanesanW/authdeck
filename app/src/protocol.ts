@@ -32,6 +32,16 @@ export const WS_PATH = '/authdeck/ws';
  *  Scanning it is what authenticates the computer, so the link key never comes from the network. */
 export const PAIR_URL_PREFIX = 'authdeck://pair';
 
+/**
+ * The computer deck: the app's web build running in a window of AuthDeck Agent (desktop), served
+ * from this scheme. Its pages send `Origin: authdeck-deck://app`; the agent accepts that origin as
+ * it accepts a localhost page. No browser page can send it, and a native program could send any
+ * Origin (or none) anyway, so it opens nothing new: the deck still pairs like any other device.
+ */
+export const COMPUTER_DECK_SCHEME = 'authdeck-deck';
+export const COMPUTER_DECK_HOST = 'app';
+export const COMPUTER_DECK_ORIGIN = `${COMPUTER_DECK_SCHEME}://${COMPUTER_DECK_HOST}`;
+
 export type Platform = 'macos' | 'windows' | 'linux';
 
 export interface AgentInfo {
@@ -365,8 +375,13 @@ export interface RunParams {
   label?: string;
 }
 
-/** What kind of screen the paired device has; the agent shows a matching icon. */
-export type DeviceForm = 'phone' | 'tablet';
+/**
+ * What kind of screen the paired device has; the agent shows a matching icon. 'computer' is the
+ * computer deck (0.5); agents before it drop a form they don't know, so the device just shows
+ * without one there.
+ */
+export type DeviceForm = 'phone' | 'tablet' | 'computer';
+export const DEVICE_FORMS: readonly DeviceForm[] = ['phone', 'tablet', 'computer'];
 
 /** Requests inside the encrypted channel. Pairing and sign-in happen in the handshake, not here. */
 export interface Methods {
@@ -506,7 +521,9 @@ export type ServerMessage = Response | EventMessage;
 
 /** The feature name in AgentInfo.features. */
 export const ENV_FEATURE = 'env-sets';
-export type AgentFeature = typeof ENV_FEATURE;
+/** File transfer (docs/file-transfer.md): the file.* methods and events at the end of this file. */
+export const FILE_TRANSFER_FEATURE = 'file-transfer';
+export type AgentFeature = typeof ENV_FEATURE | typeof FILE_TRANSFER_FEATURE;
 
 /** How long a computer's request waits for a member device to answer; then the CLI exits 75. */
 export const ENV_REQUEST_TTL_MS = 60 * 1000;
@@ -787,4 +804,74 @@ export type EnvEventName = keyof EnvEvents;
 export interface EnvEventMessage<E extends EnvEventName = EnvEventName> {
   event: E;
   data: EnvEvents[E];
+}
+
+// ---------------------------------------------------------------------------
+// File transfer (docs/file-transfer.md)
+//
+// An extension of protocol 2 like env sets: an agent that serves it lists FILE_TRANSFER_FEATURE,
+// and these messages stay out of Methods and Events. The link carries only control messages;
+// file bytes go over HTTPS to the agent's transfer port, pinned to `spkiSha256` and authorised by
+// a token bound to one device and one transfer. Every reply carries the current port and pin.
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_TRANSFER_PORT = 47475;
+/** Bytes per chunk when the device doesn't ask for a size; it may ask for 1–64 MiB. */
+export const DEFAULT_TRANSFER_CHUNK_SIZE = 16 * 1024 * 1024;
+
+/** Where the transfer port is and how to trust it. The host is the one the link uses. */
+export interface FileEndpoint {
+  port: number;
+  /** Lowercase hex SHA-256 of the transfer certificate's SubjectPublicKeyInfo (DER). */
+  spkiSha256: string;
+}
+
+/** What a device needs to move a transfer's bytes. The token is never logged on either side. */
+export interface FileTicket extends FileEndpoint {
+  /** 32 lowercase hex characters. */
+  transferId: string;
+  /** `ft1_` + base64url of 32 random bytes. Ends after 15 idle minutes, 24 hours, or the transfer. */
+  token: string;
+}
+
+/** A file.offer the computer has no room for: nothing was created. */
+export interface FileOfferRefusal extends FileEndpoint {
+  refused: 'insufficient_space';
+  /** The file's size plus the free space the agent always leaves. */
+  needed: number;
+  /** Free space, less what open transfers to this computer will still write. */
+  free: number;
+}
+
+export type FileOfferResult = (FileTicket & { name: string; size: number; chunkSize: number }) | FileOfferRefusal;
+
+/** Requests from a device to the agent, inside the encrypted channel. */
+export interface FileMethods {
+  /**
+   * Phone to computer: reserves room for the file and starts an upload. `name` is sanitized into
+   * one plain file name (the reply's `name`); the file is saved as it, or "name (1).ext" when taken.
+   * An upload never started ends after 10 minutes.
+   */
+  'file.offer': { params: { name: string; size: number; chunkSize?: number }; result: FileOfferResult };
+  /** Computer to phone: accepts a `file.offered` and starts its download. */
+  'file.pull': { params: { offerId: string; chunkSize?: number }; result: FileTicket & { name: string; size: number; chunkSize: number } };
+  /** A new token for one of this device's transfers (after a 401, or on resume). */
+  'file.token': { params: { transferId: string }; result: FileTicket };
+  /** Ends a transfer (its tokens, `.part` and record), or declines an offer. */
+  'file.cancel': { params: { transferId: string } | { offerId: string }; result: FileEndpoint };
+}
+
+export type FileMethod = keyof FileMethods;
+
+/** Events from the agent to one device. */
+export interface FileEvents {
+  /** The computer put a file up for this device (sent again on sign-in until pulled, declined, or 10 minutes pass). */
+  'file.offered': { offerId: string; name: string; size: number };
+}
+
+export type FileEventName = keyof FileEvents;
+
+export interface FileEventMessage<E extends FileEventName = FileEventName> {
+  event: E;
+  data: FileEvents[E];
 }

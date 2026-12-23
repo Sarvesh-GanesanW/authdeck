@@ -1,7 +1,8 @@
 /**
- * The one hook screens use for env sets (envContract.ts). On a phone or tablet it is the env
- * engine (./env); on web, where there is no secure storage, it is the sample sets the screens
- * were built against (screens/env/mock.ts), as useVault does for the vault.
+ * The one hook screens use for env sets (envContract.ts). On a phone or tablet, and in the
+ * computer deck, it is the env engine (./env); in a plain browser, where there is no secure
+ * storage, it is the sample sets the screens were built against (screens/env/mock.ts), as
+ * useVault does for the vault.
  */
 import { useEffect, useMemo } from 'react';
 

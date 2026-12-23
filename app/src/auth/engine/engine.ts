@@ -126,7 +126,11 @@ import {
   type Upload,
 } from './sync';
 import { OWN_LINES_READ_BACK, ownLineStatus, type OwnLineStatus } from './lostOwnLine';
-import { appLockChange, canAuthenticate, replaceNeedsScreenLock, unlockGate, unlockRoute } from './appLock';
+import { device as platformDevice } from '../../platform/device';
+import { announceVaultLocked } from '../vaultLocked';
+import { DECK_LOCKED } from '../../platform/computerDeck';
+import { StorageRefusal } from '../../platform/storageRefusal';
+import { appLockChange, canAuthenticate, type DeviceAuth, replaceNeedsScreenLock, unlockGate, unlockRoute } from './appLock';
 import { vaultFeatures } from '../../vault/features';
 import { readRemovals, unpairSentence, type UnpairOutcomes } from './unpair';
 import { pausedRefusal, trackWaiting, vaultWarnings } from './warnings';
@@ -157,6 +161,8 @@ function firstIndex<T>(items: readonly T[], matches: (item: T) => boolean): numb
 }
 
 function thisDeviceName(): string {
+  // In the computer deck, expo-device only knows the browser's guess ("Macintosh"); the bridge names the computer.
+  if (platformDevice.runtime === 'computer-deck') return platformDevice.identity.deviceName();
   return Device.deviceName ?? Device.modelName ?? 'This device';
 }
 
@@ -188,7 +194,8 @@ type FlowState =
   | { kind: 'plain' }
   | { kind: 'solo-phrase'; vaultId: string; change: PendingRestore | null; stored: boolean }
   | { kind: 'replace'; vaultId: string; newVaultId: string; lines: string[] | null; record: VaultReplacement | null };
-type RecoveryFlow = FlowState & { token: string };
+/** The phrase is kept with its flow so the screen can show it again after a lock and an unlock (recoveryPhrase). */
+type RecoveryFlow = FlowState & { token: string; phrase: string[] };
 /** Kinds a device may write while it can't open the current key: each builds a new key on the newest one it holds. */
 const READ_ONLY_KINDS: ReadonlySet<string> = new Set(['device.remove', 'key.rotate', 'recovery.set']);
 const READ_ONLY_REFUSED =
@@ -314,6 +321,8 @@ class VaultEngine {
   private lastBeacon: { key: string; at: number } | null = null;
   private lockAt: number | null = null;
   private lockTimer: ReturnType<typeof setTimeout> | null = null;
+  /** False while secure storage refused the kept heads (loadKeptHeads); no sync runs until they load. */
+  private keptHeadsLoaded = true;
   private backgroundedAt: number | null = null;
   private scans: MigrationBatch[] = [];
   /** Caught changes (caught.ts) re-applied or dismissed here, kept per vault. */
@@ -397,9 +406,7 @@ class VaultEngine {
         this.sealProofs = await loadSealProofs(vaultId);
         this.logs = await loadLogs(vaultId);
         this.state = this.replay(vaultId, this.logs);
-        this.heads = await loadRememberedHeads(vaultId);
-        this.highestEpoch = await loadHighestEpoch(vaultId);
-        this.ownHead = await loadOwnHead(vaultId);
+        await this.loadKeptHeads(vaultId);
         this.ownLineFolder = null;
         this.handledCaught = await loadHandledCaught(vaultId);
         this.phrasePending = (await loadPhraseChangeRef(vaultId)) !== null;
@@ -413,7 +420,30 @@ class VaultEngine {
     }
     if (this.prefs.vaultId && !this.prefs.appLock) await this.openSession().catch((err) => this.report(err));
     if (this.prefs.vaultId) await this.checkLockRoute();
+    await this.applyDeviceAppLock();
     this.syncSoon();
+  }
+
+  /**
+   * The rollback heads, key epoch and own head from secure storage. The computer deck's store
+   * refuses them while app lock is on and the deck is locked; they are read once an unlock lets
+   * it (openSession), and the vault doesn't sync before, so a check never runs without them.
+   */
+  private async loadKeptHeads(vaultId: string): Promise<void> {
+    try {
+      this.heads = await loadRememberedHeads(vaultId);
+      this.highestEpoch = await loadHighestEpoch(vaultId);
+      this.ownHead = await loadOwnHead(vaultId);
+      this.keptHeadsLoaded = true;
+    } catch (err) {
+      if (!(err instanceof StorageRefusal)) throw err;
+      this.keptHeadsLoaded = false;
+    }
+  }
+
+  /** Keeps the device's own gate (the computer deck's) in step with app lock; a phone has none. */
+  private async applyDeviceAppLock(): Promise<void> {
+    await platformDevice.owner.applyAppLock(this.prefs.vaultId !== null && this.prefs.appLock).catch((err: unknown) => this.report(err));
   }
 
   private deviceName(id: string): string | null {
@@ -578,7 +608,7 @@ class VaultEngine {
   async unlock(): Promise<void> {
     if (this.session) return this.touch();
     if (!this.prefs.vaultId) throw new Error('There is no vault on this device yet.');
-    const route = unlockRoute(this.prefs.appLock, await deviceAuth());
+    const route = unlockRoute(this.prefs.appLock, this.prefs.appLock ? await this.authOrSetUp() : await deviceAuth());
     this.setLockBlocked(route.kind === 'phrase' ? route.message : null);
     if (route.kind === 'phrase') throw new Error(route.message);
     if (route.kind === 'device') await confirmOwner(UNLOCK_PROMPT);
@@ -592,7 +622,8 @@ class VaultEngine {
    * with `reason`, which opens the vault, so the auto-lock time also covers the next change.
    */
   async requireUnlock(reason: string): Promise<void> {
-    const gate = unlockGate({ hasVault: this.prefs.vaultId !== null, appLock: this.prefs.appLock, open: this.session !== null, auth: await deviceAuth() });
+    const needsAuth = this.prefs.vaultId !== null && this.prefs.appLock && this.session === null;
+    const gate = unlockGate({ hasVault: this.prefs.vaultId !== null, appLock: this.prefs.appLock, open: this.session !== null, auth: needsAuth ? await this.authOrSetUp() : await deviceAuth() });
     if (gate.kind === 'refuse') throw new Error(gate.message);
     if (gate.kind === 'prompt') {
       await confirmOwner(reason);
@@ -633,7 +664,14 @@ class VaultEngine {
     this.setLockBlocked(route.kind === 'phrase' ? route.message : null);
   }
 
+  /** Locks the vault and closes every surface showing a secret (vaultLocked.ts). */
   lock(): void {
+    this.dropSession();
+    announceVaultLocked();
+  }
+
+  /** Locks without closing surfaces: for steps inside a flow that is still on screen. */
+  private dropSession(): void {
     const session = this.session;
     this.session = null;
     this.lockAt = null;
@@ -644,6 +682,10 @@ class VaultEngine {
       session.device.xSecret.fill(0);
       Object.values(session.vault.keys).forEach((key) => key.fill(0));
     }
+    // The computer deck's gate locks too, so its secrets are withheld again. A vault made or
+    // restored here turns the gate on only now: turned on while open, it would withhold the keys
+    // of the vault in use (no unlock passed in the main process yet).
+    void this.applyDeviceAppLock().then(() => platformDevice.owner.forgetUnlock().catch((err: unknown) => this.report(err)));
     this.publish();
   }
 
@@ -661,6 +703,10 @@ class VaultEngine {
   private async openSession(): Promise<void> {
     const vaultId = this.prefs.vaultId;
     if (!vaultId || !this.state) throw new Error('There is no vault on this device yet.');
+    if (!this.keptHeadsLoaded) {
+      await this.loadKeptHeads(vaultId);
+      if (!this.keptHeadsLoaded) throw new Error(DECK_LOCKED);
+    }
     const device = await loadDeviceKeys();
     if (!device) throw new Error("This device's keys are missing from secure storage. Restore the vault with your recovery phrase.");
     if (this.state.members[device.deviceId]?.removed) {
@@ -726,7 +772,8 @@ class VaultEngine {
 
   private async forgetVault(): Promise<void> {
     const vaultId = this.prefs.vaultId;
-    this.lock();
+    // Forgetting a copy is a step of restore and removal flows, whose sheets stay open.
+    this.dropSession();
     if (!vaultId) return;
     await Promise.all([forgetLogs(vaultId), forgetVaultSecrets(vaultId)]);
     // The restore and phrase-change records and kept attempt keys go with it (L1); the restore
@@ -744,7 +791,9 @@ class VaultEngine {
     this.rollbackWarning = null;
     this.folderRejections = [];
     this.resetSyncFindings();
+    this.keptHeadsLoaded = true;
     await this.setPrefs({ vaultId: null, deviceId: null, recoverySavedAt: null, location: null, folderPath: null });
+    await this.applyDeviceAppLock();
   }
 
   private resetSyncFindings(): void {
@@ -760,6 +809,16 @@ class VaultEngine {
     this.toldOnce = new Set();
     this.toldRemoved = false;
     this.rekeyFailed = new Set();
+  }
+
+  /**
+   * What the device can unlock with; where that is nothing and the app can set something up (the
+   * computer deck's passcode sheet), it offers to first. A phone's answer is unchanged.
+   */
+  private async authOrSetUp(): Promise<DeviceAuth> {
+    const auth = await deviceAuth();
+    if (canAuthenticate(auth)) return auth;
+    return (await platformDevice.owner.offerLockSetup()) ? deviceAuth() : auth;
   }
 
   /** Any use of the vault pushes the auto-lock back. */
@@ -789,10 +848,12 @@ class VaultEngine {
 
   async setAppLock(on: boolean): Promise<void> {
     if (on === this.prefs.appLock) return;
-    const change = appLockChange({ on, current: this.prefs.appLock, auth: await deviceAuth(), open: this.session !== null });
+    const change = appLockChange({ on, current: this.prefs.appLock, auth: on ? await this.authOrSetUp() : await deviceAuth(), open: this.session !== null });
     if (change.kind === 'nothing') return;
     if (change.kind === 'refuse') throw new Error(change.message);
     if (change.kind === 'prompt') await confirmOwner(on ? 'Turn on app lock' : 'Turn off app lock');
+    // The device's gate first: a vault that says "on" while the deck hands out secrets would mislead.
+    await platformDevice.owner.applyAppLock(on && this.prefs.vaultId !== null);
     await this.setPrefs({ appLock: on });
     if (!on) this.setLockBlocked(null);
   }
@@ -899,6 +960,8 @@ class VaultEngine {
 
   private async syncOnce(): Promise<void> {
     if (useLive.getState().status !== 'online') return;
+    // Locked on the computer deck before the kept heads could be read: no rollback check without them.
+    if (!this.keptHeadsLoaded) return;
     await this.resumeReplacement();
     const vaultId = this.prefs.vaultId;
     if (!vaultId) return;
@@ -1323,6 +1386,7 @@ class VaultEngine {
     await saveRememberedHeads(vaultId, folderHeads);
     if (this.ownHead) await saveOwnHead(vaultId, this.ownHead);
     await this.setPrefs({ vaultId, deviceId: device.deviceId, recoverySavedAt });
+    this.keptHeadsLoaded = true;
     this.session = { device, vault: openVault(this.state, device) };
     this.knownNames = this.session.vault.deviceNames;
     await saveEpochKeys(vaultId, this.session.vault.keys);
@@ -1347,14 +1411,21 @@ class VaultEngine {
     recoverySet.newKey.fill(0);
     await this.adopt(created.vaultId, device, { [device.deviceId]: [serializeEntry(created.entry), serializeEntry(recoverySet.entry)] }, {}, null);
     this.syncSoon();
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'plain' }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'plain' }, words) };
   }
 
   /** A new recovery flow; whatever an earlier one held in memory and never stored is dropped. */
-  private startFlow(flow: FlowState): string {
+  private startFlow(flow: FlowState, phrase: string[]): string {
     const token = toBase64Url(random(16));
-    this.flow = { token, ...flow };
+    this.flow = { token, phrase, ...flow };
     return token;
+  }
+
+  /** The words of the open flow `token` while the vault is open; null while it is locked. */
+  recoveryPhrase(token: string): string[] | null {
+    if (this.flow?.token !== token) throw new Error(STALE_FLOW);
+    return this.session ? [...this.flow.phrase] : null;
   }
 
   /** The phrase surface closed: its unchecked phrase change or new vault is dropped (stored ones go on). */
@@ -1536,7 +1607,8 @@ class VaultEngine {
       },
     ]);
     await this.setPrefs({ recoverySavedAt: null });
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'plain' }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'plain' }, words) };
   }
 
   /** Signs a solo vault's new phrase with the current one, on a fresh read of the folder; nothing is stored or sent yet. */
@@ -1561,7 +1633,8 @@ class VaultEngine {
     // Held in memory only: if the flow closes before the words are checked, nothing was stored or
     // sent and the old phrase stays. The old phrase works until the change applies, so the saved date stays.
     const change: PendingRestore = { recoveryId: recovery.deviceId, deviceId: this.prefs.deviceId!, seq: entry.seq, lines: [serializeEntry(entry)], superseded: false };
-    return { phrase: phrase.split(' '), flow: this.startFlow({ kind: 'solo-phrase', vaultId, change, stored: false }) };
+    const words = phrase.split(' ');
+    return { phrase: words, flow: this.startFlow({ kind: 'solo-phrase', vaultId, change, stored: false }, words) };
   }
 
   /**
@@ -1590,7 +1663,7 @@ class VaultEngine {
       time: now(),
       replay: (id, logs) => replayVault(id, logs, { cache: this.verified }),
     });
-    return { phrase: built.phrase, flow: this.startFlow({ kind: 'replace', vaultId: this.prefs.vaultId!, newVaultId: built.vaultId, lines: built.lines, record: null }) };
+    return { phrase: built.phrase, flow: this.startFlow({ kind: 'replace', vaultId: this.prefs.vaultId!, newVaultId: built.vaultId, lines: built.lines, record: null }, built.phrase) };
   }
 
   /**
@@ -2274,6 +2347,7 @@ export const engineActions: VaultActions = {
   newRecoveryPhrase: (current) => engine.newRecoveryPhrase(current),
   replaceVaultWithoutPhrase: () => engine.replaceVaultWithoutPhrase(),
   endRecoveryFlow: (flow) => engine.endRecoveryFlow(flow),
+  recoveryPhrase: (flow) => engine.recoveryPhrase(flow),
   unlock: () => engine.unlock(),
   unlockWithPhrase: (words) => engine.unlockWithPhrase(words),
   requireUnlock: (reason) => engine.requireUnlock(reason),

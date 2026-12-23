@@ -1,6 +1,7 @@
 /** `authdeck env …` arguments, and the help text bad usage points to. */
 import { ENV_NAME_PATTERN, ENV_SET_NAME_PATTERN } from '../envcore/types';
-import { usage } from './failure';
+import { SEND_MAX_FILES } from '../envSocketContract';
+import { EnvCliFailure, usage } from './failure';
 
 export const DEFAULT_ENV_FILE = '.env';
 
@@ -15,7 +16,10 @@ export type EnvCliCommand =
   /** allow: names that change how programs start, injected anyway for this run. */
   | { kind: 'run'; set: string | null; allow: string[]; command: string[] }
   /** Git's merge driver: %O %A %B. The result goes into `ours`. */
-  | { kind: 'merge'; base: string; ours: string; theirs: string };
+  | { kind: 'merge'; base: string; ours: string; theirs: string }
+  /** `authdeck send`: files to a phone or tablet; device null lets the agent pick the only one. */
+  | { kind: 'send'; paths: string[]; device: string | null }
+  | { kind: 'send-help' };
 
 export const ENV_HELP = `authdeck env: your project's .env, encrypted in its git repo. Your phone approves each use.
 
@@ -47,7 +51,28 @@ Exit codes
   73 pull: the file is already there     75 no member device answered
   77 denied on the phone                 130 stopped with Ctrl-C
 
-Git runs "authdeck env merge %O %A %B" itself to merge set files; init sets that up.`;
+Git runs "authdeck env merge %O %A %B" itself to merge set files; init sets that up.
+To send files to your phone, see authdeck send --help.`;
+
+export const SEND_HELP = `authdeck send: files from this computer to your phone or tablet, over your own network.
+
+Usage
+  authdeck send <file>... [--device <name>]
+      Offer each <file> to a paired phone or tablet through AuthDeck Agent, then show
+      progress until it has arrived, or the device declines it. A device that is offline
+      gets the offer when it next connects, for 10 minutes.
+      Without --device, the one phone or tablet that can receive is used; with several,
+      they are listed and nothing is sent.
+  authdeck send --help
+
+  --device <name>  The device's name as AuthDeck Agent lists it, in any case.
+  --               Ends the options: every word after it is a file.
+
+Exit codes
+  0 every file arrived                 64 bad usage, or several devices and no --device
+  66 a file is missing or a folder     69 AuthDeck Agent not running, or no device can receive
+  75 not taken in time, or cancelled   77 declined on the device
+  70 something else failed            130 stopped with Ctrl-C (files not yet taken are withdrawn)`;
 
 interface Flags {
   values: Record<string, string>;
@@ -71,10 +96,11 @@ const VERSION_FLAGS = new Set(['--version', '-v']);
 
 export function parseEnvArgs(argv: readonly string[]): EnvCliCommand {
   const [group, command, ...rest] = argv;
-  if (group === undefined) throw usage('Name a command: authdeck env init, ls, push, pull or run.');
+  if (group === undefined) throw usage('Name a command: authdeck env init, ls, push, pull or run, or authdeck send.');
   if (HELP_FLAGS.has(group)) return { kind: 'help' };
   if (VERSION_FLAGS.has(group)) return { kind: 'version' };
-  if (group !== 'env') throw usage(`Unknown command "${group}". Commands start with authdeck env.`);
+  if (group === 'send') return parseSend(argv.slice(1));
+  if (group !== 'env') throw usage(`Unknown command "${group}". Commands start with authdeck env or authdeck send.`);
   if (command === undefined) throw usage('Name a command: authdeck env init, ls, push, pull or run.');
   if (HELP_FLAGS.has(command)) return { kind: 'help' };
   if (VERSION_FLAGS.has(command)) return { kind: 'version' };
@@ -105,6 +131,35 @@ export function parseEnvArgs(argv: readonly string[]): EnvCliCommand {
     default:
       throw usage(`Unknown command "authdeck env ${command}".`);
   }
+}
+
+/** `authdeck send <file>... [--device <name>]`; after `--`, every word is a file. */
+function parseSend(args: readonly string[]): EnvCliCommand {
+  const paths: string[] = [];
+  let device: string | null = null;
+  let optionsEnded = false;
+  const sendUsage = (detail: string) => new EnvCliFailure({ code: 'usage', detail, help: 'send' });
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (optionsEnded || arg === '-' || !arg.startsWith('-')) {
+      paths.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      optionsEnded = true;
+      continue;
+    }
+    if (HELP_FLAGS.has(arg)) return { kind: 'send-help' };
+    const [flag, inline] = splitInline(arg);
+    if (flag !== '--device') throw sendUsage(`authdeck send has no option ${flag}.`);
+    const value = inline ?? args[++i];
+    if (value === undefined || value.trim() === '') throw sendUsage('--device needs a device name.');
+    if (device !== null) throw sendUsage('Name one device with --device.');
+    device = value;
+  }
+  if (paths.length === 0) throw sendUsage('Name the files to send: authdeck send photo.jpg notes.pdf');
+  if (paths.length > SEND_MAX_FILES) throw sendUsage(`Send at most ${SEND_MAX_FILES} files at a time.`);
+  return { kind: 'send', paths, device };
 }
 
 /** run's own options come before the command; `--`, or the first word that isn't one, starts it. */

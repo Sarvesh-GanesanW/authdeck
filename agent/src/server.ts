@@ -10,6 +10,7 @@ import type { PairedDevice } from './config';
 import type { ActionFailure, AgentEventListener } from './events';
 import type { EnvLinkHandler } from './env/envAgent';
 import type { EnvPeer } from './env/peers';
+import type { FileLinkHandler } from './transfer/service';
 import { AgentError, badRequest, rateLimited, toProtocolError } from './errors';
 import { sendableApps, sendableFocus, sendableForks, sendableListing } from './resultLimits';
 import type { FocusTracker } from './focus';
@@ -23,6 +24,7 @@ import { linkFingerprint, type LinkKeyPair } from './link/keys';
 import { MAX_NOISE_MESSAGE } from './link/noise';
 import { printableName, type Pairing } from './pairing';
 import {
+  COMPUTER_DECK_ORIGIN,
   HELLO_PATH,
   PROTOCOL_VERSION,
   WS_PATH,
@@ -34,8 +36,10 @@ import {
   type EventMessage,
   type EventName,
   type Events,
+  type FileEventMessage,
   type HelloResponse,
   type Method,
+  type DeviceForm,
   type Platform,
   type ProtocolError,
   type Response,
@@ -159,6 +163,8 @@ export interface ServerDeps {
    * ENV_FEATURE only when it passes one.
    */
   env?: EnvLinkHandler;
+  /** File transfer. Without it file.* methods are unknown; agent.ts lists FILE_TRANSFER_FEATURE only when it passes one. */
+  files?: FileLinkHandler;
   random?: RandomBytes;
 }
 
@@ -269,6 +275,23 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
+/**
+ * A page that may reach the agent: the web build on localhost while developing, or the computer
+ * deck inside AuthDeck Agent (COMPUTER_DECK_ORIGIN). Either still has to pair like any device.
+ */
+export function isAllowedPageOrigin(origin: string): boolean {
+  return origin === COMPUTER_DECK_ORIGIN || isLoopbackOrigin(origin);
+}
+
+/**
+ * A socket peer on this computer: 127.0.0.0/8, ::1, or 127.x mapped into IPv6. Takes the socket's
+ * own remote address, never a header.
+ */
+export function isLoopbackAddress(address: string): boolean {
+  const v4 = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address;
+  return address === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4);
+}
+
 /** PIN runs one address left without a guess, and the pause they earned. */
 interface AbandonedRuns {
   at: number[];
@@ -307,11 +330,20 @@ export class AgentServer {
       log: (line) => deps.log(logSafe(line)),
       // An unpaired device's grants end however the unpairing was noticed.
       emit: (event) => {
-        if (event.type === 'device.revoked') this.guarded('ending an unpaired device\'s grants', () => {}, () => deps.env?.deviceUnpaired(event.deviceId));
+        if (event.type === 'device.revoked') {
+          this.guarded('ending an unpaired device\'s grants', () => {}, () => deps.env?.deviceUnpaired(event.deviceId));
+          this.guarded('ending an unpaired device\'s transfers', () => {}, () => deps.files?.deviceUnpaired(event.deviceId));
+        }
         deps.emit(event);
       },
     };
     deps.env?.bind({ peers: () => [...this.sessions].filter((s) => !s.dead && s.envPeer !== null).map((s) => s.envPeer!) });
+    deps.files?.bind({
+      sendTo: (deviceId, message) => {
+        for (const session of this.sessions) if (session.deviceId === deviceId) this.sendEvent(session, message);
+      },
+      connected: () => this.connectedDeviceIds(),
+    });
     this.random = deps.random ?? nodeRandom;
     this.now = deps.now ?? Date.now;
     this.joins = new JoinRelay({
@@ -405,7 +437,7 @@ export class AgentServer {
   }
 
   /** Events go only to a device still paired with its key, even if no one told this process it was unpaired. */
-  private sendEvent(session: Session, message: EventMessage | EnvEventMessage): void {
+  private sendEvent(session: Session, message: EventMessage | EnvEventMessage | FileEventMessage): void {
     this.guarded('sending an event', () => this.cutOff(session), () => {
       if (session.dead) return;
       if (!this.pairedOrCutOff(session)) return;
@@ -439,11 +471,11 @@ export class AgentServer {
       res.writeHead(404, { ...close, 'Content-Type': 'text/plain' }).end('Not found');
       return;
     }
-    // The native app reads this without CORS; only the web build on localhost gets CORS headers,
-    // so a page from any other site can't read the computer's name and key.
+    // The native app reads this without CORS; only the web build on localhost and the computer
+    // deck get CORS headers, so a page from any other site can't read the computer's name and key.
     const origin = req.headers.origin;
     const cors: Record<string, string> =
-      origin !== undefined && isLoopbackOrigin(origin)
+      origin !== undefined && isAllowedPageOrigin(origin)
         ? {
             'Access-Control-Allow-Origin': origin,
             'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -522,10 +554,11 @@ export class AgentServer {
       this.refuseHttp(socket, '404 Not Found');
       return;
     }
-    // Native apps send no Origin; the web build in development runs on localhost. A page from
-    // any other site, open in a browser on this network, may not reach the link at all.
+    // Native apps send no Origin; the web build in development runs on localhost, and the computer
+    // deck on its own scheme. A page from any other site, open in a browser on this network, may
+    // not reach the link at all.
     const origin = req.headers.origin;
-    if (origin !== undefined && !isLoopbackOrigin(origin)) {
+    if (origin !== undefined && !isAllowedPageOrigin(origin)) {
       this.refuseHttp(socket, '403 Forbidden');
       return;
     }
@@ -605,10 +638,15 @@ export class AgentServer {
       session: (linkKey) =>
         asRefusal(() => {
           const device = pairing.session(linkKey);
+          this.refuseDeckFromNetwork(session, device.form, 'sign-in');
           this.keyProven(session, toBase64Url(linkKey));
           return device;
         }),
-      pairWithSecret: (linkKey, request, secret) => asRefusal(() => pairing.pairWithSecret(linkKey, request, secret)),
+      pairWithSecret: (linkKey, request, secret) =>
+        asRefusal(() => {
+          this.refuseDeckFromNetwork(session, request.form, 'pairing');
+          return pairing.pairWithSecret(linkKey, request, secret);
+        }),
       beginPin: () =>
         asRefusal(() => {
           this.checkPinPause(session.address);
@@ -619,7 +657,11 @@ export class AgentServer {
           );
           return pin;
         }),
-      pairWithPin: (linkKey, request) => asRefusal(() => pairing.pairWithPin(linkKey, request)),
+      pairWithPin: (linkKey, request) =>
+        asRefusal(() => {
+          this.refuseDeckFromNetwork(session, request.form, 'pairing');
+          return pairing.pairWithPin(linkKey, request);
+        }),
       endPin: (end) => {
         this.clearPinGuessTimer(session);
         if (end === 'wrong-pin') log(`[${timestamp()}] a device tried a wrong PIN`);
@@ -632,6 +674,16 @@ export class AgentServer {
         }
       },
     };
+  }
+
+  /**
+   * A device paired (or pairing) as the computer deck signs in from loopback only: its key sits on
+   * this computer, and a copy of it must not work from the network. Phones and tablets pass.
+   */
+  private refuseDeckFromNetwork(session: Session, form: DeviceForm | undefined, attempt: 'sign-in' | 'pairing'): void {
+    if (form !== 'computer' || isLoopbackAddress(session.address)) return;
+    this.deps.log(`[${timestamp()}] refused a computer deck ${attempt} from ${printableName(session.address)}: the deck connects from this computer only`);
+    throw new AgentError('unauthorized', 'The computer deck can only connect from the computer it runs on.', 'Open the deck from AuthDeck Agent on this computer.');
   }
 
   private checkPinPause(address: string): void {
@@ -728,7 +780,7 @@ export class AgentServer {
   }
 
   /** Encrypts and sends; nothing is ever sent in the clear once a device is in. */
-  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage): void {
+  private send(session: Session, message: Response | EventMessage | EnvResponse | EnvEventMessage | FileEventMessage): void {
     if (!session.channel || session.socket.readyState !== session.socket.OPEN) return;
     for (const frame of session.channel.seal(JSON.stringify(message))) session.socket.send(frame);
   }
@@ -988,6 +1040,7 @@ export class AgentServer {
         return this.joins.cancel(session.deviceId!, params);
       default:
         if (this.deps.env && session.envPeer && String(method).startsWith('env.')) return this.deps.env.handleLink(session.envPeer, method, params);
+        if (this.deps.files && String(method).startsWith('file.')) return this.deps.files.handleLink(session.deviceId!, method, params);
         throw badRequest(`"${String(method)}" is not a method this agent knows. Update the AuthDeck agent on the computer.`);
     }
   }
@@ -1079,6 +1132,7 @@ export class AgentServer {
     setImmediate(() =>
       this.guarded('reading the focused window', () => {}, () => {
         if (session.dead) return;
+        this.guarded('sending waiting file offers', () => {}, () => this.deps.files?.deviceSignedIn(deviceId));
         // The same rule as every other event: only to a device still paired, and a focus lookup that
         // fails is just not sent.
         this.deps.focus.current().then(
@@ -1113,7 +1167,7 @@ export class AgentServer {
     const title = keyLabel(params.label) ?? activity.title;
     this.deps.emit({ type: 'action.started', actionId, deviceName: device, at: started, ...activity, title });
     try {
-      const result = await this.deps.runner.run(params);
+      const result = await this.deps.runner.run(params, { deviceForm: session.device?.form });
       const durationMs = Date.now() - started;
       this.deps.log(`[${timestamp()}] ${device}  ${summary}  ok  ${durationMs} ms`);
       this.deps.emit({ type: 'action.finished', actionId, ok: true, durationMs, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}) });

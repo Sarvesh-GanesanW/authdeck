@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC, type DesktopApi, type ViewState } from '../shared/state';
 
 const api: DesktopApi = {
@@ -17,6 +17,17 @@ const api: DesktopApi = {
   endGrant: (grantId) => ipcRenderer.send(IPC.endGrant, grantId),
   endAllGrants: () => ipcRenderer.send(IPC.endAllGrants),
   chooseCliPath: (anchor) => ipcRenderer.send(IPC.chooseCliPath, anchor),
+  openDeck: () => ipcRenderer.send(IPC.openDeck),
+  resetDeck: () => ipcRenderer.send(IPC.resetDeck),
+  sendDroppedFiles: (files) => {
+    // Something dragged from a web page has no path on disk; it is left out. Folders are refused by the agent.
+    const paths = files.map((file) => webUtils.getPathForFile(file)).filter((file) => file !== '');
+    if (paths.length > 0) ipcRenderer.send(IPC.sendFiles, paths);
+  },
+  pickFilesToSend: () => ipcRenderer.send(IPC.pickFilesToSend),
+  cancelTransfer: (rowId) => ipcRenderer.send(IPC.cancelTransfer, rowId),
+  showReceivedFile: (rowId) => ipcRenderer.send(IPC.showReceivedFile, rowId),
+  openSettings: (anchor) => ipcRenderer.send(IPC.openSettings, anchor),
 };
 
 contextBridge.exposeInMainWorld('authdeck', api);

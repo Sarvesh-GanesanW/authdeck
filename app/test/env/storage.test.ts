@@ -33,8 +33,7 @@ function allFiles(dir: string): string[] {
 
 /** An engine over the device store, with a set made on it. */
 async function madeOnDevice(folder: string) {
-  const { Directory, Paths } = await import('expo-file-system');
-  const store = new DeviceEnvStore(() => new Directory(Paths.document, folder));
+  const store = new DeviceEnvStore(folder);
   const r = await fakes.rig({ store: store as never });
   const setId = await fakes.createdSet(r, [{ name: 'API_KEY', value: SECRET }]);
   return { r, store, setId };
@@ -74,7 +73,7 @@ describe('env storage on the device', () => {
     const newBody = JSON.stringify(body);
     const check = createHash('sha256').update(`${stored.gen}\n${newBody}`).digest('base64url');
     fs.writeFileSync(slot, JSON.stringify({ gen: stored.gen, body: newBody, check }));
-    const fresh = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+    const fresh = new DeviceEnvStore((store as unknown as { root: string }).root);
     const loaded = await fresh.loadSets();
     assert.deepEqual(loaded.sets, []);
     assert.equal(loaded.damaged.length, 1);
@@ -90,7 +89,7 @@ describe('env storage on the device', () => {
     const { generateDeviceKeys } = await import('../../src/vault/crypto');
     const stranger = generateDeviceKeys(r.random);
     const forged = fakes.externalSet(stranger, r.random, { setId, members: [r.device] });
-    const fresh = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+    const fresh = new DeviceEnvStore((store as unknown as { root: string }).root);
     const again = await fakes.rig({ store: fresh as never, device: r.device, computer: null });
     again.agent.put(setId, 'acme-api', forged.text);
     await again.engine.computerChanged(fakes.COMPUTER);
@@ -106,7 +105,7 @@ describe('env storage on the device', () => {
     const { r, store, setId } = await madeOnDevice('env-torn');
     fileSystem.faults.tearNext(new RegExp(`^${setId}\\.`), 10);
     await assert.rejects(r.engine.saveVariable(setId, { name: 'X', value: '1' }));
-    const fresh = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+    const fresh = new DeviceEnvStore((store as unknown as { root: string }).root);
     const loaded = await fresh.loadSets();
     assert.deepEqual(loaded.damaged, []);
     const again = await fakes.rig({ store: fresh as never, device: r.device, computer: null });
@@ -143,7 +142,7 @@ describe('env storage on the device', () => {
       assert.ok(slotB.body.includes('UNCOMMITTED'), 'slot b holds the uncommitted new copy');
 
       // Restart: loadSets() keeps committed slot a (gen 0), ignoring uncommitted slot b (gen 1).
-      const restarted = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const restarted = new DeviceEnvStore((store as unknown as { root: string }).root);
       const loaded = await restarted.loadSets();
       assert.deepEqual(loaded.damaged, []);
       assert.equal(loaded.sets.length, 1);
@@ -157,7 +156,7 @@ describe('env storage on the device', () => {
       assert.equal((JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number }).gen, 2, 'retry after restart writes slot b with higher gen');
 
       // A second restart still loads committed slot a cleanly (no data loss!).
-      const restartedAgain = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const restartedAgain = new DeviceEnvStore((store as unknown as { root: string }).root);
       const afterSecondCrash = await restartedAgain.loadSets();
       assert.deepEqual(afterSecondCrash.damaged, []);
       assert.equal(afterSecondCrash.sets.length, 1);
@@ -167,7 +166,7 @@ describe('env storage on the device', () => {
       assert.equal(fs.readFileSync(slotAPath, 'utf8'), committedSlotABytes);
       assert.equal((JSON.parse(fs.readFileSync(slotBPath, 'utf8')) as { gen: number }).gen, 3);
 
-      const finalStore = new DeviceEnvStore((store as unknown as { root: () => never }).root);
+      const finalStore = new DeviceEnvStore((store as unknown as { root: string }).root);
       const finalLoaded = await finalStore.loadSets();
       assert.deepEqual(finalLoaded.damaged, []);
       assert.equal(finalLoaded.sets[0]!.syncedAt, 123_456);
@@ -209,23 +208,22 @@ describe('env storage on the device', () => {
 
 describe('join pins on the device', () => {
   it('a pin edited on disk fails its anchor and is dropped: the set stays outside until the person asks again', async () => {
-    const { Directory, Paths } = await import('expo-file-system');
     const asyncStorage = (await import('@react-native-async-storage/async-storage')).default;
     const maya = await fakes.rig({ seed: 'pin-owner' });
     const setId = await fakes.createdSet(maya, [{ name: 'API_KEY', value: SECRET }]);
-    const store = new DeviceEnvStore(() => new Directory(Paths.document, 'env-pin'));
+    const store = new DeviceEnvStore('env-pin');
     const chen = await fakes.rig({ seed: 'pin-teammate', store: store as never });
     chen.agent.put(setId, 'acme-api', maya.agent.sets.get(setId)!.text);
     await chen.engine.sync();
     fakes.ask(chen, fakes.joinKeysRequest(chen.agent, 'jk-pin', setId));
     await chen.engine.answer('jk-pin', 'approve');
-    assert.equal((await new DeviceEnvStore(() => new Directory(Paths.document, 'env-pin')).loadPrefs()).ownRequests.length, 1, 'an untouched pin loads');
+    assert.equal((await new DeviceEnvStore('env-pin').loadPrefs()).ownRequests.length, 1, 'an untouched pin loads');
 
     // Someone with the app's files swaps the pin for one of their own set's head.
     const raw = JSON.parse((await asyncStorage.getItem('authdeck-env-prefs-v1'))!) as { ownRequests: { pin: { head: { headerHash: string } } }[] };
     raw.ownRequests[0]!.pin.head.headerHash = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
     await asyncStorage.setItem('authdeck-env-prefs-v1', JSON.stringify(raw));
-    const loaded = await new DeviceEnvStore(() => new Directory(Paths.document, 'env-pin')).loadPrefs();
+    const loaded = await new DeviceEnvStore('env-pin').loadPrefs();
     assert.deepEqual(loaded.ownRequests, []);
 
     // The owner's file that now lists this device is not taken without the pin.
@@ -239,7 +237,7 @@ describe('join pins on the device', () => {
       time: 7,
       member: { edPublic: chen.device.edPublic, xPublic: chen.device.xPublic, label: 'Chen Wei · Pixel 8', form: 'phone' },
     });
-    const fresh = new DeviceEnvStore(() => new Directory(Paths.document, 'env-pin'));
+    const fresh = new DeviceEnvStore('env-pin');
     const again = await fakes.rig({ store: fresh as never, device: chen.device, computer: null });
     again.agent.put(setId, 'acme-api', writeEnvFile(withChen));
     await again.engine.computerChanged(fakes.COMPUTER);
@@ -250,14 +248,13 @@ describe('join pins on the device', () => {
 describe('withdrawing a request to join', () => {
   /** Maya's set, Chen's request for it approved and the owner's words confirmed, its file on the computer. */
   async function chenAsked(folder: string) {
-    const { Directory, Paths } = await import('expo-file-system');
     // Prefs and the env identity live under app-wide keys: each teammate phone starts from none.
     const asyncStorage = (await import('@react-native-async-storage/async-storage')).default;
     await asyncStorage.removeItem('authdeck-env-prefs-v1');
     secureStore.__secure.clear();
     const maya = await fakes.rig({ seed: `withdraw-owner-${folder}` });
     const setId = await fakes.createdSet(maya, [{ name: 'API_KEY', value: SECRET }]);
-    const store = new DeviceEnvStore(() => new Directory(Paths.document, folder));
+    const store = new DeviceEnvStore(folder);
     const chen = await fakes.rig({ seed: `withdraw-teammate-${folder}`, store: store as never });
     chen.agent.put(setId, 'acme-api', maya.agent.sets.get(setId)!.text);
     await chen.engine.sync();

@@ -4,6 +4,7 @@ import { View } from 'react-native';
 
 import type { NewAccount } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
+import { deckBridge } from '../../platform/device';
 import { haptics } from '../../lib/haptics';
 import { Field, LinkButton, PrimaryButton } from '../../ui/controls';
 import { Well } from '../../ui/Panel';
@@ -85,7 +86,9 @@ export function useScanStep({
     <>
       <QrScanner onCode={onCode} onTypeKey={onTypeKey} label="Camera view for the two-factor QR code" />
       <Text variant="caption" tone="dim">
-        Point the camera at the QR code on the site's two-factor setup page.
+        {deckBridge
+          ? "On the site's two-factor setup page, find the setup link or key under the QR code, copy it and paste it here."
+          : "Point the camera at the QR code on the site's two-factor setup page."}
       </Text>
       <Problems problems={problems} />
     </>

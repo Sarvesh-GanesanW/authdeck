@@ -3,7 +3,7 @@
     "name": "AuthDeck",
     "slug": "authdeck",
     "scheme": "authdeck",
-    "version": "0.4.2",
+    "version": "0.5.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "dev.authdeck.app",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "icon": {
         "light": "./assets/icon.png",
         "dark": "./assets/icon-dark.png",
@@ -28,6 +28,9 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "BGTaskSchedulerPermittedIdentifiers": ["dev.authdeck.app.transfer.*"],
         "UISupportedInterfaceOrientations~ipad": [
           "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationPortraitUpsideDown",
@@ -54,7 +57,7 @@
     },
     "android": {
       "package": "dev.authdeck.app",
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": {
         "backgroundColor": "#22262E",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -72,8 +75,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.WAKE_LOCK"
+        "android.permission.RECORD_AUDIO"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -113,6 +115,14 @@
           "cameraPermission": "AuthDeck uses the camera only to scan QR codes: the pairing code shown by AuthDeck Agent on your computer, and the 2FA setup codes sites show.",
           "microphonePermission": "AuthDeck never records audio. The camera is used only to scan QR codes.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AuthDeck opens your photos and videos only when you pick some to send to your computer.",
+          "cameraPermission": "AuthDeck uses the camera only to scan QR codes: the pairing code shown by AuthDeck Agent on your computer, and the 2FA setup codes sites show.",
+          "microphonePermission": "AuthDeck never records audio. The camera is used only to scan QR codes."
         }
       ],
       [

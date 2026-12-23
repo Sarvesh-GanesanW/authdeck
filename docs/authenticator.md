@@ -1,7 +1,8 @@
 # The authenticator
 
 AuthDeck keeps your two-factor codes on your phone or tablet and types them into your computer
-when you tap a key. This page explains how the vault works and what it protects against. It is
+when you tap a key. With no phone, the computer deck can hold them instead (see "On the computer
+deck"). This page explains how the vault works and what it protects against. It is
 the design the code follows; if the two ever disagree, the code is wrong.
 
 ## What you get
@@ -18,6 +19,8 @@ the design the code follows; if the two ever disagree, the code is wrong.
   if the phone is lost.
 - App lock with Face ID, fingerprint or your device passcode. It never locks you out: if the
   device loses its screen lock, the recovery phrase opens the vault instead.
+- Coming in 0.5: the computer deck can be the one device, for people with no phone. It is safer
+  on a phone; see "On the computer deck".
 - Coming in 0.4: the same vault on several devices (a new device joins when one you already
   trust approves it, after you check that both show the same code, names and key words), and
   team vaults, a shared folder that several people's devices can read, with a signed history of
@@ -68,6 +71,9 @@ append check (`planAppend`):
   stays behind one switch, `MULTI_DEVICE_VAULTS` (`vault/features.ts`), off in 0.3.0; the app
   hides adding, approving and joining devices, the device list, roles and team folders behind the
   same switch.
+- **The computer deck counts as a device.** Making a vault in the deck, or restoring one there
+  with the phrase, follows the same rules: restoring in the deck removes the phone, and restoring
+  on a phone later removes the deck. The deck says so before it sends the restore.
 - Settings > Authenticator says where the backup lives ("Backed up, encrypted, on <computer>")
   and when this phone last synced it.
 
@@ -933,6 +939,54 @@ to a few requests a minute.
   label the device sends, such as "Typed a code for GitHub", with the detail "Hidden". The digits,
   and even their count, never reach a log, an event or an error message.
 
+## On the computer deck
+
+The computer deck ([computer-deck.md](computer-deck.md)) runs the same app code as a phone, with
+these differences:
+
+- **Where the keys are.** The device's private keys and the rest of what a phone keeps in secure
+  storage are sealed with Electron's `safeStorage` into one file, `<AUTHDECK_HOME>/deck/secrets.bin`:
+  the Keychain on macOS, Windows' data protection (DPAPI) on Windows, and GNOME Keyring (or another
+  Secret Service keyring) or KWallet on Linux. They are readable by anyone signed in as you, and on
+  Windows and Linux by any program running as you, without a prompt. A phone's
+  `WHEN_UNLOCKED_THIS_DEVICE_ONLY` items have no counterpart.
+- **No keyring, no vault.** On Linux without one of those keyrings, the deck refuses to make or
+  restore a vault: "This computer has no keyring for AuthDeck to keep keys in. Install and unlock
+  GNOME Keyring or KWallet, then try again." Env sets are refused the same way.
+- **Its copy of the vault** is in `<AUTHDECK_HOME>/deck/files/` (folder 0700, files 0600), with the
+  same two-slot manifest as on a phone. Writes there are fsynced.
+- **App lock** is Touch ID on a Mac that has it, otherwise a passcode for the deck (6 to 128
+  characters, scrypt, a pause after 5 wrong tries that quitting AuthDeck Agent doesn't end). Windows
+  Hello is not offered yet. App lock stops someone using the deck window; it is not a barrier
+  against someone with full use of your unlocked account, who can reach the stored keys directly,
+  and restoring an older copy of the deck's secrets file brings back its older passcode state. Unlike a phone's, the gate is in AuthDeck Agent's main process: while the deck is
+  locked, it hands the deck no secret but the link key. The unlock ends when the computer sleeps,
+  and on macOS and Windows when the screen locks. The vault locks itself after 5 minutes without
+  use in the deck, after 1 minute while the deck window is hidden or minimized, and at once when
+  the computer locks or sleeps; locking it ends the main process's unlock too. Locking the vault
+  also hides every secret on screen, on the deck and on a phone. A new recovery phrase being shown
+  or checked is covered, not closed: the sheet says "The vault locked. Unlock to see your recovery
+  phrase again." with an **Unlock** button, and after unlocking the same words and step come
+  back, so leaving the app to save the phrase doesn't lose it. The words are kept with the
+  engine's recovery flow and handed out only while the vault is open; closing the covered sheet
+  ends the flow. Sheets with typed phrase words, a setup key being entered, or env set values
+  close.
+- **Secure sheets.** While a `SecureSheet` is open, the deck window is hidden from screenshots and
+  screen sharing (`setContentProtection`) on macOS and Windows; on macOS that may not stop every
+  capture tool. Linux has no such control, so there the deck draws secure sheets as a browser
+  does and never says screenshots are blocked. Where the main process answers that it couldn't
+  protect the window, the sheet asks before it shows its secret ("Show anyway").
+- **Typing a code** goes through the same "type text" action with `secret: true`. The agent first
+  brings back the app you were in. On Wayland it can't, so the deck copies the code to the
+  clipboard instead (`clipboard.writeSecret` in the main process) and says "Copied. Paste it into
+  the field." The code is cleared after 30 seconds if it's still there. Clipboard history and sync
+  tools (Klipper, GSConnect, KDE Connect) may keep copies that clear can't remove.
+- **No camera.** Add accounts by pasting an `otpauth://` link or typing the key.
+- **Threat model.** Everything the deck holds is on the computer it types into, so a laptop stolen
+  while unlocked, or malware running as you, can get at the vault's keys and every secret in it.
+  The vault folder stays encrypted, but to keys on the same computer. [The computer deck's threat
+  model](computer-deck.md#threat-model) has the details.
+
 ## Between the phone and the computer
 
 The phone or tablet and AuthDeck Agent talk over the local network, and the network is not trusted.
@@ -1227,6 +1281,9 @@ Coming in 0.4. 0.3.0 has no team folder option.
 ## Limits
 
 - Anyone holding your phone while the vault is open can see your codes.
+- A vault on the computer deck is only as safe as the computer: anyone signed in as you, and on
+  Windows and Linux any program running as you, can get at its keys. Keep it on a phone if you
+  have one.
 - A computer you type a code into sees that code, as with any 2FA. A code lasts 30 seconds.
 - Removing a lost device stops it reading anything new, but it can't forget what it already had.
   Reset the 2FA on sites that matter.

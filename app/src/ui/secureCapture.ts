@@ -118,3 +118,28 @@ export function withCaptureTestModes(api: CaptureApi, modes: CaptureTestModes): 
   return api;
 }
 
+
+/**
+ * The computer deck's capture block: one switch for the window (BrowserWindow
+ * setContentProtection), held while any secure sheet is open. When the main process answers false
+ * (Linux has no such control) or the call fails, `prevent` rejects, so the sheet never treats
+ * capture as blocked and asks before showing its secret. A later sheet tries again rather than
+ * trusting an earlier holder whose block never took.
+ */
+export function windowCaptureApi(protectContent: (on: boolean) => Promise<boolean>): CaptureApi {
+  const holders = new Set<string>();
+  let isProtected = false;
+  return {
+    async prevent(key) {
+      holders.add(key);
+      if (isProtected) return;
+      if (!(await protectContent(true))) throw new Error('This window could not be hidden from screenshots.');
+      isProtected = true;
+    },
+    async allow(key) {
+      if (!holders.delete(key) || holders.size > 0 || !isProtected) return;
+      isProtected = false;
+      await protectContent(false);
+    },
+  };
+}

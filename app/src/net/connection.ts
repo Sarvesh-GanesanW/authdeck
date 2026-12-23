@@ -107,6 +107,7 @@ export class ConnectionManager {
   private readonly iconMemory = new IconMemory();
   private iconSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private eventListeners = new Set<(msg: EventMessage) => void>();
+  private forgetListeners = new Set<(agentId: string) => Promise<void>>();
   /** The app and the agent speak different versions; said once per computer switch, not per retry. */
   private versionToastShown = false;
   /** At most one apps.list in flight, and at most one waiting behind it (apps.changed is coalesced). */
@@ -621,7 +622,8 @@ export class ConnectionManager {
 
   /**
    * Forgets a saved computer: its pairing and deck (store.removeComputer, which also moves to
-   * another computer), and what it sent for display. For every Forget button.
+   * another computer), what it sent for display, and whatever onForgetComputer listeners keep for
+   * it (its file transfers). For every Forget button.
    */
   async forgetComputer(agentId: string): Promise<void> {
     useStore.getState().removeComputer(agentId);
@@ -630,6 +632,18 @@ export class ConnectionManager {
     } catch {
       // The computer is forgotten either way; an icon cache left behind is swept on the next launch.
     }
+    await Promise.all([...this.forgetListeners].map((listener) => listener(agentId)));
+  }
+
+  /**
+   * Runs after a computer is forgotten (its pairing is already gone); the listener reports its own
+   * failures and must not reject. Returns the unsubscribe function.
+   */
+  onForgetComputer(listener: (agentId: string) => Promise<void>): () => void {
+    this.forgetListeners.add(listener);
+    return () => {
+      this.forgetListeners.delete(listener);
+    };
   }
 
   /**

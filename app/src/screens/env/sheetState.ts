@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 
 import type { RotateWords } from './view';
+import { onVaultLocked } from '../../auth/vaultLocked';
 
 export type VariableSheetMode = { mode: 'add' } | { mode: 'edit'; name: string };
 
@@ -65,3 +66,7 @@ export const envSheets = {
   checkOwnerWords: (setId: string | null) => set({ ownerWordsSetId: setId }),
   closeAll: () => set(CLOSED),
 };
+
+// A set sheet shows values and the sheets opened from it take values, key words or the phrase.
+// A teammate's join review stays: it shows only check words, and the request would wait otherwise.
+onVaultLocked(() => set({ ...CLOSED, reviewJoinId: useEnvSheets.getState().reviewJoinId }));

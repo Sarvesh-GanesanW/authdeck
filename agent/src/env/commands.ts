@@ -129,6 +129,9 @@ export class EnvCommands {
         return this.join(request);
       case 'ls':
         return this.ls(request);
+      case 'send':
+        // EnvAgent hands send to file transfer before it gets here.
+        throw new EnvCommandFailure({ code: 'transfer-off' });
     }
   };
 

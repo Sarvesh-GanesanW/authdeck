@@ -23,7 +23,7 @@ export const MAX_SOCKET_CONNECTIONS = 32;
 const FIRST_LINE_TIMEOUT_MS = 10_000;
 /** After sending our final reply and FIN, force-close a half-open peer that never closes its side. */
 const CLOSE_AFTER_REPLY_MS = 1_000;
-const SOCKET_METHODS: readonly EnvSocketMethod[] = ['release', 'push', 'create', 'join', 'ls'];
+const SOCKET_METHODS: readonly EnvSocketMethod[] = ['release', 'push', 'create', 'join', 'ls', 'send'];
 /** Request ids name the request on every device: short, URL-safe, made by the command. */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 

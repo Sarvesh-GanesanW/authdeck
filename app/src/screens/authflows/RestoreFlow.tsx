@@ -16,19 +16,22 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
 import { FlowSheet, type FlowView, Notice, plainError } from './parts';
 import { usePhraseEntry } from './phraseEntry';
+import { deckBridge } from '../../platform/device';
+import { MOVE_WARNING, MOVE_WARNING_TITLE } from '../computerDeck/deckWords';
 
-type Stage = 'enter' | 'restoring' | 'done';
+/** 'move': the computer deck says first that restoring takes the codes off the device they are on. */
+type Stage = 'move' | 'enter' | 'restoring' | 'done';
 
 export function RestoreFlow({ onClose }: SurfaceProps) {
   const vault = useVault();
   const open = useAuthUi((s) => s.open);
-  const [stage, setStage] = useState<Stage>('enter');
+  // A vault on this device that is locked: the phrase opens it rather than restoring.
+  const [unlocking] = useState(() => vault.status === 'locked');
+  const [stage, setStage] = useState<Stage>(() => (deckBridge && !unlocking ? 'move' : 'enter'));
   const [error, setError] = useState<string | null>(null);
   const [replacedAt, setReplacedAt] = useState<number | null>(null);
   // The computer doesn't show the restore yet: never called a success.
   const [warning, setWarning] = useState<string | null>(null);
-  // A vault on this device that is locked: the phrase opens it rather than restoring.
-  const [unlocking] = useState(() => vault.status === 'locked');
   const entry = usePhraseEntry({ editable: stage === 'enter' });
   const ready = entry.ready && (unlocking || vault.computerOnline);
 
@@ -70,8 +73,22 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
     onClose();
   };
 
+  const moveView: FlowView = {
+    title: MOVE_WARNING_TITLE,
+    onClose: close,
+    footer: (
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <GhostButton grow label="Cancel" onPress={close} />
+        <PrimaryButton grow label="Move them here" onPress={() => setStage('enter')} />
+      </View>
+    ),
+    body: <Notice tone="warn">{MOVE_WARNING}</Notice>,
+  };
+
   const view: FlowView =
-    stage === 'done'
+    stage === 'move'
+      ? moveView
+      : stage === 'done'
       ? {
           title: warning ? 'Not confirmed yet' : 'Your vault is back',
           onClose: close,

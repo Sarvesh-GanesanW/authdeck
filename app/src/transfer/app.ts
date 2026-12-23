@@ -1,0 +1,123 @@
+/**
+ * The transfer controller as the app runs it: the native module, the active computer's session
+ * (net/connection.ts), saved state in AsyncStorage, and toasts. File transfer runs only in a phone
+ * build that has the native module, never in the computer deck or the browser, and is offered
+ * only for a computer whose agent lists FILE_TRANSFER_FEATURE.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import { useStore as useZustand } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+
+import { AuthdeckTransfer, type AuthdeckTransferNative } from '../../modules/authdeck-transfer';
+import { onFileEvent } from '../net/client';
+import { connection } from '../net/connection';
+import { device } from '../platform/device';
+import type { FileMethod, FileMethods } from '../protocol';
+import { useLive } from '../state/live';
+import { useStore } from '../state/store';
+import { type ChosenComputer, EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
+import { askForNotificationsOnce } from './notifications';
+import { readSavedTransfers } from './saved';
+import { TRANSFER_SHOTS, shotTransferModule } from './shots';
+import { transferOfferedFor, transfersCanRun } from './support';
+
+const SAVED_KEY = 'authdeck.transfers.v1';
+
+const native: AuthdeckTransferNative | null = TRANSFER_SHOTS ? shotTransferModule() : AuthdeckTransfer;
+
+/** File transfer can run here: a phone build with the native module (or the screenshot build). */
+export const transfersRunHere = transfersCanRun(device.runtime, native !== null, TRANSFER_SHOTS);
+
+/**
+ * connection.request is typed over protocol 2's methods; the session sends file methods and checks
+ * their results (net/messages.ts). Only the controller calls it with these, and only for a
+ * computer listing FILE_TRANSFER_FEATURE.
+ */
+const link: FileLink = {
+  request: <M extends FileMethod>(method: M, params: FileMethods[M]['params']) =>
+    (connection.request as unknown as (m: M, p: FileMethods[M]['params']) => Promise<FileMethods[M]['result']>)(method, params),
+};
+
+function connectedComputer(): TransferComputer | null {
+  const { status, host, agent } = useLive.getState();
+  if (status !== 'online' || !host || !agent || !transferOfferedFor(transfersRunHere, agent, useStore.getState().activeId)) return null;
+  return { agentId: agent.agentId, name: agent.name, host };
+}
+
+function chosenComputer(): ChosenComputer | null {
+  const { agent } = useLive.getState();
+  if (!agent || !transferOfferedFor(transfersRunHere, agent, useStore.getState().activeId)) return null;
+  return { agentId: agent.agentId, name: agent.name };
+}
+
+function computerName(agentId: string): string {
+  return useStore.getState().computers.find((c) => c.agentId === agentId)?.name ?? 'The computer';
+}
+
+export const transfers: TransferController | null =
+  native && transfersRunHere
+    ? new TransferController({
+        native,
+        link,
+        computer: connectedComputer,
+        chosenComputer,
+        computerName,
+        storage: {
+          load: async () => readSavedTransfers(await AsyncStorage.getItem(SAVED_KEY)),
+          save: (saved: SavedTransfers) => AsyncStorage.setItem(SAVED_KEY, JSON.stringify(saved)),
+        },
+        beforeTransfer: askForNotificationsOnce,
+        say: (notice) => useLive.getState().showToast(notice),
+      })
+    : null;
+
+const report = (err: unknown) => console.warn('File transfer:', err instanceof Error ? err.message : String(err));
+
+/** Starts the controller and follows the link, the active computer and shares; returns the stop. */
+export function startTransfers(): () => void {
+  const controller = transfers;
+  if (!controller) return () => undefined;
+  const offEvents = onFileEvent((message) => {
+    if (message.event === 'file.offered') controller.offered(message.data).catch(report);
+  });
+  const offForget = connection.onForgetComputer((agentId) => controller.forgetComputer(agentId).catch(report));
+  let computerKey = '';
+  const followComputer = () => {
+    const computer = connectedComputer();
+    const key = computer ? `${computer.agentId}@${computer.host}` : '';
+    if (key === computerKey) return;
+    computerKey = key;
+    controller.computerChanged().catch(report);
+  };
+  const offLive = useLive.subscribe(followComputer);
+  // Android hands a share to the running app through onShared; one that started the app is read here.
+  const appState = AppState.addEventListener('change', (state) => {
+    if (state === 'active') controller.takeShared().catch(report);
+  });
+  controller
+    .start()
+    .then(followComputer)
+    .catch(report);
+  return () => {
+    offEvents();
+    offForget();
+    offLive();
+    appState.remove();
+    controller.stop();
+  };
+}
+
+const EMPTY_STORE = createStore<TransferView>(() => EMPTY_VIEW);
+
+/** Reads the transfer list, offers and shares; empty where transfers don't run. */
+export function useTransfers<T>(select: (view: TransferView) => T): T {
+  return useZustand(transfers?.store ?? EMPTY_STORE, select);
+}
+
+/** "Send files" and the transfer settings show: transfers run here and the active computer serves them. */
+export function useFileTransferOffered(): boolean {
+  const agent = useLive((s) => s.agent);
+  const activeId = useStore((s) => s.activeId);
+  return transferOfferedFor(transfersRunHere, agent, activeId);
+}

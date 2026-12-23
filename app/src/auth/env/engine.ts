@@ -89,6 +89,7 @@ import type { DeviceKeys } from '../../vault/crypto';
 import { checkVariable, parseDotenv } from './dotenv';
 import type { EnvComputer, EnvHost, EnvLocation, EnvRecoveryPublic, EnvSetAside, StoredEnvSet, StoredOwnRequest } from './host';
 import { OwnJoins } from './ownJoin';
+import { StorageRefusal } from '../../platform/storageRefusal';
 import { badWrapsProblem as problemViewForBadWraps, memberViews, outsideSetView, problemView, setFilePath, setView, variableViews } from './views';
 import {
   JOIN_REQUEST_GONE,
@@ -204,6 +205,7 @@ function wipe(keys: Record<number, Uint8Array>): void {
 
 export class EnvEngine implements EnvActions {
   private loaded = false;
+  private reading: Promise<void> | null = null;
   private memberId: string | null = null;
   private ownRequests: StoredOwnRequest[] = [];
   private personName: string | null = null;
@@ -228,7 +230,6 @@ export class EnvEngine implements EnvActions {
   private wrapsChecked = new Set<string>();
   /** Sets whose header gives someone a wrap that doesn't rebuild: refused until the owner fixes it. */
   private badWraps = new Map<string, string[]>();
-  private loading: Promise<void> | null = null;
   private opening: Promise<void> | null = null;
   private computer: EnvComputer | null = null;
   private outside = new Map<string, { summary: EnvSetSummary; location: EnvLocation }>();
@@ -264,37 +265,54 @@ export class EnvEngine implements EnvActions {
 
   // --- Lifecycle ----------------------------------------------------------------------------
 
-  /** Reads the stored copies. Call once before anything else. */
+  /**
+   * Reads the stored copies. Call once before anything else. Where the device's store refuses
+   * while it is locked (the computer deck with app lock on), it stays unloaded and loads again
+   * when the vault opens (vaultChanged).
+   */
   async load(): Promise<void> {
-    if (!this.loading) {
-      this.loading = this.exclusive(async () => {
-        try {
-          const prefs = await this.host.store.loadPrefs();
-          this.memberId = prefs.memberId;
-          this.ownRequests = prefs.ownRequests;
-          this.personName = prefs.personName;
-          const { sets, damaged } = await this.host.store.loadSets();
-          // Counts only: ids of damaged copies aren't logged. They are dropped, and read again from the computer.
-          if (damaged.length > 0) console.warn(`Env sets: ${damaged.length} stored copy(ies) failed their check and were set aside.`);
-          this.copies.clear();
-          this.verified.clear();
-          this.setAside.clear();
-          for (const set of sets) this.copies.set(set.setId, set);
-          for (const { floor } of damaged) if (floor) this.setAside.set(floor.setId, floor);
-          this.loaded = true;
-        } finally {
-          this.loading = null;
-        }
-        this.changed();
-      });
+    try {
+      await this.ensureStored();
+    } catch (err) {
+      if (err instanceof StorageRefusal) return;
+      throw err;
     }
-    await this.loading;
+  }
+
+  private ensureStored(): Promise<void> {
+    if (this.loaded) return Promise.resolve();
+    this.reading ??= this.readStored().finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  private readStored(): Promise<void> {
+    return this.exclusive(async () => {
+      if (this.loaded) return;
+      const prefs = await this.host.store.loadPrefs();
+      this.memberId = prefs.memberId;
+      this.ownRequests = prefs.ownRequests;
+      this.personName = prefs.personName;
+      const { sets, damaged } = await this.host.store.loadSets();
+      // Counts only: ids of damaged copies aren't logged. They are dropped, and read again from the computer.
+      if (damaged.length > 0) console.warn(`Env sets: ${damaged.length} stored copy(ies) failed their check and were set aside.`);
+      this.copies.clear();
+      this.verified.clear();
+      this.setAside.clear();
+      for (const set of sets) this.copies.set(set.setId, set);
+      for (const { floor } of damaged) if (floor) this.setAside.set(floor.setId, floor);
+      this.loaded = true;
+      this.changed();
+    });
   }
 
   /** Follows the vault's lock: env keys open with it and are dropped when it locks. */
   async vaultChanged(): Promise<void> {
-    if (this.loading) await this.loading.catch(() => undefined);
+    if (this.reading) await this.reading.catch(() => undefined);
     if (this.host.vault.status() === 'open') {
+      // The store refused at startup while locked: the unlock that opened the vault lets it read.
+      await this.ensureStored();
       this.opening ??= this.openKeys().finally(() => {
         this.opening = null;
       });
@@ -1055,7 +1073,7 @@ export class EnvEngine implements EnvActions {
       name,
       owner: identity,
       ownerLabel: this.memberLabel(),
-      ownerForm: this.host.device.form,
+      ownerForm: this.memberForm(),
       recovery,
       values,
       time: this.host.now(),
@@ -1083,7 +1101,7 @@ export class EnvEngine implements EnvActions {
     if (seen.set.file.header.set !== setId) throw refusal({ kind: 'header-chain', rev: seen.set.file.header.rev }, setName);
     const pin = nextEnvTrust(null, seen.set);
     const owner = seen.set.owner;
-    const joinRequest = createEnvJoinRequest({ set: setId, device: identity, label: this.memberLabel(), form: this.host.device.form, time: this.host.now() });
+    const joinRequest = createEnvJoinRequest({ set: setId, device: identity, label: this.memberLabel(), form: this.memberForm(), time: this.host.now() });
     const keyWords = envKeyWords(identity.edPublic, identity.xPublic);
     const ownerKeyWords = memberKeyWords(owner);
     return {
@@ -1465,7 +1483,7 @@ export class EnvEngine implements EnvActions {
         // A restored phone has no memory of the set: git's history is the floor of what it signs.
         const refused = await this.historyRefusal(setId, location, read.file, name);
         if (refused) throw new Error(refused);
-        const taken = takeOverEnvSet({ file: current.set.file, recovery, newOwner: identity, label: this.memberLabel(), form: this.host.device.form, time: this.host.now(), random: this.host.random });
+        const taken = takeOverEnvSet({ file: current.set.file, recovery, newOwner: identity, label: this.memberLabel(), form: this.memberForm(), time: this.host.now(), random: this.host.random });
         const text = writeFile(taken.file);
         try {
           await this.host.link.request('env.file.write', { path: location.path, setId, baseHash: read.fileHash, file: text }, FILE_TIMEOUT_MS);
@@ -1500,6 +1518,16 @@ export class EnvEngine implements EnvActions {
   /** How this device is listed in a set: "Maya Rao · Pixel 8", or the device name until the person gives theirs. */
   private memberLabel(): string {
     return this.personName ? `${this.personName} · ${this.host.device.label}` : this.host.device.label;
+  }
+
+  /**
+   * The form this device's member line carries. A set file names only phones and tablets, and
+   * agents and apps from 0.4 refuse a file with any other form, so a computer deck writes none
+   * (`form=-`), as a device of unknown form does.
+   */
+  private memberForm(): 'phone' | 'tablet' | null {
+    const { form } = this.host.device;
+    return form === 'phone' || form === 'tablet' ? form : null;
   }
 
   /** The device's own unlock before a change that hands out or moves a key, as answer() does; it also opens a locked vault. */

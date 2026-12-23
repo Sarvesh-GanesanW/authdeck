@@ -23,6 +23,8 @@ import { useColorway, useScreen } from '../../ui/theme';
 import { Bands, outlineBands, Shape, VOXEL } from '../../ui/voxel';
 import { computerDetail, Lamp, OsTile } from '../pair/ComputerTile';
 import { AGENT_COMMAND } from '../pair/pairing';
+import { deckBridge } from '../../platform/device';
+import { FilesSection } from '../transfer/FilesSection';
 import { type ConfirmRequest, ConfirmSheet } from './ConfirmSheet';
 
 /**
@@ -51,7 +53,9 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
       message:
         `Its deck (${plural(pages, 'page')}, ${plural(keys, 'key')}) is deleted from this device. ` +
         'Export it from Settings first if you want to keep it. ' +
-        `To stop ${c.name} trusting this device as well, run "${AGENT_COMMAND} devices --revoke-all" on it.` +
+        (deckBridge
+          ? 'To stop AuthDeck Agent trusting this deck as well, unpair the deck in its device list.'
+          : `To stop ${c.name} trusting this device as well, run "${AGENT_COMMAND} devices --revoke-all" on it.`) +
         (last ? ' This is your only computer, so AuthDeck goes back to pairing.' : ''),
       confirmLabel: 'Forget',
       danger: true,
@@ -63,10 +67,11 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
     <Sheet
       visible={visible}
       onClose={onClose}
-      title="Computers"
-      subtitle="Tap a computer to use its deck."
+      title={deckBridge ? 'This computer' : 'Computers'}
+      subtitle={deckBridge ? 'This deck pairs only with AuthDeck Agent on this computer.' : 'Tap a computer to use its deck.'}
       maxWidth={620}
-      footer={<PrimaryButton label="Add a computer" icon="plus" onPress={() => pair(null)} />}
+      // The computer deck pairs with the agent in its own app alone: there is no other computer to add.
+      footer={deckBridge ? undefined : <PrimaryButton label="Add a computer" icon="plus" onPress={() => pair(null)} />}
     >
       <View style={{ gap: 10 }} accessibilityRole="radiogroup" accessibilityLabel="Paired computers">
         {computers.map((c) => (
@@ -85,6 +90,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
           </Animated.View>
         ))}
       </View>
+      {deckBridge ? null : <FilesSection />}
       {keyIsInBrowserStorage ? (
         <Text variant="caption" tone="dim" style={{ marginTop: 14 }}>
           {KEY_IN_BROWSER_NOTICE}

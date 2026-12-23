@@ -7,6 +7,9 @@ member phones and tablets can open them: yours, and your teammates'. On the comp
 `authdeck env run -- npm run dev` asks a member phone, and the values go straight into that one
 process. No file is written. The computer never stores a set's key.
 
+With no phone, the computer deck can be a member instead (0.5; see "On the computer deck"). Then
+the set's key does live on the computer, and the threat model changes.
+
 This page explains how env sets work and what they protect against. It is the design the code
 follows; if the two ever disagree, the code is wrong. The contracts are
 `agent/src/envcore/types.ts` (the file model), `agent/src/protocol.ts` (the env messages on the
@@ -43,6 +46,7 @@ the file, and reading sets from more than one computer at a time (see "On the ph
 | | Holds the set's key? | Sees values? |
 |---|---|---|
 | Member phones and tablets, in their secure storage | Yes | Yes |
+| A computer deck that is a member, in the computer's key store | Yes | Yes |
 | The owner's recovery phrase | Yes (through the vault's recovery identity) | Only on a phone restored with it |
 | The computer running AuthDeck Agent | No | Only what a member device released to it, while it is in use |
 | The git repo, its host and everyone who can read it | No | No |
@@ -850,6 +854,32 @@ From BSD sysexits where one fits. `run` otherwise exits with its child's code.
 - No push notifications: there is no server to send them. AuthDeck must be open on a member device
   on the same network as the computer (or one it reaches, such as a private VPN) to answer.
 
+## On the computer deck
+
+The computer deck ([computer-deck.md](computer-deck.md)) is a member device like a phone. It can
+create a set (and own it), join one of yours with a six-digit check code, or ask to join a
+teammate's with key words. It runs the same env engine, with these differences:
+
+- **Its member line has no device kind** (`form=-`), since agents and apps from 0.4 refuse a file
+  that names any form other than phone or tablet.
+- **It answers with its window closed.** It stays connected while AuthDeck Agent runs. A request
+  brings the deck window forward and posts a notification that opens it; the notification names
+  the set and the computer, never the command. Allow, Deny and "Allow for 15 minutes" work as on a
+  phone, and so do grants: they end when the computer locks or sleeps, as in "Grants". On the deck
+  and on a phone, every answer but Deny stays off for the first second a request shows its
+  answers, and focus starts on the request rather than a button, so a stray click, Enter or Space
+  can't approve it.
+- **Confirmation** is the deck's app lock: Touch ID on a Mac that has it, otherwise the deck's
+  passcode. Windows Hello is not offered yet.
+- **Storage.** The env identity and each set's data keys are sealed with Electron's `safeStorage`
+  in `<AUTHDECK_HOME>/deck/secrets.bin` (the Keychain on macOS, Windows' data protection, or a
+  Linux keyring). Set copies are files in `<AUTHDECK_HOME>/deck/files/`, still encrypted. On Linux
+  without a keyring, the deck refuses to create or join a set: the request sheet shows why above
+  its answers, and only Deny can be pressed.
+- **Sheets that show or take a value** hide the deck window from screenshots and screen sharing on
+  macOS and Windows; on macOS that may not stop every capture tool. Linux has no such control, and
+  the deck doesn't claim one there. They close when the vault locks, on the deck and on a phone.
+
 ## Threat model and limits
 
 ### A lost or stolen owner phone
@@ -874,6 +904,25 @@ and rotate.
 - **Can** read every old ciphertext in the repo's history. If a device key leaks later, values from
   the epochs it held can be read.
 - Deny any request you didn't start, and unpair the laptop.
+
+### A computer deck as a member
+
+A computer deck keeps the set's key on the computer it releases values to, so "the computer never
+stores a set's key" no longer holds for that computer:
+
+- **A laptop stolen while unlocked, or with your login password known, can read every value** of
+  every set the deck is a member of, past and present epochs it holds. Locked, with its disk
+  encrypted, it can't: the key store needs your login.
+- **Malware running as you on Windows or Linux can decrypt the deck's keys directly**, since
+  Windows' data protection and Linux keyrings answer any program running as the same user, and
+  then read every value without asking anyone. On macOS another program gets a Keychain prompt,
+  but malware with Accessibility can click Allow in the deck.
+- **An approval in the deck is a click on the same computer.** It stops a request from a stolen
+  repo or another computer, not one from malware on this computer.
+
+If you have a phone, make it the owner and keep sets there. After a compromise of a computer with a
+deck, rotate every value of every set the deck was a member of. [The computer deck's threat
+model](computer-deck.md#threat-model) has the full table.
 
 ### Someone who can write to the repo but isn't a member
 
@@ -990,8 +1039,10 @@ After a compromise, rotate every value of every set released to that computer.
 - A repo writer can hide or delete join request files; the teammate asks again.
 - A set owned by a device outside your vault can't be taken over with your recovery phrase.
 - Becoming owner with the recovery phrase removes every other member; add back the ones you trust.
+- A computer deck holds set keys on the computer itself, protected only by the computer's key
+  store. On Windows and Linux any program running as you can ask for them.
 - No server means no push notifications. A member device must have AuthDeck open and reach the
-  computer to answer; `run` waits 60 seconds. In 0.4.0 a phone reads sets only from the computer it
+  computer to answer (a computer deck answers while AuthDeck Agent runs); `run` waits 60 seconds. In 0.4.0 a phone reads sets only from the computer it
   is connected to.
 - One owner device per set. Without a recovery phrase, losing it freezes the member list.
 - Times in the file are each device's own clock. A clock far ahead wins ties between two changes to

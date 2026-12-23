@@ -13,6 +13,7 @@ interface LoadedAgentHostModule {
     home: string,
     hostAppName: string,
     onChange: (event?: AgentEvent) => void,
+    notify?: (notice: unknown) => void,
     deps?: Partial<AgentHostDeps>,
   ) => {
     readonly running: RunningAgent | null;
@@ -91,7 +92,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
 
     const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {
       changes++;
-    }, {
+    }, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async (_options: AgentOptions) => {
@@ -127,7 +128,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
     const fake = fakeRunningAgent();
     const retryGate = deferred<RunningAgent>();
 
-    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, {
+    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async () => {
@@ -153,7 +154,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
 
   it('records port-in-use when startAgent fails with PortInUseError and coalesces concurrent callers', async () => {
     let startCalls = 0;
-    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, {
+    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async () => {
@@ -172,7 +173,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
     let startCalls = 0;
     const gate = deferred<RunningAgent>();
     const fake = fakeRunningAgent();
-    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, {
+    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async () => {
@@ -196,7 +197,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
     const gate = deferred<RunningAgent>();
     const fake = fakeRunningAgent();
 
-    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, {
+    const host = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async () => gate.promise,
@@ -214,7 +215,7 @@ describe('AgentHost.start() concurrency and re-entry', () => {
 
     // A later start after stop() should work normally.
     const next = fakeRunningAgent();
-    const host2 = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, {
+    const host2 = new AgentHost('/tmp/unused', 'AuthDeck Agent', () => {}, undefined, {
       carryOverLegacyHome: () => null,
       log: () => {},
       startAgent: async () => next.agent,

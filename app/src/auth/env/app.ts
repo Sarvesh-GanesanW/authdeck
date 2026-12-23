@@ -1,15 +1,15 @@
 /**
  * The env engine as the app runs it: wired to the active computer's session (net/connection.ts),
- * the vault engine's lock, secure storage and the device's name. Started once by useEnv
- * (../useEnv.ts) and kept while anything uses it.
+ * the vault engine's lock, the device platform's storage and the device's name. Started once by
+ * useEnv (../useEnv.ts) and kept while anything uses it.
  */
 import * as Crypto from 'expo-crypto';
-import * as Device from 'expo-device';
 import { create } from 'zustand';
 
 import type { EnvSnapshot } from '../envContract';
 import { ENV_FEATURE, type EnvEventMessage, type EnvMethod, type EnvMethods } from '../../protocol';
 import { onEnvEvent } from '../../net/client';
+import { device } from '../../platform/device';
 import { connection } from '../../net/connection';
 import { useLive } from '../../state/live';
 import { cleanJoinName } from '../../vault/approval';
@@ -81,12 +81,6 @@ async function isVaultDevice(deviceId: string): Promise<boolean> {
   return state.founder === deviceId || Object.hasOwn(state.members, deviceId) || Object.hasOwn(state.cutoffs, deviceId);
 }
 
-function deviceForm(): 'phone' | 'tablet' | null {
-  if (Device.deviceType === Device.DeviceType.PHONE) return 'phone';
-  if (Device.deviceType === Device.DeviceType.TABLET) return 'tablet';
-  return null;
-}
-
 function activeComputer(): EnvComputer | null {
   const { status, agent } = useLive.getState();
   if (status !== 'online' || !agent) return null;
@@ -110,7 +104,7 @@ const host: EnvHost = {
     isVaultDevice,
     vaultId: async () => (await loadPrefs()).vaultId,
   },
-  device: { label: cleanJoinName(Device.deviceName ?? Device.modelName ?? '') || 'Phone', form: deviceForm() },
+  device: { label: cleanJoinName(device.identity.deviceName()) || 'Phone', form: device.identity.deviceForm() ?? null },
 };
 
 export const envEngine = new EnvEngine(host);

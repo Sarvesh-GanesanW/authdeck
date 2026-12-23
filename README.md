@@ -14,6 +14,8 @@ There are two pieces:
 
 They talk to each other over your own network. There's no account and no server in between.
 
+No phone or tablet? From 0.5, AuthDeck Agent can show the deck in a window on the computer itself. See [Using AuthDeck with no phone](#using-authdeck-with-no-phone).
+
 ## What a key can do
 
 - Open an app. The picker lists what's installed on your computer, icons included.
@@ -27,12 +29,32 @@ You start with four pages (Code, Git, Run and Apps) set up for VS Code on your p
 
 Keys click when you press them (you can turn that off), a small light on each key shows how its last run went, and a running command marches a line of pixels around its key. There are three colour schemes: Graphite, Paper and Tide.
 
+## Using AuthDeck with no phone
+
+Coming in 0.5. The computer deck is a window inside AuthDeck Agent with the same pages and keys a phone shows. Open it with “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the agent window. Opening it pairs it with the agent; there's nothing to scan or type. When you unpair it (or reset it, or remove it from a phone), the deck window closes and the agent window shows its device list, where you choose "Open a deck here" or "Pair another device". The deck never pairs by itself: a deck asked to pair any other way asks you first in AuthDeck Agent's "Pair this deck with AuthDeck Agent?", and it makes a new key each time.
+
+- **Keys act on the app you were in.** Clicking the deck brings it to the front, so before a shortcut or typed text the agent switches back to the app you were in, then acts. You'll see the switch, and it takes a moment. On Linux with Wayland no app may switch focus: the deck copies 2FA codes for you to paste, and shortcut and text keys say they can't reach the app.
+- **2FA codes.** The deck can hold your authenticator. A vault lives on one device at a time, so moving it to the computer (with your recovery phrase) takes it off your phone, and the deck tells you before it does. Lock it with Touch ID on Macs that have it, or a passcode. It locks again when the computer sleeps (and when the screen locks, on macOS and Windows). App lock stops someone using the deck window; it isn't a barrier against someone with full use of your unlocked account, so lock your computer when you step away.
+- **Env sets.** The deck can own a set or be a member of one. `authdeck env run` asks it even with its window closed, and you answer Allow, Deny or Allow for 15 minutes as on a phone. Its notification names the set, never the command.
+
+A phone is safer. On the computer, your 2FA keys and env set keys are protected by the computer's own key store (Keychain, Windows' data protection or your Linux keyring), so anyone who can sign in as you can get at them, and on Windows and Linux so can any program running as you. Linux without a keyring can't hold 2FA codes or env sets. On Linux the deck can't block screenshots, and a copied 2FA code can land in clipboard history or sync tools that AuthDeck's 30-second clear doesn't reach. Windows and Linux haven't been tested yet, and Windows Hello isn't offered. [docs/computer-deck.md](docs/computer-deck.md) has the details and the full threat model.
+
+## Send files between your phone and computer
+
+Coming in the next release. Move photos, videos and any other file between your phone or tablet and your computer, either way, straight over your own network, with no cloud and no account.
+
+- **From the phone:** open your computer's sheet in AuthDeck and tap Photos and videos or Files. On Android you can also tap Share in any app and pick AuthDeck.
+- **From the computer:** drop files on the AuthDeck Agent window, use Send files… there or in the tray, or run `authdeck send photo.jpg`. The phone asks before it saves, unless you've told it to save that computer's files without asking.
+- **Where they land:** `~/Downloads/AuthDeck` on the computer (you can pick another folder), Downloads/AuthDeck on Android, and Files → On My iPhone → AuthDeck on iPhone and iPad.
+
+Files move in pieces that are each checked, so a dropped Wi-Fi or a restart picks up where it stopped instead of starting over, and nothing is ever overwritten. Only your paired devices can send or fetch files, over an encrypted connection to the computer's own pinned key. Received files are marked as downloaded, so your computer checks apps and scripts from your phone before they run. On Windows, allow AuthDeck Agent through the firewall on private networks. [docs/file-transfer.md](docs/file-transfer.md) has how it works, what happens when a device drops off, and what's coming next (USB, direct Wi-Fi and Bluetooth).
+
 ## Env sets
 
-Coming in 0.4. An env set keeps a project's `.env` secrets in the project's own git repo, in one file, `.authdeck/<set>.env`. Names are in clear, values are encrypted so that only member phones and tablets can open them, and every line is signed by the device that wrote it.
+Since 0.4. An env set keeps a project's `.env` secrets in the project's own git repo, in one file, `.authdeck/<set>.env`. Names are in clear, values are encrypted so that only member phones and tablets (or a computer deck) can open them, and every line is signed by the device that wrote it.
 
 - Your phone approves every release. `authdeck env run -- npm run dev` asks it, and the values go into that one process; no file is written. "Allow for 15 minutes" lets the next runs on that computer go through without a tap.
-- The computer never stores a set's key. A lost laptop gives up only ciphertext, plus any `.env` you pulled onto it.
+- The computer never stores a set's key, unless you make the computer deck a member. A lost laptop gives up only ciphertext, plus any `.env` you pulled onto it.
 - The file shows variable names and who is in the set (each member is labelled with the person's name and device name), never values.
 - Your own devices join with a six-digit check code. A teammate asks to join with a request file in the repo, and you each read your six key words out and the other picks each one from three choices before you approve.
 - Removing someone makes a new key and lists the variables to rotate.
@@ -142,14 +164,14 @@ The app and the agent share one message format. `agent/src/protocol.ts` and `app
 app/       the Expo app for Android, iOS and the browser
 agent/     the agent: pairing, the WebSocket server and every action for macOS, Windows and Linux
 desktop/   AuthDeck Agent, the Electron app that wraps the agent with a window and a tray icon
-docs/      the agent, authenticator and env set guides, and the screenshots
+docs/      the agent, authenticator, env set, computer deck and file transfer guides, and the screenshots
 site/      the website, its build and how it's published (site/README.md)
 scripts/   repo checks
 ```
 
 ## Security
 
-The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits).
+The connection between the app and the agent is encrypted, and both ends prove who they are: pairing by QR code or PIN exchanges keys, each PIN attempt is one guess, and three wrong PINs bring a new PIN and a pause. A paired device can run commands as you, so only pair devices you own, and unpair a lost one from the agent window. [docs/agent.md](docs/agent.md#security) has the details. For env sets, see [Threat model and limits](docs/env.md#threat-model-and-limits). For the computer deck, see [its threat model](docs/computer-deck.md#threat-model). For file transfer, see [its threat model](docs/file-transfer.md#threat-model).
 
 ## Credits
 

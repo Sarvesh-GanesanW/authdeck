@@ -11,7 +11,7 @@ import { AgentError } from '../src/errors';
 import type { AgentEvent } from '../src/events';
 import type { FocusTracker } from '../src/focus';
 import type { IconService } from '../src/icons/service';
-import { PROTOCOL_VERSION, type RunParams } from '../src/protocol';
+import { PROTOCOL_VERSION, type DeviceForm, type RunParams } from '../src/protocol';
 import { AgentServer } from '../src/server';
 
 /** What the device sees when the agent drops its socket without a close handshake. */
@@ -52,8 +52,8 @@ describe('agent events', () => {
     throw new Error(`No ${type} event; got ${events.map((e) => e.type).join(', ')}`);
   };
 
-  const pairDevice = async (deviceId: string, deviceName: string, options?: SessionOptions) => {
-    return pairByQr(port, linkKey.public, store.config().pairSecret, newDeviceKey(), { deviceId, deviceName, form: 'tablet' }, options);
+  const pairDevice = async (deviceId: string, deviceName: string, options?: SessionOptions, form: string = 'tablet') => {
+    return pairByQr(port, linkKey.public, store.config().pairSecret, newDeviceKey(), { deviceId, deviceName, form: form as DeviceForm }, options);
   };
 
   before(async () => {
@@ -91,6 +91,17 @@ describe('agent events', () => {
     device.close();
     assert.deepEqual(await waitForEvent('device.disconnected'), { type: 'device.disconnected', deviceId: 'pad' });
     assert.equal(server.connectedDeviceIds().size, 0);
+  });
+
+  it('keeps the computer form of a computer deck and drops a form it does not know', async () => {
+    const deck = await pairDevice('deck', 'Mac (computer deck)', { signIn: false }, 'computer');
+    deck.close();
+    assert.equal(store.config().devices.find((d) => d.deviceId === 'deck')?.form, 'computer');
+    const watch = await pairDevice('watch', 'Some watch', { signIn: false }, 'watch');
+    watch.close();
+    const saved = store.config().devices.find((d) => d.deviceId === 'watch');
+    assert.ok(saved, 'a device with an unknown form still pairs');
+    assert.equal(saved.form, undefined);
   });
 
   it('reports each action with what it was and how it ended', async () => {

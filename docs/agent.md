@@ -43,6 +43,15 @@ when you sign in. Once a device is paired, the window lists your devices, lets y
 them, and shows what each key press did. On macOS and Windows you can also pick where command keys
 run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
+No phone? Choose “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the
+window. That opens the computer deck, a window with your keys that pairs with the agent when you
+open it. When you unpair it (or reset it, or remove it from a phone), the deck window closes and
+this window shows your devices, where you choose "Open a deck here" or "Pair another device". The
+deck never pairs by itself: asked any other way, it pairs only after you confirm "Pair this deck
+with AuthDeck Agent?".
+Keys you click there act on the app you were in before. It can also hold your 2FA codes and answer
+env set requests. [The computer deck](computer-deck.md) explains how, and what it costs in safety.
+
 ## The command-line agent
 
 The command-line agent is a single file, `authdeck-agent.cjs`, and needs Node.js 18 or newer.
@@ -93,6 +102,10 @@ on Windows. The desktop app and the command-line agent share this file. In it yo
 `"terminal": "iTerm"` on macOS, or `"shell": "powershell"` or `"pwsh"` on Windows; the desktop app
 changes the same values from its window. Set `AUTHDECK_HOME` to keep everything in another folder.
 
+Two settings are for [file transfer](file-transfer.md): `"transferPort"` (47475 unless set) is
+the port file bytes use, and `"receiveDir"` is where files from your devices are saved,
+`~/Downloads/AuthDeck` unless set. The desktop app's "Save received files to" changes `receiveDir`.
+
 AuthDeck used to be called DevDeck and kept its settings in `~/.devdeck`. If `~/.authdeck` doesn't
 exist yet but `~/.devdeck` does, the agent copies it over the first time it starts, so your paired
 devices stay paired. It leaves `~/.devdeck` alone; delete it yourself once you've removed the old
@@ -117,7 +130,10 @@ iTerm. If you said no, turn it back on under Privacy & Security → Automation f
 ### Windows
 
 The first start may bring up a Windows Defender Firewall prompt, for AuthDeck Agent or for Node.js.
-Allow it on private networks, or the tablet won't be able to connect. If SmartScreen or your
+Allow it on private networks, or the tablet won't be able to connect. That also covers the file
+transfer port, 47475. If keys work but sending files doesn't, the network may be set as Public:
+under Windows Security → Firewall & network protection → Allow an app through firewall, tick
+Private for AuthDeck Agent (or Node.js). If SmartScreen or your
 antivirus asks about the app, `node.exe` or the autostart script, allow it.
 
 Windows only lets a program send keys to apps running at the same or a lower privilege level. So
@@ -192,13 +208,125 @@ name, platform and a fingerprint of its key, never the PIN or the QR secret. Eve
 the encrypted connection.
 
 The AuthDeck app sends no `Origin`. A web page does, and the agent refuses the WebSocket unless
-that page is on `localhost` (the browser build of the app while developing, on any port). The
-discovery URL sends CORS headers only to `localhost` pages too, so a web page from any other site,
-open in a browser on your network, can't read the computer's name or key or start pairing.
+that page is on `localhost` (the browser build of the app while developing, on any port) or is the
+computer deck (`authdeck-deck://app`, see below). The discovery URL sends CORS headers only to
+those pages too, so a web page from any other site, open in a browser on your network, can't read
+the computer's name or key or start pairing.
 
 A paired device can run commands as you. Only pair devices you own, and unpair one if you lose it.
 
 The log has one line per action. It never contains keys, PINs, QR codes or the text a key types.
+
+### File transfer
+
+Files between your devices and the computer use a second port, **47475** by default (`transferPort`
+in `agent.json`), with its own rules. The protocol and the full threat model are in
+[file-transfer.md](file-transfer.md).
+
+- **TLS 1.3 only, pinned.** The port serves HTTPS with a self-signed ECDSA P-256 certificate, made
+  once and kept next to `agent.json` as `transfer-tls-key.pem` and `transfer-tls-cert.pem`. Both
+  must be mode 0600 and match each other; otherwise the agent runs without file transfer and logs
+  why. Devices don't trust the certificate by name, date or CA: they pin the SHA-256 of its public
+  key (lowercase hex), which they get inside the encrypted pairing link with every reply. A wrong
+  key is refused during the handshake, before any request.
+- **One token per transfer.** Every request needs a token the agent issued over the encrypted
+  link, for one device and one transfer. It ends after 15 minutes unused, 24 hours in all, when the
+  transfer finishes or is cancelled, and when the device is unpaired. The agent keeps only a hash
+  of it and never logs it.
+- **Refusals close the connection.** A 401 (token), 403 (`device_mismatch`: the device is no longer
+  paired, or the transfer is another device's) or 503 (`too_many_connections`) ends the connection
+  after the reply. A 503 means "wait": the phone waits for one of its own connections to close and
+  tries again, without counting it as a failed attempt.
+- **Limits.** 256 connections in all and 16 per device (the phone runs at most 3 transfers at once,
+  uploads and downloads together, with 4 connections each: 12); connections that haven't shown a token are
+  capped at 8 per address. A full port closes the oldest unproven connection of the address that
+  holds the most, so a neighbour only closes its own; one with about 256 addresses can still crowd
+  a phone out. The TLS handshake must finish within 10 seconds and request headers within 5. A
+  device may have 16 transfers open, and 64 files offered to it and waiting.
+- **Half-received files can't be redirected.** `.authdeck-partial` is made 0700; one that is a
+  link is refused, and on volumes that keep permissions so is one owned by another account or
+  writable by others. Each `.part` is created with `O_NOFOLLOW` and written only through the
+  handle opened then; size and chmod use that handle, a reopen after a restart must find the same
+  file, and after the rename the placed entry must be that file, or it is unlinked and the transfer
+  ends (`part_replaced`).
+- **Half-received files are re-checked where the folder can't be shown private.** On FAT and exFAT
+  (any account may write any file) and on Windows, finish reads the whole `.part` back through its
+  handle and compares every chunk with the hash taken when it arrived; changed chunks are reset and
+  the phone resends them (`chunk_mismatch`). In a folder that passed the owner and 0700 check only
+  your own account can write the `.part`, so finish skips that extra read.
+- **Finish, cancel and chunks don't overlap.** Once a finish starts, new chunks are refused
+  (`chunk_busy`) and the ones already arriving are waited for before any check. Finish and cancel
+  of one transfer run one after the other, so a placed file always gets its downloaded-file mark
+  and a cancelled one is never placed. A download's finish is refused (`chunks_missing`) until
+  every chunk was sent at least once.
+- **Downloads read the file that was offered.** The agent records the file's real path (links
+  resolved), device and inode when it is offered and opens it once when the device pulls it; every
+  chunk is read through that handle, so a file or link put at the path later is never sent. After
+  an agent restart the file is reopened without following a link and must be the same file, size
+  and modification time (`source_changed` otherwise).
+- **The agent's own folder is never sent.** A file whose real path is inside the agent home (its
+  keys, `agent.json`, transfer records) is refused as a source, from the window, the tray and
+  `authdeck send`; the desktop app refuses such paths too.
+- **Transfer records are checked when loaded.** The `.part` path is derived from the receive folder
+  and the transfer id, never read back from the record; a record whose path differs, whose receive
+  folder or source is not an absolute path, or whose download lacks the source's identity is
+  dropped.
+- **Files stay in the receive folder.** Names from a device are cleaned into one plain name (no
+  paths, no Windows device names even as `CON .txt`, no control characters including C1 and line
+  separators, no invisible format characters), and a file never replaces
+  another: the new one becomes "name (1).ext". A device can download only a file the computer
+  offered it. An offer must fit in free space, less what open uploads still owe, plus 256 MiB.
+- **Received files are marked as downloaded:** `com.apple.quarantine` on macOS, a `Zone.Identifier`
+  stream (Mark of the Web) on Windows, so the system checks apps and scripts before they run. Linux
+  has no such mark.
+- **Unpairing** a device revokes its tokens, closes its transfer connections, withdraws files
+  offered to it, and cancels its transfers, deleting their half-received files. An offer or pull
+  that was waiting on the disk when the unpair landed is refused afterwards and leaves nothing.
+  Forgetting a computer on the phone cancels that computer's transfers there too.
+- **Log lines** about transfers go through `logSafe`, like the link server's: no control or format
+  characters from a device's name or a file name. A file-system error in a `file.*` request is
+  logged by its code (`EACCES`, `ENOSPC`, …) and the first 8 characters of the transfer id, never
+  its message, which names paths.
+- **The phones** limit downloads running at once and count space promised to open downloads, so a
+  hostile computer can't fill their storage; both phone engines refuse HTTP redirects and read at
+  most 64 KB of an error body; the Android share target refuses `file://`, AuthDeck's own content
+  URIs, and URIs naming another user (`0@…`). A phone saves a download under the name and size the
+  computer offered and refuses a `file.pull` reply that differs, and strips format characters from
+  names. The desktop app escapes notification text on Linux.
+- **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
+  is withdrawn after 10 minutes (offers live in memory only). A transfer idle for a week ends, and
+  half-received files idle for a week are deleted, at start-up and daily. Clean-up only looks in a
+  `.authdeck-partial` that is a real folder (not a link) owned by the agent's own account, and only
+  deletes files named `<transfer id>.part`.
+
+If the port is taken, usually by a second agent, the agent keeps running without file transfer and
+logs "Port 47475 is already in use, so file transfer is off".
+
+## The computer deck
+
+The computer deck is the app's web build running in a window of AuthDeck Agent
+([computer-deck.md](computer-deck.md)). For developers, two things in the agent are new:
+
+- **The origin.** The deck's page is served from the `authdeck-deck` scheme, so it sends
+  `Origin: authdeck-deck://app` (`COMPUTER_DECK_ORIGIN` in `protocol.ts`). The agent accepts that
+  origin as it accepts a `localhost` page (`isAllowedPageOrigin` in `server.ts`), for the WebSocket
+  and for the discovery URL's CORS headers. No web page can send that origin. A native program
+  could send any `Origin`, or none, so accepting it opens nothing new: the deck still has to pair
+  like any other device, and an unpaired deck gets nothing.
+- **The `computer` device form.** A device says what kind of screen it has when it pairs
+  (`DeviceForm`: `phone`, `tablet` or, new in 0.5, `computer`), and the agent keeps it with the
+  device. Agents before 0.5 drop a form they don't know, so the deck just shows without an icon
+  there. The form is the device's own claim, and it changes only two things: the icon in the agent
+  window, and focus return. Before the first shortcut or text step of a run from a `computer`
+  device, the agent brings back the app that was in front before the deck (`focusReturn.ts`; how
+  it works on each system is in [computer-deck.md](computer-deck.md#keys-act-on-the-app-you-were-in)).
+  It never changes what a device may do. A phone that claims `computer` gets nothing more than that
+  check before its keys.
+- **Loopback only for the deck.** A device saved as `computer`, or a pairing that claims that
+  form, is refused unless the connection's own remote address is loopback: "The computer deck can
+  only connect from the computer it runs on." The deck's link key sits on this computer, so a copy
+  of it works only from this computer, never from the network. Unpairing the deck and pairing it
+  again gives it a new key.
 
 ## What each action does
 
@@ -229,6 +357,8 @@ A terminal command opens a window in the folder, runs, and leaves the window ope
 
 On Wayland the agent can't tell which app is in front, so focus tracking is off, and it can't
 bring a window forward before sending a shortcut. wtype doesn't work on GNOME; use ydotool there.
+For the same reason, shortcut and text keys pressed in the computer deck can't reach the app you
+were in on Wayland, and the deck copies 2FA codes instead of typing them.
 
 Letter and punctuation shortcuts go out as US-layout key positions on macOS, Windows and with
 ydotool, and as characters on X11 and with wtype. On a non-US layout, a few punctuation shortcuts

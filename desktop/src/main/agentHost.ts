@@ -2,15 +2,18 @@ import os from 'node:os';
 import { Notification } from 'electron';
 import { startAgent, type RunningAgent } from '../../../agent/src/agent';
 import { lanAddresses, pairUrl } from '../../../agent/src/banner';
-import { carryOverLegacyHome, loadConfig, loadLinkKey, type AgentConfig } from '../../../agent/src/config';
+import { carryOverLegacyHome, loadConfig, loadLinkKey, receiveDirFor, type AgentConfig } from '../../../agent/src/config';
 import { linkKeyWords } from '../../../agent/src/link/keys';
 import type { EnvAgentEvent } from '../../../agent/src/envSocketContract';
 import type { AgentEvent } from '../../../agent/src/events';
 import { openPairingWindow } from '../../../agent/src/pairing';
 import { PortInUseError } from '../../../agent/src/server';
+import { receivingDevices } from '../../../agent/src/transfer/receivers';
 import { GrantTracker, envActivityItem, type DesktopEndReason } from '../shared/envView';
-import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant } from '../shared/state';
+import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, ReceiveDirView, ReceiverView } from '../shared/state';
+import { TransferBook, shortFolder, type DeviceNames, type TransferNotice, type TransferRowView } from '../shared/transfers';
 import { envControl, withEnvEvents } from './envBridge';
+import { notificationOptions } from './notificationText';
 import { qrImage } from './qr';
 
 const ACTIVITY_LIMIT = 50;
@@ -23,7 +26,7 @@ function vaultRetiredText(info: { deviceName: string | null; keptUntil: number }
 
 function notifyVaultRetired(info: { deviceName: string | null; keptUntil: number }): void {
   if (!Notification.isSupported()) return;
-  new Notification({ title: 'AuthDeck', body: vaultRetiredText(info) }).show();
+  new Notification(notificationOptions({ title: 'AuthDeck', body: vaultRetiredText(info) })).show();
 }
 
 export interface AgentHostDeps {
@@ -48,6 +51,7 @@ export class AgentHost {
   private status: AgentStatus = { state: 'starting' };
   private activity: ActivityItem[] = [];
   private readonly grants = new GrantTracker();
+  private readonly transfers = new TransferBook(Date.now);
   private readonly deps: AgentHostDeps;
 
   constructor(
@@ -55,6 +59,8 @@ export class AgentHost {
     private readonly hostAppName: string,
     /** Called after every change; `event` is set when an agent event caused it. */
     private readonly onChange: (event?: AgentEvent) => void,
+    /** A transfer finished: show its notification; clicking one for a received file shows it in its folder. */
+    private readonly notify: (notice: TransferNotice) => void = () => {},
     deps: Partial<AgentHostDeps> = {},
   ) {
     this.deps = { ...DEFAULT_DEPS, ...deps };
@@ -152,6 +158,43 @@ export class AgentHost {
     }));
   }
 
+  /** Phones and tablets that can be sent files now, connected ones first. */
+  receivers(): ReceiverView[] {
+    const usable = this.devices().map((device) => ({ ...device, canConnect: !device.needsRepair }));
+    return receivingDevices(usable, Date.now()).map(({ deviceId, deviceName, connected }) => ({ deviceId, deviceName, connected }));
+  }
+
+  receiveDir(): string {
+    return receiveDirFor(this.config(), os.homedir());
+  }
+
+  receiveDirView(): ReceiveDirView | null {
+    if (this.agent?.transferPort == null) return null;
+    const full = this.receiveDir();
+    return { full, short: shortFolder(full, os.homedir()) };
+  }
+
+  transferRows(): TransferRowView[] {
+    return this.transfers.views(this.deviceNames());
+  }
+
+  savedFile(rowId: string): { path: string; folder: string } | null {
+    return this.transfers.saved(rowId);
+  }
+
+  transferCancelId(rowId: string): string | null {
+    return this.transfers.cancelId(rowId);
+  }
+
+  private deviceNames(): DeviceNames {
+    const devices = this.config().devices;
+    const connected = this.agent?.connectedDeviceIds() ?? new Set<string>();
+    return {
+      name: (deviceId) => devices.find((device) => device.deviceId === deviceId)?.deviceName ?? 'A device',
+      isConnected: (deviceId) => connected.has(deviceId),
+    };
+  }
+
   /** Re-reads the network so the QR code follows a change of Wi-Fi. */
   refreshAddresses(): void {
     if (this.status.state !== 'running') return;
@@ -209,6 +252,14 @@ export class AgentHost {
       case 'device.disconnected':
       case 'device.revoked':
         break;
+      case 'transfer.offered':
+      case 'transfer.offerEnded':
+      case 'transfer.progress':
+      case 'transfer.ended': {
+        const notice = this.transfers.apply(event, this.deviceNames(), this.receiveDir());
+        if (notice) this.notify(notice);
+        break;
+      }
     }
     this.onChange(event);
   }

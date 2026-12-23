@@ -4,6 +4,7 @@ import { ScrollView, TextInput, View } from 'react-native';
 
 import type { AccountView } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
+import { deckBridge } from '../../platform/device';
 import { GhostButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
@@ -61,7 +62,11 @@ export function AccountsSection({ accounts, fill }: { accounts: AccountView[]; f
       ) : (
         list
       )}
-      <Hint style={{ marginTop: 4 }}>Codes are made on this device. The computer only ever receives the digits you type with a key.</Hint>
+      <Hint style={{ marginTop: 4 }}>
+        {deckBridge
+          ? 'Codes are made in this deck. The app you type into only ever receives the digits of the key you click.'
+          : 'Codes are made on this device. The computer only ever receives the digits you type with a key.'}
+      </Hint>
       <AccountSheet account={open} onClose={() => setOpenId(null)} />
     </SectionWell>
   );
@@ -72,7 +77,9 @@ function NoAccounts() {
   return (
     <EmptyNote icon="key" title="No accounts yet">
       <Text variant="caption" tone="dim" center>
-        Scan the QR code a site shows when you turn on two-factor, or move your accounts over from Google Authenticator.
+        {deckBridge
+          ? 'Paste the setup link a site shows when you turn on two-factor, or move your accounts over from Google Authenticator.'
+          : 'Scan the QR code a site shows when you turn on two-factor, or move your accounts over from Google Authenticator.'}
       </Text>
       <View style={{ marginTop: 6 }}>
         <GhostButton small icon="plus" label="Add an account" onPress={() => open('add-account')} />

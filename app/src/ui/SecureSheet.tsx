@@ -14,34 +14,38 @@ import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { GhostButton, PrimaryButton } from './controls';
-import { captureTestModes, SecureCapture, withCaptureTestModes } from './secureCapture';
+import { deckBridge } from '../platform/device';
+import { captureTestModes, type CaptureApi, SecureCapture, windowCaptureApi, withCaptureTestModes } from './secureCapture';
 import { Sheet, type SheetProps, useInWindowSheets } from './Sheet';
 import { Text } from './Text';
 
 /** Longer than the sheet's closing spring. */
 const RELEASE_AFTER_CLOSE_MS = 800;
 
-/** Whether this platform blocks screenshots of a SecureSheet; browsers can't. */
-export const CAN_BLOCK_SCREEN_CAPTURE = Platform.OS !== 'web';
+/**
+ * Whether this platform blocks screenshots of a SecureSheet. Browsers can't, and neither can the
+ * computer deck on Linux (no window has such a control there); the deck's window can on macOS
+ * and Windows.
+ */
+export const CAN_BLOCK_SCREEN_CAPTURE = Platform.OS !== 'web' || (deckBridge !== null && deckBridge.platform !== 'linux');
 
 export const CAPTURE_FAILED_TEXT = "AuthDeck couldn't hide this screen from screenshots and screen recording.";
 
+const phoneCapture: CaptureApi = {
+  prevent: (key) => ScreenCapture.preventScreenCaptureAsync(key),
+  allow: (key) => ScreenCapture.allowScreenCaptureAsync(key),
+  // iOS draws a snapshot of the app for the app switcher; FLAG_SECURE already covers Android's.
+  ...(Platform.OS === 'ios'
+    ? {
+        hideSnapshot: () => ScreenCapture.enableAppSwitcherProtectionAsync(),
+        showSnapshot: () => ScreenCapture.disableAppSwitcherProtectionAsync(),
+      }
+    : {}),
+};
+
 /** One for the app: blocks are counted across every SecureSheet. */
 const capture = new SecureCapture(
-  withCaptureTestModes(
-    {
-      prevent: (key) => ScreenCapture.preventScreenCaptureAsync(key),
-      allow: (key) => ScreenCapture.allowScreenCaptureAsync(key),
-      // iOS draws a snapshot of the app for the app switcher; FLAG_SECURE already covers Android's.
-      ...(Platform.OS === 'ios'
-        ? {
-            hideSnapshot: () => ScreenCapture.enableAppSwitcherProtectionAsync(),
-            showSnapshot: () => ScreenCapture.disableAppSwitcherProtectionAsync(),
-          }
-        : {}),
-    },
-    captureTestModes,
-  ),
+  withCaptureTestModes(deckBridge ? windowCaptureApi((on) => deckBridge!.window.protectContent(on)) : phoneCapture, captureTestModes),
 );
 
 type CaptureState = 'pending' | 'blocked' | 'failed' | 'shownAnyway';

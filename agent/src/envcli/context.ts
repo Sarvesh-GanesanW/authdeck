@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { EnvRequestKind } from '../protocol';
-import type { EnvSocketMethod, EnvSocketMethods } from '../envSocketContract';
+import type { EnvSocketMethod, EnvSocketMethods, EnvSocketProgress } from '../envSocketContract';
 import { ENV_LIMITS } from '../envcore/types';
 import type { EnvCliCore, EnvSetFileSummary } from './core';
 import { EnvCliFailure } from './failure';
@@ -47,24 +47,33 @@ export async function waitForAgent<M extends EnvSocketMethod>(
   params: EnvSocketMethods[M]['params'],
   options: WaitOptions,
 ): Promise<EnvSocketMethods[M]['result']> {
-  const cancel = new AbortController();
-  const onSignal = (signal: NodeJS.Signals) => cancel.abort(signal);
-  for (const signal of CANCEL_SIGNALS) process.on(signal, onSignal);
   const line = new WaitingLine(options.stream, options.wording, deps.now(), deps.now);
   let asked = false;
   try {
-    return await askAgent(method, params, {
-      socketPath: deps.socketPath,
-      requestId: randomUUID(),
-      signal: cancel.signal,
-      onProgress: (progress) => {
-        if (!asked) options.beforeAsking?.();
-        asked = true;
-        line.update(progress);
-      },
+    return await callAgent(deps, method, params, (progress) => {
+      if (progress.stage !== 'asking') return;
+      if (!asked) options.beforeAsking?.();
+      asked = true;
+      line.update(progress);
     });
   } finally {
     line.stop();
+  }
+}
+
+/** Sends one request and hands each progress line to `onProgress` until the reply. Ctrl-C cancels it. */
+export async function callAgent<M extends EnvSocketMethod>(
+  deps: EnvCliDeps,
+  method: M,
+  params: EnvSocketMethods[M]['params'],
+  onProgress: (progress: EnvSocketProgress) => void,
+): Promise<EnvSocketMethods[M]['result']> {
+  const cancel = new AbortController();
+  const onSignal = (signal: NodeJS.Signals) => cancel.abort(signal);
+  for (const signal of CANCEL_SIGNALS) process.on(signal, onSignal);
+  try {
+    return await askAgent(method, params, { socketPath: deps.socketPath, requestId: randomUUID(), signal: cancel.signal, onProgress });
+  } finally {
     for (const signal of CANCEL_SIGNALS) process.off(signal, onSignal);
   }
 }

@@ -19,6 +19,14 @@ import { parsePairLink } from './net/discovery';
 import { computerLink } from './net/linkState';
 import { DeckScreen } from './screens/deck/DeckScreen';
 import { PairScreen } from './screens/pair/PairScreen';
+import { DeckHost } from './screens/computerDeck/DeckHost';
+import { TransferHost } from './screens/transfer/TransferHost';
+import { TransferShots } from './screens/transfer/TransferShots';
+import { TRANSFER_SHOTS } from './transfer/shots';
+import { DeckStorageDamaged } from './screens/computerDeck/DeckStorageDamagedView';
+import { DeckPairing } from './screens/computerDeck/DeckPairingView';
+import { deckBridge } from './platform/device';
+import { useDeckStorageDamaged } from './platform/deckStorageDamaged';
 import { STORAGE_WARNING, connectCanary, heldNotice, useConnectCanary } from './state/connectCanary';
 import type { Computer } from './state/model';
 import { iconCanary } from './state/iconCanary';
@@ -41,11 +49,15 @@ export default function App() {
   // A font that fails to load falls back to the system font rather than holding the splash.
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
+  // The computer deck's sealed storage is damaged: nothing else can work until it is reset.
+  const storageDamaged = useDeckStorageDamaged((s) => s.damaged) && deckBridge !== null;
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000' }}>
       <SafeAreaProvider>
         <DepthProvider>
-          {screen === 'app' ? (
+          {storageDamaged ? (
+            <DeckStorageDamaged bridge={deckBridge!} />
+          ) : screen === 'app' ? (
             <RecoverFromCrash>
               <Root />
             </RecoverFromCrash>
@@ -311,7 +323,8 @@ function Root() {
   const keepAwake = useStore((s) => s.settings.keepAwake);
   const url = Linking.useLinkingURL();
 
-  useEffect(() => connection.init(), []);
+  // The screenshot build draws a computer that looks connected and never connects anywhere.
+  useEffect(() => (TRANSFER_SHOTS ? undefined : connection.init()), []);
   useEffect(() => sounds.load(), []);
   useEffect(() => {
     void tellHiddenIcons();
@@ -349,9 +362,11 @@ function Root() {
   return (
     <View style={styles.fill}>
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
-      <PushedBack color={cw.case}>{showPair ? <PairScreen /> : <DeckScreen />}</PushedBack>
+      <PushedBack color={cw.case}>{showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}</PushedBack>
       <AuthHost />
+      {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
       <ConnectNotice />
+      {TRANSFER_SHOTS ? <TransferShots /> : null}
       <ToastHost />
     </View>
   );

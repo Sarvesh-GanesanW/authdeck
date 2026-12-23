@@ -11,7 +11,12 @@ export type WinHelperRequest =
   | { op: 'keys'; modifiers: number[]; vk: number }
   | { op: 'text'; text: string }
   | { op: 'focus'; exe: string | null; aumid: string | null }
-  | { op: 'foreground' };
+  | { op: 'foreground' }
+  /** Focus return (computer deck): the foreground window's handle and process. */
+  | { op: 'frontWindow' }
+  /** The first app window below `window` in the z-order that belongs to a process other than `pid`. */
+  | { op: 'windowBelow'; window: string; pid: number }
+  | { op: 'raiseWindow'; window: string };
 
 /** How to tell whether an app is open, without ever starting it. */
 export type OpenProbe =

@@ -13,6 +13,7 @@ import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { showFailure } from './feedback';
 import { accountGlyph, accountName, deviceGlyph, lastHeard, shortDate } from './format';
 import { Hint, ItemRow, SectionHeading } from './parts';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 interface RemovedDevice {
   name: string;
@@ -138,11 +139,11 @@ export function BackupSection({ recovery, storage }: Pick<VaultSnapshot, 'recove
         titleColor={saved && !finishing ? undefined : cw.run}
         detail={
           finishing
-            ? 'Your new vault and phrase are on this phone. AuthDeck finishes saving the vault to the computer when the computer is connected and the vault is open.'
+            ? `Your new vault and phrase are on ${THIS_DEVICE}. AuthDeck finishes saving the vault to the computer when the computer is connected and the vault is open.`
             : recovery.savedAt !== null
               ? `Checked on ${shortDate(recovery.savedAt)}. Needed to restore the vault on a new device if all of these are lost.`
               : neverSet
-                ? "This vault's recovery phrase was never shown and checked, so nothing can bring the vault back if this phone is lost. Set one up now."
+                ? `This vault's recovery phrase was never shown and checked, so nothing can bring the vault back if ${THIS_DEVICE} is lost. Set one up now.`
                 : 'Without the recovery phrase, losing every device here loses the vault.'
         }
       />

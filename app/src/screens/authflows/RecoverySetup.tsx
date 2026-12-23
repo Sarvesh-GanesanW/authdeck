@@ -1,12 +1,15 @@
 /**
  * The recovery phrase: shown once, then three of its words typed back. Used by the first-run
  * intro (after the vault is made) and from the vault screen's "Make a new phrase".
- * The phrase lives only in component state and is dropped when the surface closes.
+ * The words are read from the engine's flow into useAuthUi only while the vault is open, and
+ * dropped with the flow when the surface closes.
  */
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { deckBridge, device } from '../../platform/device';
+import { type ReactNode, useEffect, useState } from 'react';
+import { View } from 'react-native';
 
 import type { SurfaceProps } from '../../auth/contract';
+import { useAuthUi } from '../../auth/ui';
 import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { GhostButton, LinkButton, PrimaryButton } from '../../ui/controls';
@@ -20,6 +23,7 @@ import { usePhraseEntry } from './phraseEntry';
 import { vaultFeatures } from '../../vault/features';
 import { deviceUnlockWords } from '../../auth/engine/lockWords';
 import { CHECK_COUNT, describePositions, normalizeWord, pickCheckPositions, suggestWords } from './phrase';
+import { THIS_DEVICE } from '../../platform/deviceNoun';
 
 /** Where the phrase steps sit in the flow that shows them. */
 export interface StepNumbers {
@@ -41,7 +45,6 @@ const SOLO_STEPS: StepNumbers = { show: 2, check: 3, total: 3 };
  */
 export function RecoverySetup({ onClose }: SurfaceProps) {
   const vault = useVault();
-  const [made, setMade] = useState<{ phrase: string[]; flow: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const solo = !vaultFeatures.multiDevice;
@@ -49,7 +52,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
   const neverSet = solo && vault.recovery.neverSet === true;
   const [lost, setLost] = useState(neverSet);
   const hadPhrase = solo || vault.recovery.savedAt !== null;
-  const steps = usePhraseSteps({ made, steps: solo ? SOLO_STEPS : REPLACE_STEPS, onClose, onDone: onClose });
+  const steps = usePhraseSteps({ steps: solo ? SOLO_STEPS : REPLACE_STEPS, onClose, onDone: onClose });
   const current = usePhraseEntry({ editable: !busy });
 
   const make = async () => {
@@ -58,7 +61,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
     try {
       const next = lost ? await vault.replaceVaultWithoutPhrase() : await vault.newRecoveryPhrase(solo ? current.words : undefined);
       current.clear();
-      setMade(next);
+      useAuthUi.getState().showPhrase(next.flow);
     } catch (e) {
       haptics.error();
       setError(plainError(e, "Couldn't make a new phrase. Check that the computer is online, then try again."));
@@ -86,9 +89,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
       <>
         {neverSet ? (
           <Text tone="dim">
-            Setting up this vault stopped before its recovery phrase was shown and checked, so nothing can bring it back if this phone is lost. AuthDeck
-            now makes the vault again with every account on this device, and gives you a new phrase to write down and check. The unfinished vault on the
-            computer is set aside and deleted after 30 days.
+            {`Setting up this vault stopped before its recovery phrase was shown and checked, so nothing can bring it back if ${THIS_DEVICE} is lost. AuthDeck now makes the vault again with every account on this device, and gives you a new phrase to write down and check. The unfinished vault on the computer is set aside and deleted after 30 days.`}
           </Text>
         ) : (
           <Text tone="dim">
@@ -98,7 +99,7 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
           </Text>
         )}
         <Text tone="dim">
-          {`Your device asks for ${deviceUnlockWords(Platform.OS)} first. Someone who gets past your phone's lock can already see every code, so this adds no new risk.`}
+          {`${deckBridge ? 'AuthDeck asks' : 'Your device asks'} for ${deviceUnlockWords(device.identity.lockPlatform())} first. ${deckBridge ? 'Someone who gets past it on this computer' : "Someone who gets past your phone's lock"} can already see every code, so this adds no new risk.`}
         </Text>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </>
@@ -160,22 +161,18 @@ export function RecoverySetup({ onClose }: SurfaceProps) {
 }
 
 /**
- * Shows the phrase, then asks for three of its words. Closing before the check asks first,
- * because the words can't be shown again. Returns null while there is no phrase yet.
+ * Shows the phrase on screen (useAuthUi), then asks for three of its words. Closing before the
+ * check asks first, because the words can't be shown again. Returns null while there is no
+ * phrase yet. While the vault is locked the words and the check are covered until it is unlocked.
  */
-export function usePhraseSteps({ made, steps, onClose, onDone }: { made: { phrase: string[]; flow: string } | null; steps: StepNumbers; onClose: () => void; onDone: () => void }): {
+export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers; onClose: () => void; onDone: () => void }): {
   view: FlowView | null;
   overlay: ReactNode;
 } {
   const vault = useVault();
   const { compact } = useScreen();
-  const phrase = made?.phrase ?? null;
-  const flow = made?.flow ?? null;
-  // Closing the surface ends its flow: an unchecked phrase change or new vault is dropped.
-  // Keyed on the flow alone: `vault` is a new object on each render.
-  const endFlow = useRef(vault.endRecoveryFlow);
-  endFlow.current = vault.endRecoveryFlow;
-  useEffect(() => (flow ? () => endFlow.current(flow) : undefined), [flow]);
+  const shown = useAuthUi((s) => s.phrase);
+  const phrase = shown?.words ?? null;
   const [stage, setStage] = useState<'show' | 'check' | 'saved' | 'pending'>('show');
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   // Chosen once, so looking at the phrase again doesn't change which words are asked for.
@@ -185,9 +182,28 @@ export function usePhraseSteps({ made, steps, onClose, onDone }: { made: { phras
   const [wrong, setWrong] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const covered = shown !== null && phrase === null && (stage === 'show' || stage === 'check');
+
+  // Typed check words are words of the phrase: they go when it is covered.
+  useEffect(() => {
+    if (!covered) return;
+    setAnswers(positions.map(() => ''));
+    setWrong([]);
+    setFocused(null);
+  }, [covered, positions]);
+
+  // Unlocked, here or anywhere else: the same words come back.
+  useEffect(() => {
+    if (!covered || vault.status !== 'open') return;
+    try {
+      useAuthUi.getState().revealPhrase();
+    } catch (e) {
+      setError(plainError(e, "Couldn't show the phrase again. Close this and make a new phrase from the vault screen."));
+    }
+  }, [covered, vault.status]);
 
   const overlay = <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />;
-  if (!phrase) return { view: null, overlay };
+  if (!shown) return { view: null, overlay };
 
   const askClose = () =>
     setConfirm({
@@ -197,6 +213,65 @@ export function usePhraseSteps({ made, steps, onClose, onDone }: { made: { phras
       danger: true,
       onConfirm: onClose,
     });
+
+  const unlock = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await vault.unlock();
+      useAuthUi.getState().revealPhrase();
+    } catch (e) {
+      haptics.error();
+      setError(plainError(e, "Couldn't unlock the vault. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (stage === 'pending') {
+    return {
+      overlay,
+      view: {
+        title: 'Phrase checked',
+        onClose: onDone,
+        footer: <PrimaryButton label="Done" onPress={onDone} />,
+        body: <Notice tone="warn">{PHRASE_NOT_ON_COMPUTER}</Notice>,
+      },
+    };
+  }
+
+  if (stage === 'saved') {
+    return {
+      overlay,
+      view: {
+        title: 'Recovery phrase saved',
+        onClose: onDone,
+        footer: <PrimaryButton label="Done" onPress={onDone} />,
+        body: (
+          <Notice tone="ok">Keep the paper somewhere safe, away from your devices. Anyone with these words and the vault folder can read your codes.</Notice>
+        ),
+      },
+    };
+  }
+
+  // Only the show and check steps hold words; covered while the vault is locked.
+  if (!phrase) {
+    return {
+      overlay,
+      view: {
+        title: stage === 'show' ? 'Your recovery phrase' : 'Check your phrase',
+        subtitle: `Step ${stage === 'show' ? steps.show : steps.check} of ${steps.total}`,
+        onClose: askClose,
+        footer: <PrimaryButton label="Unlock" icon="lock" busy={busy} onPress={() => void unlock()} />,
+        body: (
+          <>
+            <Text tone="dim">The vault locked. Unlock to see your recovery phrase again.</Text>
+            {error ? <Notice tone="danger">{error}</Notice> : null}
+          </>
+        ),
+      },
+    };
+  }
 
   const setAnswer = (i: number, text: string) => {
     setAnswers((a) => a.map((v, j) => (j === i ? text : v)));
@@ -213,7 +288,7 @@ export function usePhraseSteps({ made, steps, onClose, onDone }: { made: { phras
     setBusy(true);
     setError(null);
     try {
-      const { saved } = await vault.confirmRecoverySaved(flow!);
+      const { saved } = await vault.confirmRecoverySaved(shown.flow);
       haptics.success();
       setStage(saved ? 'saved' : 'pending');
     } catch (e) {
@@ -249,32 +324,6 @@ export function usePhraseSteps({ made, steps, onClose, onDone }: { made: { phras
               {`AuthDeck can't show these again or reset them.${CAN_BLOCK_SCREEN_CAPTURE ? ' Screenshots are blocked on this screen.' : ''}`}
             </Text>
           </>
-        ),
-      },
-    };
-  }
-
-  if (stage === 'pending') {
-    return {
-      overlay,
-      view: {
-        title: 'Phrase checked',
-        onClose: onDone,
-        footer: <PrimaryButton label="Done" onPress={onDone} />,
-        body: <Notice tone="warn">{PHRASE_NOT_ON_COMPUTER}</Notice>,
-      },
-    };
-  }
-
-  if (stage === 'saved') {
-    return {
-      overlay,
-      view: {
-        title: 'Recovery phrase saved',
-        onClose: onDone,
-        footer: <PrimaryButton label="Done" onPress={onDone} />,
-        body: (
-          <Notice tone="ok">Keep the paper somewhere safe, away from your devices. Anyone with these words and the vault folder can read your codes.</Notice>
         ),
       },
     };
