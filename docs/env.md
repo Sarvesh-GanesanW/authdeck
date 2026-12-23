@@ -640,7 +640,8 @@ acme-api lies in this repo. Carry it in Groundwork from now on? [Y/n]
 From then on every `authdeck env` command in that folder, and in every folder below it, uses the
 project. The folder need not be a git repo. A second folder on the same computer needs no code.
 `authdeck env disconnect` goes back: it offers to put the locked files into `.authdeck/`, and the last
-folder of a project ends the connection.
+folder of a project ends the connection. A file from Groundwork that doesn't pass the check is not put
+there, and a file in the repo that belongs to another set stays as it is; the command names both.
 
 **What the agent does.** It trades the code for a token that can carry the sets of this one project and
 do nothing else, and keeps it in `<AuthDeck folder>/env-groundwork.json` (owner-only). It goes only to
