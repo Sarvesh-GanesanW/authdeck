@@ -56,13 +56,26 @@ export class GitUnavailable extends Error {
   }
 }
 
+/** One of git's settings for a single run. In the environment, since a name may hold "=". */
+export type GitSetting = readonly [name: string, value: string];
+
+function withSettings(env: NodeJS.ProcessEnv, settings: readonly GitSetting[]): NodeJS.ProcessEnv {
+  const from = Number(env.GIT_CONFIG_COUNT) || 0;
+  settings.forEach(([name, value], at) => {
+    env[`GIT_CONFIG_KEY_${from + at}`] = name;
+    env[`GIT_CONFIG_VALUE_${from + at}`] = value;
+  });
+  if (settings.length > 0) env.GIT_CONFIG_COUNT = String(from + settings.length);
+  return env;
+}
+
 /** Runs git in `cwd`. Resolves with its exit code; rejects only when git can't be started. */
-export function runGit(cwd: string, args: readonly string[], input?: string, timeoutMs: number = GIT_TIMEOUT_MS): Promise<GitRun> {
+export function runGit(cwd: string, args: readonly string[], input?: string, timeoutMs: number = GIT_TIMEOUT_MS, settings: readonly GitSetting[] = []): Promise<GitRun> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       [...SAFE_CONFIG, ...args],
-      { cwd, encoding: 'buffer', env: gitEnv(), timeout: timeoutMs, maxBuffer: GIT_MAX_OUTPUT_BYTES, windowsHide: true, shell: false },
+      { cwd, encoding: 'buffer', env: withSettings(gitEnv(), settings), timeout: timeoutMs, maxBuffer: GIT_MAX_OUTPUT_BYTES, windowsHide: true, shell: false },
       (err, stdout) => {
         if (!err) return resolve({ code: 0, stdout });
         const code = (err as { code?: unknown }).code;
@@ -75,6 +88,20 @@ export function runGit(cwd: string, args: readonly string[], input?: string, tim
     child.stdin?.on('error', () => {});
     child.stdin?.end(input ?? '');
   });
+}
+
+/** What changing a branch can call. */
+const HOOK_EVENTS = ['post-checkout', 'post-index-change', 'reference-transaction'];
+
+/**
+ * Settings under which git runs no hook: none from a hooks folder (`emptyFolder` doesn't exist), and
+ * none that git's own settings name, which newer versions of git run as well.
+ */
+export async function noHooks(cwd: string, emptyFolder: string): Promise<GitSetting[]> {
+  const run = await runGit(cwd, ['config', '--null', '--name-only', '--get-regexp', '^hook\\.']);
+  const named = run.stdout.toString('utf8').split('\0').map((name) => /^(hook\..+)\.[^.]+$/s.exec(name)?.[1]);
+  const hooks = new Set([...HOOK_EVENTS.map((event) => `hook.${event}`), ...named.filter((name) => name !== undefined)]);
+  return [['core.hooksPath', emptyFolder], ...[...hooks].map((hook): GitSetting => [`${hook}.enabled`, 'false'])];
 }
 
 /** The working tree's top folder as git sees it from `folder`, or null outside a repo. */

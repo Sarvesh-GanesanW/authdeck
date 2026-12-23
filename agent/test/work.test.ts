@@ -102,6 +102,73 @@ describe('Start work', () => {
     assert.equal(fs.existsSync(path.join(folder, 'hook-ran.txt')), false);
   });
 
+  it('runs no hook that git\'s own settings name', async (t) => {
+    const folder = repo();
+    const ran = path.join(folder, 'hook-ran.txt');
+    // The second name holds signs that would end a setting on git's command line.
+    for (const [name, event] of [['mine', 'post-checkout'], ['a=b.c d', 'post-checkout'], ['refs', 'reference-transaction'], ['index', 'post-index-change']]) {
+      git(folder, 'config', `hook.${name}.event`, event!);
+      git(folder, 'config', `hook.${name}.command`, `echo ${event} >> hook-ran.txt`);
+    }
+    git(folder, 'switch', '-q', '-c', 'by-hand');
+    if (!fs.existsSync(ran)) return t.skip('this git knows no hooks in its settings');
+    fs.rmSync(ran);
+    const { ask } = await ready([folder]);
+    assert.equal((await ask('work.start', { folder: 1, branch: 'new' })).ok, true);
+    assert.equal((await ask('work.start', { folder: 1, branch: 'by-hand' })).ok, true);
+    assert.equal(fs.existsSync(ran), false);
+  });
+
+  it('never writes over a file that git ignores, such as an .env', async () => {
+    const origin = repo('origin');
+    commit(origin, '.gitignore', '.env\n', 'Ignore');
+    git(origin, 'switch', '-q', '-c', 'from-somebody');
+    fs.writeFileSync(path.join(origin, '.env'), 'KEY=theirs\n');
+    git(origin, 'add', '-f', '.env');
+    git(origin, 'commit', '-q', '-m', 'With an env file');
+    git(origin, 'switch', '-q', 'main');
+    const root = tempDir('work');
+    roots.push(root);
+    git(root, 'clone', '-q', origin, 'clone');
+    const folder = path.join(root, 'clone');
+    fs.writeFileSync(path.join(folder, '.env'), 'KEY=mine\n');
+    const { ask } = await ready([folder]);
+    const reply = await ask('work.start', { folder: 1, branch: 'from-somebody' });
+    assert.equal(fs.readFileSync(path.join(folder, '.env'), 'utf8'), 'KEY=mine\n');
+    assert.equal(reply.ok, false);
+    assert.match(reply.error!.hint!, /not in git/);
+    assert.equal(git(folder, 'branch', '--show-current'), 'main');
+  });
+
+  it('makes no branch whose name stands for something else, so no later command takes the wrong commit', async () => {
+    const origin = repo('origin');
+    git(origin, 'switch', '-q', '-c', 'origin/main');
+    commit(origin, 'planted.txt', 'x\n', 'Planted');
+    git(origin, 'switch', '-q', 'main');
+    const root = tempDir('work');
+    roots.push(root);
+    git(root, 'clone', '-q', origin, 'clone');
+    const folder = path.join(root, 'clone');
+    git(folder, 'tag', 'v1');
+    const commitName = git(folder, 'rev-parse', '--short=10', 'HEAD');
+    const { ask } = await ready([folder]);
+    const before = git(folder, 'for-each-ref');
+    for (const branch of ['origin/main', 'origin/not-there-yet', 'Origin/main', 'origin', 'refs/heads/main', 'refs/heads/x', 'heads/main', 'heads/x', 'tags/v1', 'remotes/origin/main', 'v1', commitName]) {
+      const reply = await ask('work.start', { folder: 1, branch });
+      assert.equal(reply.error?.code, 'bad_request', branch);
+      assert.match(reply.error!.message, /something else/, branch);
+    }
+    for (const packed of [false, true]) {
+      if (packed) git(folder, 'pack-refs', '--all');
+      for (const branch of ['MAIN', 'Main']) assert.match((await ask('work.start', { folder: 1, branch })).error?.message ?? 'made', /other letters/, branch);
+    }
+    assert.equal(git(folder, 'for-each-ref'), before);
+    assert.equal(git(folder, 'branch', '--show-current'), 'main');
+    // A branch somebody made by hand under such a name is still theirs to go to.
+    git(folder, 'branch', 'heads/mine');
+    assert.equal((await ask('work.start', { folder: 1, branch: 'heads/mine' })).result?.created, false);
+  });
+
   it('never throws changes away: it says what stands in the way, without a path', async () => {
     const folder = repo();
     git(folder, 'switch', '-q', '-c', 'side');

@@ -9,7 +9,7 @@ import type { ActionRunner } from '../actions/runner';
 import type { AppCatalog } from '../apps/catalog';
 import type { InstalledApp } from '../apps/types';
 import type { AgentConfig, ProjectFolder } from '../config';
-import { COMMIT_HASH_PATTERN, GitUnavailable, displayText, gitTopLevel, runGit } from '../env/git';
+import { COMMIT_HASH_PATTERN, GitUnavailable, displayText, gitTopLevel, noHooks, runGit } from '../env/git';
 import { AgentError, PlainError } from '../errors';
 import { readOwnFile, writeOwnFile } from '../ownFile';
 import { printableName } from '../pairing';
@@ -24,6 +24,8 @@ const MAX_COMMITS = 50;
 const MAX_SUBJECT_CHARS = 200;
 /** Changing to a branch may write a whole working tree. */
 const SWITCH_TIMEOUT_MS = 120_000;
+/** Begins of names that git reads as another place: a branch "heads/x" would stand before the branch x. */
+const GIT_PLACES = ['refs', 'heads', 'tags', 'remotes'];
 
 /** Editors Start work can open a folder in, first found first. A project may name another one of these. */
 const EDITORS = [
@@ -174,11 +176,15 @@ export class WorkRecipes {
 
   /** Changes to the branch, making it when it isn't there. Returns whether it was made. */
   private async toBranch(folder: ProjectFolder, branch: string): Promise<boolean> {
-    if ((await this.commit(folder, `refs/heads/${branch}`)) !== null) {
+    // On Windows and a Mac "Fix" and "fix" are one file to git, which then mixes the two branches up.
+    const same = (await this.read(folder, ['for-each-ref', '--ignore-case', '--format=%(refname)', `refs/heads/${branch}`])).split('\n').filter((ref) => ref.toLowerCase() === `refs/heads/${branch}`.toLowerCase());
+    if (same.includes(`refs/heads/${branch}`)) {
       await this.switchTo(folder, ['--no-guess', branch]);
       this.remember(folder, branch, null);
       return false;
     }
+    if (same.length > 0) throw new PlainError('failed', 'There is a branch with this name already, written in other letters.', 'Rename one of the two.');
+    if (await this.meansSomethingElse(folder, branch)) throw new PlainError('bad_request', 'This name already stands for something else in the project, so no branch can have it.', 'Give the branch another name.');
     // Begun on another computer: go on with it.
     if ((await this.commit(folder, `refs/remotes/origin/${branch}`)) !== null) {
       await this.switchTo(folder, ['-c', branch, '--track', `refs/remotes/origin/${branch}`]);
@@ -191,13 +197,25 @@ export class WorkRecipes {
     return true;
   }
 
+  /**
+   * A tag, a commit or a branch of origin answers to this name now, or will after the next fetch. Git
+   * looks at the branches here first, so `git reset --hard origin/main` would then take the new one.
+   */
+  private async meansSomethingElse(folder: ProjectFolder, branch: string): Promise<boolean> {
+    const first = branch.split('/', 1)[0]!.toLowerCase();
+    const remotes = (await this.read(folder, ['remote'])).split('\n').map((name) => name.trim().toLowerCase());
+    if (GIT_PLACES.includes(first) || remotes.includes(first)) return true;
+    return (await runGit(folder.path, ['rev-parse', '--verify', '--quiet', '--end-of-options', branch])).code === 0;
+  }
+
   private async switchTo(folder: ProjectFolder, args: string[]): Promise<void> {
-    // Hooks would run the repo's own programs; there are none in a folder that doesn't exist.
-    const run = await runGit(folder.path, ['-c', `core.hooksPath=${path.join(this.deps.home, 'no-hooks')}`, 'switch', '--quiet', ...args], undefined, SWITCH_TIMEOUT_MS);
+    // Hooks would run programs of the repo. A file git ignores (an .env) would be lost for good.
+    const settings = await noHooks(folder.path, path.join(this.deps.home, 'no-hooks'));
+    const run = await runGit(folder.path, ['switch', '--quiet', '--no-overwrite-ignore', ...args], undefined, SWITCH_TIMEOUT_MS, settings);
     if (run.code === 0) return;
     const dirty = (await this.read(folder, ['status', '--porcelain=v1', '--untracked-files=no', '--ignore-submodules'])).trim() !== '';
     if (dirty) throw new PlainError('failed', 'There are changes in the folder that are not committed and stand in the way.', 'Commit them or put them aside on the computer, then press again.');
-    throw new PlainError('failed', 'Git did not change to this branch.', 'Look at the project folder on the computer: the branch may be open in another folder.');
+    throw new PlainError('failed', 'Git did not change to this branch.', 'Look at the project folder on the computer: the branch may be open in another folder, or bring a file that you have there and that is not in git.');
   }
 
   /** Where new work begins: the main branch, as far as this computer knows it. Nothing is fetched. */
