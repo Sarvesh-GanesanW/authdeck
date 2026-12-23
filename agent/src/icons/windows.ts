@@ -75,9 +75,10 @@ public static class AuthDeckIcons {
       if (Image.GetPixelFormatSize(opaque.PixelFormat) != 32) return new Bitmap(opaque);
       Rectangle rect = new Rectangle(0, 0, opaque.Width, opaque.Height);
       BitmapData data = opaque.LockBits(rect, ImageLockMode.ReadOnly, opaque.PixelFormat);
-      byte[] bits = new byte[Math.Abs(data.Stride) * data.Height];
-      int stride = data.Stride;
-      Marshal.Copy(data.Scan0, bits, 0, bits.Length);
+      int rowBytes = opaque.Width * 4;
+      byte[] bits = new byte[rowBytes * data.Height];
+      // Row by row: a picture stored bottom-up has a negative stride, and its first row is the last in memory.
+      for (int y = 0; y < data.Height; y++) Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), bits, y * rowBytes, rowBytes);
       opaque.UnlockBits(data);
 
       bool hasAlpha = false;
@@ -87,7 +88,7 @@ public static class AuthDeckIcons {
       using (Bitmap premultiplied = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppPArgb)) {
         BitmapData target = premultiplied.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         for (int y = 0; y < rect.Height; y++) {
-          Marshal.Copy(bits, y * Math.Abs(stride), IntPtr.Add(target.Scan0, y * target.Stride), rect.Width * 4);
+          Marshal.Copy(bits, y * rowBytes, IntPtr.Add(target.Scan0, y * target.Stride), rect.Width * 4);
         }
         premultiplied.UnlockBits(target);
         Bitmap straight = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);

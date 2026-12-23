@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { windowsAppsFromScan, windowsScanScript } from '../src/apps/windows';
-import { windowsIconScript } from '../src/icons/windows';
+import { renderWindowsIcons, windowsIconScript } from '../src/icons/windows';
 import { extractMarkedJson, powerShellJsonLiteral, powerShellStdin } from '../src/platform/powershell';
 import { asciiJson, winHelperScript } from '../src/platform/winHelper';
 
@@ -83,6 +83,14 @@ describe('Windows icon and helper scripts', () => {
     assert.match(script, /ExtractAssociatedIcon/);
     // The C# here-string must not be closed early.
     assert.equal(script.match(/^'@/gm)?.length, 1);
+    // Windows may store a picture bottom-up: copied in one go from its first row, that reads past its end.
+    assert.doesNotMatch(script, /bits\.Length\);/);
+  });
+
+  it('draws the pictures of programs', { skip: process.platform !== 'win32' }, async () => {
+    const jobs = ['explorer.exe', 'System32\\cmd.exe', 'System32\\msiexec.exe', 'not there.exe'].map((name) => ({ path: `${process.env.SystemRoot}\\${name}` }));
+    const pngs = await renderWindowsIcons(jobs);
+    assert.deepEqual(pngs.map((png) => png !== null && Buffer.from(png, 'base64').subarray(1, 4).toString()), ['PNG', 'PNG', 'PNG', false]);
   });
 
   it('helper script is ASCII (written without a BOM) and handles every op', () => {
