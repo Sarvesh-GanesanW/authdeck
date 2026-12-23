@@ -3,10 +3,10 @@
 // (src/auth/ui.ts); each prints `RESULT <json>` for phraseCover.test.ts and the review PoC.
 // No phrase word is printed: only whether words were found.
 const { actions, bootComputer, engineMod, message, sleep } = await import(new URL('./harness.mts', import.meta.url).href);
-const { pathToFileURL } = await import('node:url');
+const { fileURLToPath, pathToFileURL } = await import('node:url');
 const pathMod = await import('node:path');
 
-const APP = pathMod.dirname(pathMod.dirname(pathMod.dirname(new URL(import.meta.url).pathname)));
+const APP = pathMod.dirname(pathMod.dirname(pathMod.dirname(fileURLToPath(import.meta.url))));
 const { useAuthUi } = await import(pathToFileURL(pathMod.join(APP, 'src/auth/ui.ts')).href);
 
 // The app-state listener the engine registers, so a scenario can send the app to the background.
