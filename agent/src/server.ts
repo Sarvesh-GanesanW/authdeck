@@ -25,7 +25,7 @@ import { LinkResponder, type ResponderHost } from './link/handshakes';
 import { linkFingerprint, type LinkKeyPair } from './link/keys';
 import { MAX_NOISE_MESSAGE } from './link/noise';
 import { printableName, type Pairing } from './pairing';
-import { browserName, doorFor, isLoopbackAddress, isLoopbackOrigin, isWebsiteOrigin, websiteMayCall, websiteMayHear, type Door } from './websites';
+import { browserName, doorFor, isLoopbackAddress, isLoopbackOrigin, isWebsiteOrigin, namesThisComputer, websiteMayCall, websiteMayHear, type Door } from './websites';
 import {
   HELLO_PATH,
   DECK_FEATURE,
@@ -130,6 +130,9 @@ const PLAINTEXT_CLIENT_REFUSAL: ProtocolError = {
 const nodeRandom: RandomBytes = (length) => new Uint8Array(crypto.randomBytes(length));
 /** Per paired device, across its connections. A device syncing a large vault sends batches back to back; this allows that, not a flood. */
 export const VAULT_APPEND_RATE: RateLimit = { burst: 30, refillMs: 500 };
+/** A website asks for its deck, pictures and presses: short messages, and no more of them than this, all its browsers together. */
+export const MAX_WEBSITE_MESSAGE_BYTES = 64 * 1024;
+export const WEBSITE_REQUEST_RATE: RateLimit = { burst: 300, refillMs: 50 };
 /** Per paired device. Each request is shown on every other device, so only a few may come at once. */
 export const VAULT_JOIN_REQUEST_RATE: RateLimit = { burst: 4, refillMs: 15_000 };
 /** vault.read, vault.list and the beacon and fork reads: a whole folder is at most about 25 pages. */
@@ -305,6 +308,7 @@ export class AgentServer {
   private nextActionId = 1;
   private readonly joins: JoinRelay;
   private readonly deviceLimits = new Map<string, DeviceLimits>();
+  private readonly websiteLimits = new Map<string, RateLimiter>();
   private readonly random: RandomBytes;
   private readonly now: () => number;
   /** Connections whose HTTP request (upgrade or hello) has not finished, by peer address. */
@@ -469,6 +473,10 @@ export class AgentServer {
     const pathname = new URL(req.url ?? '/', 'http://agent').pathname;
     if (pathname !== HELLO_PATH) {
       res.writeHead(404, { ...close, 'Content-Type': 'text/plain' }).end('Not found');
+      return;
+    }
+    if (!namesThisComputer(req.headers.host)) {
+      res.writeHead(421, { ...close, 'Content-Type': 'text/plain' }).end('Ask for this computer by its address.');
       return;
     }
     // The native app reads this without CORS; only the web build on localhost, the computer deck and
@@ -660,6 +668,7 @@ export class AgentServer {
         asRefusal(() => {
           const device = pairing.session(linkKey, session.door);
           this.refuseDeckFromNetwork(session, device.form, 'sign-in');
+          if (device.site !== undefined) this.refuseBrowserFromNetwork(session);
           this.keyProven(session, toBase64Url(linkKey));
           return device;
         }),
@@ -681,6 +690,7 @@ export class AgentServer {
       pairWithPin: (linkKey, request) =>
         asRefusal(() => {
           this.refuseDeckFromNetwork(session, request.form, 'pairing');
+          if (request.scope === 'press') this.refuseBrowserFromNetwork(session);
           return pairing.pairWithPin(linkKey, request, session.door, session.browser);
         }),
       endPin: (end) => {
@@ -705,6 +715,13 @@ export class AgentServer {
     if (form !== 'computer' || isLoopbackAddress(session.address)) return;
     this.deps.log(`[${timestamp()}] refused a computer deck ${attempt} from ${printableName(session.address)}: the deck connects from this computer only`);
     throw new AgentError('unauthorized', 'The computer deck can only connect from the computer it runs on.', 'Open the deck from AuthDeck Agent on this computer.');
+  }
+
+  /** A browser that may press keys and nothing else does so on this computer only, also for a page on localhost. */
+  private refuseBrowserFromNetwork(session: Session): void {
+    if (isLoopbackAddress(session.address)) return;
+    this.deps.log(`[${timestamp()}] refused a browser from ${printableName(session.address)}: a page that presses keys has to be open on this computer`);
+    throw new AgentError('unauthorized', 'This page can only show the deck of the computer it is open on.', 'Open it in a browser on that computer.');
   }
 
   private checkPinPause(address: string): void {
@@ -757,7 +774,7 @@ export class AgentServer {
       envPeer: null,
       deckPeer: null,
     };
-    session.responder = new LinkResponder(this.linkHostFor(session), this.deps.linkKey, this.random, MAX_MESSAGE_BYTES);
+    session.responder = new LinkResponder(this.linkHostFor(session), this.deps.linkKey, this.random, door.kind === 'website' ? MAX_WEBSITE_MESSAGE_BYTES : MAX_MESSAGE_BYTES);
     this.sessions.add(session);
     socket.on('pong', () => {
       session.alive = true;
@@ -935,11 +952,22 @@ export class AgentServer {
       return;
     }
     if (session.deviceId === null && !this.signIn(session)) return;
+    if (session.device?.site !== undefined && !this.websiteLimit(session.device.site).tryTake()) {
+      this.deps.log(`[${timestamp()}] dropped ${session.device.site}: too many requests at once`);
+      this.breakLink(session, 'too many requests');
+      return;
+    }
     if (message !== null) {
       this.handleMessage(session, message).catch((err: unknown) => this.guarded('a request', () => this.cutOff(session), () => {
         throw err;
       }));
     }
+  }
+
+  private websiteLimit(site: string): RateLimiter {
+    let limit = this.websiteLimits.get(site);
+    if (!limit) this.websiteLimits.set(site, (limit = new RateLimiter(WEBSITE_REQUEST_RATE, this.now)));
+    return limit;
   }
 
   /** The device's first encrypted frame opened: it holds the keys, so it is signed in now. */

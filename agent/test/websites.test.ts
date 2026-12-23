@@ -272,7 +272,7 @@ describe('what an attacked website can do', () => {
     const hidden = [text('x'), text(''), press('v', ['mod']), press('v', ['ctrl', 'shift']), press('v', ['meta']), press('a'), press('7', ['shift']), press('/'), steps(press('s', ['mod'], editor), launch, text('x')), steps(launch, press('v', ['mod']))];
     for (const browser of ['win:lnk:C:\\apps\\Google Chrome.lnk', 'com.apple.Safari', 'org.mozilla.firefox', 'company.thebrowser.Browser', 'win:lnk:C:\\apps\\Microsoft Edge.lnk']) hidden.push(press('v', ['mod'], browser), steps(press('l', ['mod'], browser), text('x')));
     for (const action of hidden) assert.equal(wouldTypeIntoPage(action), true, JSON.stringify(action));
-    for (const action of [press('s', ['mod']), press('v', ['alt']), press('enter'), press('space'), press('f5'), press('v', ['mod'], editor), press('a', [], editor), steps(press('l', ['mod'], editor), text('x')), launch]) assert.equal(wouldTypeIntoPage(action), false, JSON.stringify(action));
+    for (const action of [press('s', ['mod']), press('v', ['alt']), press('escape'), press('f5'), press('v', ['mod'], editor), press('a', [], editor), steps(press('l', ['mod'], editor), text('x')), launch]) assert.equal(wouldTypeIntoPage(action), false, JSON.stringify(action));
   });
 
   it('presses the stored key, whatever else it sends', async () => {

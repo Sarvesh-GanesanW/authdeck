@@ -7,6 +7,7 @@
  * on the list its person keeps in the agent's window. The list is empty at first. Every other page is refused, also `null` (a sandboxed
  * frame, a file) and plain http.
  */
+import net from 'node:net';
 import type { DeckEventName, DeckMethod, EnvEventName, EnvMethod, EventName, FileEventName, FileMethod, Method } from './protocol';
 import { COMPUTER_DECK_ORIGIN, WEBSITE_METHODS } from './protocol';
 
@@ -40,6 +41,20 @@ export function isLoopbackOrigin(origin: string): boolean {
 /** Whether a connection comes from this computer. A browser on another one can't show this deck. */
 export function isLoopbackAddress(address: string | undefined): boolean {
   return address === '::1' || /^(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(address ?? '');
+}
+
+const LOCAL_NAME = /^(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+local|localhost)\.?$/;
+
+/**
+ * Whether a request names this computer as the app does: by an address, "localhost" or a .local
+ * name. Whoever owns another name can point it at this computer; a page under it then counts as the
+ * same website as the agent, and its browser sends no Origin. No Host at all comes from no browser.
+ */
+export function namesThisComputer(host: string | undefined): boolean {
+  if (host === undefined) return true;
+  const name = host.toLowerCase().replace(/:\d{1,5}$/, '');
+  const inBrackets = /^\[([^\]%]+)(?:%[\w.-]+)?\]$/.exec(name)?.[1];
+  return inBrackets !== undefined ? net.isIPv6(inBrackets) : net.isIPv4(name) || LOCAL_NAME.test(name);
 }
 
 export class BadWebsite extends Error {}

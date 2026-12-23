@@ -16,7 +16,8 @@ import { allowedWebsites, printableName } from '../pairing';
 import type { AppIcon, DeckMethod, DeckMethods, DeckPageView, DeckPressResult, DeckRun, Platform, SharedKey, SharedPage } from '../protocol';
 import { RateLimiter, type RateLimit } from '../rateLimit';
 import type { WorkRecipes } from '../work/recipes';
-import { checkedPages, keyView, publicKeyId, runsCommand, stepsOf } from './pages';
+import { isLoopbackOrigin } from '../websites';
+import { checkedPages, keyView, pressesKeys, publicId, runsCommand, stepsOf } from './pages';
 import type { DeckLinkPort, DeckPeer } from './peers';
 import type { SiteKeys } from './siteKeys';
 
@@ -41,7 +42,7 @@ export interface PressQuestion {
   /** What it does, in the agent's words: "Command in terminal", "npm run dev". */
   title: string;
   detail: string;
-  /** Aborted when nobody answered in time; the window then goes away by itself. */
+  /** Aborted when nobody answered in time, or the website was taken away; the window then goes away by itself. */
   signal: AbortSignal;
 }
 
@@ -92,6 +93,21 @@ interface Placed {
   key: SharedKey;
 }
 
+/** A page as it is shared, with the id of each of its keys. */
+interface ShownPage {
+  id: string;
+  deviceId: string;
+  page: SharedPage;
+  ids: (string | null)[];
+}
+
+/** The one question that may stand open on the computer. */
+interface OpenQuestion {
+  peer: DeckPeer;
+  /** Takes it back: nobody may answer it anymore. */
+  drop(): void;
+}
+
 interface Limits {
   press: RateLimiter;
   read: RateLimiter;
@@ -102,11 +118,14 @@ interface Limits {
 export class DeckAgent implements DeckLinkHandler {
   private shares = new Map<string, SharedPage[]>();
   private placed = new Map<string, Placed>();
+  private shown: ShownPage[] = [];
   private readonly runs = new Map<string, DeckRun>();
   private readonly busy = new Set<string>();
   private readonly limits = new Map<string, Limits>();
   private readonly pausedSites = new Map<string, number>();
-  private asking = false;
+  private question: OpenQuestion | null = null;
+  /** Keys a website pressed that are still sending keys to the computer. */
+  private pressing = 0;
   private port: DeckLinkPort = { peers: () => [], nextActionId: () => 0 };
   private readonly now: () => number;
   private seen = '';
@@ -135,6 +154,7 @@ export class DeckAgent implements DeckLinkHandler {
     if (signature === this.seen) return;
     this.seen = signature;
     this.deps.siteKeys.settingsChanged();
+    if (this.question && !this.mayPress(this.question.peer)) this.question.drop();
     const wanted = this.wanted();
     const paired = new Set(this.deps.config().devices.map((d) => d.deviceId));
     const kept = new Map([...this.shares].filter(([deviceId]) => wanted && paired.has(deviceId)));
@@ -191,6 +211,7 @@ export class DeckAgent implements DeckLinkHandler {
         return { folders: await this.deps.work.folders() } satisfies DeckMethods['work.folders']['result'];
       case 'work.start': {
         take(limits.work);
+        if (peer.site !== null) this.refuseWhileAsking();
         const { folder, branch } = this.deps.work.checked(params);
         return this.recorded(peer, { title: 'Start work', detail: `${branch} in ${folder.name}` }, `start work on ${branch}`, () => this.deps.work.start(folder, branch));
       }
@@ -220,15 +241,12 @@ export class DeckAgent implements DeckLinkHandler {
   private pages(): DeckPageView[] {
     const marked = new Set(this.deps.config().askFirst ?? []);
     const views: DeckPageView[] = [];
-    for (const [deviceId, pages] of this.shares) {
-      for (const page of pages) {
-        const slots = page.slots.map((key) => {
-          if (key === null) return null;
-          const id = publicKeyId(deviceId, page.id, key.id);
-          return keyView(id, key, key.ask === true || marked.has(id), this.runs.get(id) ?? null);
-        });
-        if (slots.some((slot) => slot !== null)) views.push({ id: publicKeyId(deviceId, page.id, ''), name: page.name, from: this.nameOf(deviceId), slots });
-      }
+    for (const { id: pageId, deviceId, page, ids } of this.shown) {
+      const slots = page.slots.map((key, at) => {
+        const id = ids[at];
+        return key === null || !id ? null : keyView(id, key, key.ask === true || marked.has(id), this.runs.get(id) ?? null);
+      });
+      if (slots.some((slot) => slot !== null)) views.push({ id: pageId, name: page.name, from: this.nameOf(deviceId), slots });
     }
     return views;
   }
@@ -246,6 +264,7 @@ export class DeckAgent implements DeckLinkHandler {
   private async press(peer: DeckPeer, id: unknown): Promise<DeckPressResult> {
     const placed = typeof id === 'string' ? this.placed.get(id) : undefined;
     if (!placed) throw new PlainError('not_found', 'This key is not on the deck anymore.');
+    if (peer.site !== null) this.refuseWhileAsking();
     if (this.busy.has(placed.id)) throw new PlainError('rate_limited', 'This key is still running.');
     this.busy.add(placed.id);
     try {
@@ -253,9 +272,15 @@ export class DeckAgent implements DeckLinkHandler {
       const activity = describeActivity(key.action, this.deps.platform, this.appName);
       return await this.recorded(peer, { title: key.label || activity.title, detail: activity.detail }, summarizeAction(key.action), async () => {
         if (peer.site !== null && (key.ask === true || (this.deps.config().askFirst ?? []).includes(placed.id))) {
-          await this.askHere({ site: peer.site, key: key.label || activity.title, title: activity.title, detail: this.everyStep(key) });
+          await this.askHere(peer, { site: peer.site, key: key.label || activity.title, title: activity.title, detail: this.everyStep(key) });
         }
-        return this.runKey(placed.id, () => this.deps.runner.run({ action: key.action, ...(page.cwd ? { cwd: page.cwd } : {}) }));
+        const counts = peer.site !== null && pressesKeys(key.action);
+        if (counts) this.pressing += 1;
+        try {
+          return await this.runKey(placed.id, () => this.deps.runner.run({ action: key.action, ...(page.cwd ? { cwd: page.cwd } : {}) }, { website: peer.site !== null }));
+        } finally {
+          if (counts) this.pressing -= 1;
+        }
       });
     } finally {
       this.busy.delete(placed.id);
@@ -276,28 +301,42 @@ export class DeckAgent implements DeckLinkHandler {
     }
   }
 
-  private async askHere(question: Omit<PressQuestion, 'signal'>): Promise<void> {
+  /** Whether the browser is still paired and its website still allowed. */
+  private mayPress(peer: DeckPeer): boolean {
+    const config = this.deps.config();
+    const paired = (config.websiteDevices ?? []).some((d) => d.deviceId === peer.deviceId && d.site === peer.site);
+    return paired && peer.site !== null && (isLoopbackOrigin(peer.site) || allowedWebsites(config).includes(peer.site));
+  }
+
+  /** While the question stands open no website does anything here: a key could press its button. */
+  private refuseWhileAsking(): void {
+    if (this.question) throw new PlainError('refused', 'The computer is already asking about a key. Until that is answered, no website can do anything here.');
+  }
+
+  private async askHere(peer: DeckPeer, question: Omit<PressQuestion, 'signal'>): Promise<void> {
     if (!this.deps.ask) throw new PlainError('refused', 'This key asks on the computer first, and AuthDeck Agent has no window open there to ask in.');
-    if (this.asking) throw new PlainError('refused', 'The computer is already asking about another key.');
+    if (this.pressing > 0) throw new PlainError('refused', 'Another key is still pressing keys on the computer. Try again in a moment.');
     const paused = this.pausedSites.get(question.site) ?? 0;
     if (this.now() < paused) throw new PlainError('refused', 'Somebody said no on the computer a moment ago. Wait a little and try again.');
-    this.asking = true;
-    const late = new AbortController();
+    const over = new AbortController();
     let timer: NodeJS.Timeout | null = null;
     try {
-      const timeout = new Promise<'late'>((resolve) => {
-        timer = setTimeout(() => {
-          resolve('late');
-          late.abort();
-        }, this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS);
+      const noAnswer = new Promise<'late' | 'gone'>((resolve) => {
+        const end = (why: 'late' | 'gone') => {
+          resolve(why);
+          over.abort();
+        };
+        timer = setTimeout(() => end('late'), this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS);
+        this.question = { peer, drop: () => end('gone') };
       });
-      const answer = await Promise.race([this.deps.ask({ ...question, signal: late.signal }), timeout]);
+      const answer = await Promise.race([noAnswer, this.deps.ask({ ...question, signal: over.signal })]);
+      if (answer === 'gone' || !this.mayPress(peer)) throw new PlainError('not_allowed', 'This website is not connected with the computer anymore.');
       if (answer === true) return;
       this.pausedSites.set(question.site, this.now() + ASK_PAUSE_MS);
       throw new PlainError('refused', answer === 'late' ? 'Nobody answered on the computer.' : 'Somebody said no on the computer.');
     } finally {
       if (timer) clearTimeout(timer);
-      this.asking = false;
+      this.question = null;
     }
   }
 
@@ -378,14 +417,18 @@ export class DeckAgent implements DeckLinkHandler {
   private setShares(shares: Map<string, SharedPage[]>): void {
     this.shares = shares;
     this.placed = new Map();
+    this.shown = [];
     for (const [deviceId, pages] of shares) {
       for (const page of pages) {
-        for (const key of page.slots) {
-          if (key) {
-            const id = publicKeyId(deviceId, page.id, key.id);
-            this.placed.set(id, { id, deviceId, page, key });
-          }
-        }
+        const ids = page.slots.map((key) => {
+          if (key === null) return null;
+          let id = publicId(deviceId, 'key', key.id);
+          // The app gives every key an id of its own. Should one come twice, each still runs only itself.
+          for (let again = 2; this.placed.has(id); again++) id = publicId(deviceId, 'key', `${key.id} ${again}`);
+          this.placed.set(id, { id, deviceId, page, key });
+          return id;
+        });
+        this.shown.push({ id: publicId(deviceId, 'page', page.id), deviceId, page, ids });
       }
     }
     for (const id of this.runs.keys()) if (!this.placed.has(id)) this.runs.delete(id);

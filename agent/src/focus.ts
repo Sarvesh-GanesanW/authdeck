@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tokenizeExec } from './apps/desktopFile';
 import type { InstalledApp } from './apps/types';
+import { looksLikeBrowser } from './browsers';
 import { linuxSession } from './host';
 import type { WinHelper } from './platform/winHelper';
 import type { FocusInfo, Platform } from './protocol';
@@ -34,12 +35,19 @@ export function matchMacApp(apps: readonly InstalledApp[], front: MacFrontApp): 
   return { supported: true, appId: app?.entry.id ?? null, name: app?.entry.name ?? front.name };
 }
 
-async function macFocus(apps: readonly InstalledApp[]): Promise<FocusInfo> {
+/** The app in front: which of `apps` it is, and what the system calls its program. */
+interface Front {
+  match(apps: readonly InstalledApp[]): FocusInfo;
+  program: string;
+}
+
+async function macFront(): Promise<Front | null> {
   const front = await runProcess('lsappinfo', ['front'], { timeoutMs: PROBE_TIMEOUT_MS });
   const asn = front.stdout.trim();
-  if (front.exitCode !== 0 || asn === '' || asn.includes('NULL')) return UNKNOWN_FOCUS;
+  if (front.exitCode !== 0 || asn === '' || asn.includes('NULL')) return null;
   const info = await runProcess('lsappinfo', ['info', '-only', 'name', '-only', 'bundlepath', '-only', 'bundleid', asn], { timeoutMs: PROBE_TIMEOUT_MS });
-  return matchMacApp(apps, parseLsappinfo(info.stdout));
+  const app = parseLsappinfo(info.stdout);
+  return { match: (apps) => matchMacApp(apps, app), program: `${app.bundleId ?? ''} ${app.bundlePath ?? ''}` };
 }
 
 export interface WindowsFrontApp {
@@ -56,10 +64,11 @@ export function matchWindowsApp(apps: readonly InstalledApp[], front: WindowsFro
   return { supported: true, appId: app?.entry.id ?? null, name: app?.entry.name ?? front.name };
 }
 
-async function windowsFocus(apps: readonly InstalledApp[], helper: WinHelper): Promise<FocusInfo> {
+async function windowsFront(helper: WinHelper): Promise<Front | null> {
   const response = await helper.request({ op: 'foreground' });
-  if (!response.ok) return UNKNOWN_FOCUS;
-  return matchWindowsApp(apps, { exe: response.exe ?? null, aumid: response.aumid ?? null, name: response.name ?? '' });
+  if (!response.ok) return null;
+  const app: WindowsFrontApp = { exe: response.exe ?? null, aumid: response.aumid ?? null, name: response.name ?? '' };
+  return { match: (apps) => matchWindowsApp(apps, app), program: `${app.exe ?? ''} ${app.aumid ?? ''}` };
 }
 
 /** WM_CLASS from `xprop -id <wid> WM_CLASS`: `WM_CLASS(STRING) = "code", "Code"` -> ["code", "Code"]. */
@@ -84,17 +93,18 @@ export function matchLinuxApp(apps: readonly InstalledApp[], front: LinuxFrontWi
   return { supported: true, appId: app?.entry.id ?? null, name: app?.entry.name ?? fallbackName };
 }
 
-async function linuxFocus(apps: readonly InstalledApp[]): Promise<FocusInfo> {
+async function linuxFront(): Promise<Front | null> {
   const active = await runProcess('xdotool', ['getactivewindow'], { timeoutMs: PROBE_TIMEOUT_MS });
   const windowId = active.stdout.trim();
-  if (active.exitCode !== 0 || !/^\d+$/.test(windowId)) return UNKNOWN_FOCUS;
+  if (active.exitCode !== 0 || !/^\d+$/.test(windowId)) return null;
   const [pidOutcome, classOutcome] = await Promise.all([
     runProcess('xdotool', ['getwindowpid', windowId], { timeoutMs: PROBE_TIMEOUT_MS }),
     runProcess('xprop', ['-id', windowId, 'WM_CLASS'], { timeoutMs: PROBE_TIMEOUT_MS }).catch(() => null),
   ]);
   const pid = pidOutcome.stdout.trim();
   const exe = /^\d+$/.test(pid) ? await fs.readlink(`/proc/${pid}/exe`).catch(() => null) : null;
-  return matchLinuxApp(apps, { wmClass: classOutcome ? parseWmClass(classOutcome.stdout) : [], exeName: exe ? path.basename(exe) : null });
+  const window: LinuxFrontWindow = { wmClass: classOutcome ? parseWmClass(classOutcome.stdout) : [], exeName: exe ? path.basename(exe) : null };
+  return { match: (apps) => matchLinuxApp(apps, window), program: `${exe ?? ''} ${window.wmClass.join(' ')}` };
 }
 
 export interface FocusProbeDeps {
@@ -111,17 +121,30 @@ export function focusSupported(deps: Pick<FocusProbeDeps, 'platform' | 'env' | '
   return linuxSession(deps.env) === 'x11' && deps.hasTool('xdotool');
 }
 
+function readFront(deps: FocusProbeDeps): Promise<Front | null> {
+  switch (deps.platform) {
+    case 'macos':
+      return macFront();
+    case 'windows':
+      return windowsFront(deps.winHelper!);
+    case 'linux':
+      return linuxFront();
+  }
+}
+
 export function createFocusProbe(deps: FocusProbeDeps): () => Promise<FocusInfo> {
   return async () => {
     if (!focusSupported(deps)) return UNSUPPORTED_FOCUS;
-    switch (deps.platform) {
-      case 'macos':
-        return macFocus(deps.apps());
-      case 'windows':
-        return windowsFocus(deps.apps(), deps.winHelper!);
-      case 'linux':
-        return linuxFocus(deps.apps());
-    }
+    return (await readFront(deps))?.match(deps.apps()) ?? UNKNOWN_FOCUS;
+  };
+}
+
+/** Whether this app is the one in front, and no browser. False when nobody can tell. */
+export function createFrontCheck(deps: FocusProbeDeps, read: () => Promise<Front | null> = () => readFront(deps)): (app: InstalledApp) => Promise<boolean> {
+  return async (app) => {
+    if (!focusSupported(deps)) return false;
+    const front = await read().catch(() => null);
+    return front !== null && !looksLikeBrowser(front.program) && front.match([app]).appId === app.entry.id;
   };
 }
 

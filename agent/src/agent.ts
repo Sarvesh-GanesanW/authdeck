@@ -38,7 +38,7 @@ import { newEnvSocketPath } from './envSocketPath';
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
 import { putBackAllMovedAside } from './files';
-import { FocusTracker, createFocusProbe, focusSupported } from './focus';
+import { FocusTracker, createFocusProbe, createFrontCheck, focusSupported } from './focus';
 import { createFocusReturn, type FocusReturn } from './focusReturn';
 import { currentPlatform, type HostContext } from './host';
 import { LinuxIconResolver } from './icons/linux';
@@ -64,7 +64,7 @@ import {
 import { handleSend, type SendDeps } from './transfer/sendCommand';
 import { FileTransfers, type FileTransfersDeps } from './transfer/service';
 import type { TransferFaults } from './transfer/routes';
-import { AgentServer, type ServerDeps } from './server';
+import { AgentServer, logSafe, type ServerDeps } from './server';
 import { createToolLookup } from './which';
 import { VaultAuthors } from './vaultAuthors';
 import { personalVaultRoot, VaultStore } from './vaultStore';
@@ -226,7 +226,9 @@ function removeOldRunScripts(dir: string): void {
   }
 }
 
-export async function startAgent(options: AgentOptions, log: (line: string) => void = console.log): Promise<RunningAgent> {
+export async function startAgent(options: AgentOptions, write: (line: string) => void = console.log): Promise<RunningAgent> {
+  // A line may quote what a website, a phone or a repo sent, so none can drive a terminal or look like two lines.
+  const log = (line: string) => write(logSafe(line));
   const home = authdeckHome();
   putBackAllMovedAside(home);
   const config = loadConfig(home);
@@ -272,11 +274,12 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     ? { supported: true, returnFocus: async () => log('  [dry-run] bring back the app that was in front before the deck') }
     : createFocusReturn({ ...host, ownPid: process.pid, runCommand: runProcess, winHelper, hostAppName });
 
+  const focusDeps = { platform: host.platform, env: host.env, hasTool: host.hasTool, apps: () => catalog.snapshot(), winHelper };
   const runner = new ActionRunner({
     ctx,
     actions: PLATFORM_ACTIONS[host.platform],
     catalog,
-    executor: options.dryRun ? new DryRunExecutor(log) : new PlanExecutor({ hostAppName, winHelper }),
+    executor: options.dryRun ? new DryRunExecutor((lines) => lines.split('\n').forEach(log)) : new PlanExecutor({ hostAppName, winHelper }),
     runBackground: options.dryRun
       ? async (shell, cwd, timeoutSec) => {
           const [line] = describePlan([{ kind: 'run', cmd: shell.cmd, args: shell.args, purpose: 'run the command', failure: 'plain' }]);
@@ -287,9 +290,9 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     log,
     focusReturn,
     siteKeys,
+    isInFront: options.dryRun ? async () => true : createFrontCheck(focusDeps),
   });
 
-  const focusDeps = { platform: host.platform, env: host.env, hasTool: host.hasTool, apps: () => catalog.snapshot(), winHelper };
   let focusErrorLogged = false;
   const focus = new FocusTracker(
     createFocusProbe(focusDeps),
@@ -479,7 +482,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
       }
     });
     const addresses = lanAddresses(os.networkInterfaces());
-    log(bannerText({ name: loadConfig(home).name, version: AGENT_VERSION, port: boundPort, addresses, dryRun: options.dryRun, linkKey: linkKey.public }));
+    write(bannerText({ name: loadConfig(home).name, version: AGENT_VERSION, port: boundPort, addresses, dryRun: options.dryRun, linkKey: linkKey.public }));
     emit({ type: 'listening', port: boundPort, hosts: addresses });
   } catch (err) {
     stopWatchingConfig();

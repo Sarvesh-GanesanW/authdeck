@@ -3,10 +3,12 @@
  * website may see of them.
  */
 import crypto from 'node:crypto';
+import { typesIntoFront } from '../actions/typing';
 import { validateAction } from '../actions/validate';
+import { looksLikeBrowser } from '../browsers';
 import { badRequest } from '../errors';
 import { printableName } from '../pairing';
-import type { Action, DeckKeyView, DeckRun, HotkeyAction, SharedIcon, SharedKey, SharedPage, StepAction } from '../protocol';
+import type { Action, DeckKeyView, DeckRun, SharedIcon, SharedKey, SharedPage, StepAction } from '../protocol';
 import { clip } from '../resultLimits';
 
 /** As many as a deck may have in the app. */
@@ -58,28 +60,26 @@ export function runsCommand(action: Action): boolean {
   return stepsOf(action).some((step) => step.type === 'command');
 }
 
-const PASTE_MODIFIERS = new Set(['mod', 'ctrl', 'meta']);
-/** Ids of browsers, on all three systems: with one of them in front, the website itself may be in front. */
-const BROWSER_ID = /chrom|msedge|microsoft edge|edgemac|firefox|librewolf|brave|opera|vivaldi|safari|browser/i;
-
-/** A letter, digit or sign alone (or with Shift) is typed; with any other modifier it is a shortcut. */
-function typesOrPastes({ key, modifiers }: HotkeyAction): boolean {
-  if (key === 'v' && modifiers.some((m) => PASTE_MODIFIERS.has(m))) return true;
-  return key.length === 1 && modifiers.every((m) => m === 'shift');
+/** A key that sends keys to the computer, so it could also press a button there. */
+export function pressesKeys(action: Action): boolean {
+  return stepsOf(action).some((step) => step.type === 'hotkey' || step.type === 'text');
 }
+
+/** With one of these in front there is no app of the key's own: a browser shows the website, and AuthDeck asks its questions. */
+const notItsOwnApp = (appId: string) => looksLikeBrowser(appId) || /authdeck/i.test(appId);
 
 /**
  * Whether a press from a website would put text into the website itself. The browser is in front
  * then, so text a key types, or the clipboard a key pastes, would land in the page, and an attacked
- * page could read it. Such a key is not kept and not shown, unless it brings its own app forward first,
- * and that app is no browser.
+ * page could read it; Enter and Space would press a button, also one of the browser's own. Such a key
+ * is not kept and not shown, unless it brings its own app forward first, and that app is no browser.
  */
 export function wouldTypeIntoPage(action: Action): boolean {
   let ownAppInFront = false;
   for (const step of stepsOf(action)) {
     if (step.type === 'hotkey') {
-      if (step.focusAppId) ownAppInFront = !BROWSER_ID.test(step.focusAppId);
-      if (typesOrPastes(step) && !ownAppInFront) return true;
+      if (step.focusAppId) ownAppInFront = !notItsOwnApp(step.focusAppId);
+      if (typesIntoFront(step) && !ownAppInFront) return true;
     } else if (step.type === 'text') {
       if (!ownAppInFront) return true;
     } else {
@@ -90,9 +90,12 @@ export function wouldTypeIntoPage(action: Action): boolean {
   return false;
 }
 
-/** How a website names a key: the same key of the same device always gets the same id, which says nothing about either. */
-export function publicKeyId(deviceId: string, pageId: string, keyId: string): string {
-  return crypto.createHash('sha256').update(JSON.stringify([deviceId, pageId, keyId])).digest('base64url').slice(0, 24);
+/**
+ * How a website names a key or a page: the same one of the same device always gets the same id, which
+ * says nothing about either. A key keeps it on another page, and with it its "ask here first".
+ */
+export function publicId(deviceId: string, kind: 'key' | 'page', id: string): string {
+  return crypto.createHash('sha256').update(JSON.stringify([deviceId, kind, id])).digest('base64url').slice(0, 24);
 }
 
 /** A name for a key without one. Never its command, link or path. */
