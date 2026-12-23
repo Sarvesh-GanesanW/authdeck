@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 
 import { MIN_LABEL_SCALE, fitLabel, layoutKeyFace, lineHeightFor } from '../src/ui/keyLabel';
 
-/** A 11-px label in Plex Mono is 6.6 px a character: 30 px holds 4 characters, 40 px holds 6. */
+/** A 11-px label in Geist Mono is 6.6 px a character: 30 px holds 4 characters, 40 px holds 6. */
 const room = (width: number, lines = 2, fontSize = 11) => ({ width, height: lines * lineHeightFor(fontSize), fontSize, maxLines: 2 });
 
 function noWordSplit(label: string, lines: string[]) {

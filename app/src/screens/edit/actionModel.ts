@@ -7,6 +7,7 @@ import type { Action, AppEntry, MacroStep, StepAction } from '../../protocol';
 import type { DeckKey } from '../../state/model';
 import { otpGlyph, otpKeyLabel } from '../../state/templates';
 import type { GlyphName } from '../../ui/Icon';
+import { resolveGlyph } from '../../ui/resolveGlyph';
 
 export type ActionKind = Action['type'];
 export type StepKind = StepAction['type'];
@@ -23,7 +24,7 @@ interface KindInfo<K extends string> {
 }
 
 export const STEP_KINDS: KindInfo<StepKind>[] = [
-  { value: 'launch', label: 'Open app', icon: 'app-windows' },
+  { value: 'launch', label: 'Open app', icon: 'app-window' },
   { value: 'hotkey', label: 'Press keys', icon: 'keyboard' },
   { value: 'command', label: 'Run command', icon: 'terminal' },
   { value: 'url', label: 'Open link', icon: 'globe' },
@@ -31,7 +32,7 @@ export const STEP_KINDS: KindInfo<StepKind>[] = [
   { value: 'text', label: 'Type text', icon: 'text-cursor' },
 ];
 
-export const ACTION_KINDS: KindInfo<ActionKind>[] = [...STEP_KINDS, { value: 'macro', label: 'Sequence', icon: 'bulletlist' }];
+export const ACTION_KINDS: KindInfo<ActionKind>[] = [...STEP_KINDS, { value: 'macro', label: 'Sequence', icon: 'list' }];
 
 /** What a key can do: run an action, or show and type a 2FA code. */
 export type KeyKind = ActionKind | 'otp';
@@ -198,7 +199,7 @@ export function parseWhole(text: string, min: number, max: number): number | nul
 export function withOtpAccount(key: DeckKey, account: AccountView, previous: AccountView | undefined): DeckKey {
   const label = key.label.trim();
   const labelIsAuto = label === '' || (previous !== undefined && label === otpKeyLabel(previous));
-  const iconIsAuto = key.icon.kind === 'none' || (previous !== undefined && key.icon.kind === 'glyph' && key.icon.name === otpGlyph(previous));
+  const iconIsAuto = key.icon.kind === 'none' || (previous !== undefined && key.icon.kind === 'glyph' && resolveGlyph(key.icon.name) === resolveGlyph(otpGlyph(previous)));
   return {
     ...key,
     label: labelIsAuto ? otpKeyLabel(account) : key.label,

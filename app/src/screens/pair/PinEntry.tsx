@@ -1,5 +1,5 @@
 /**
- * Six PIN slots over a numeric keypad of keycaps. The slots shake on a wrong PIN and
+ * Six PIN places over a keypad of keys like those of the deck. The places shake on a wrong PIN and
  * turn green when pairing works. On the web, the computer's keyboard and paste work too.
  */
 import { useEffect } from 'react';
@@ -10,28 +10,20 @@ import type { KeyIcon } from '../../state/model';
 import { springs } from '../../theme/motion';
 import { fonts } from '../../theme/type';
 import { Glyph, type GlyphName } from '../../ui/Icon';
-import { Keycap, keyMetrics } from '../../ui/Keycap';
+import { Keycap } from '../../ui/Keycap';
+import { whole } from '../../ui/keySize';
+import { HardEdge, Plate } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { RaisedFace, Ring, snap, SunkenFace, VOXEL } from '../../ui/voxel';
 import { PIN_LENGTH } from './pairing';
 
-const SLOT = {
-  /** Gap between the socket's edge and the digit block in it. */
-  inset: VOXEL,
-  /** Front face of the digit block. */
-  blockDepth: VOXEL,
-  /** The "next digit" and "paired" rings sit one voxel outside the socket. */
-  ringGap: VOXEL,
-};
-
-/** Keys at least this tall get the larger glyph on delete and paste. */
+/** Keys at least this tall get the larger sign on delete and paste. */
 const LARGE_GLYPH_KEY = 96;
 
 const NO_ICON: KeyIcon = { kind: 'none' };
 
-/** A loose, low spring: the slots swing a few times and settle, like a refused iOS passcode. */
-const SHAKE_SPRING = { stiffness: 900, damping: 11, mass: 1, velocity: 900 };
+/** The places swing a few times and settle. */
+const SHAKE_SPRING = { stiffness: 900, damping: 16, mass: 1, velocity: 700 };
 
 const DIGIT_ROWS = [
   ['1', '2', '3'],
@@ -99,10 +91,9 @@ export function PinEntry({
   );
 }
 
-/** Fills a key's place in the grid; keys snap to whole voxels, so the spacer does too. */
+/** Fills a key's place in the grid; keys are whole dp, so the spacer is too. */
 function KeySpacer({ sizes }: { sizes: PinSizes }) {
-  const { w, h } = keyMetrics(sizes.keyWidth, sizes.keyHeight, false);
-  return <View style={{ width: w, height: h }} />;
+  return <View style={{ width: whole(sizes.keyWidth), height: whole(sizes.keyHeight) }} />;
 }
 
 function PinSlots({
@@ -151,30 +142,22 @@ function PinSlots({
 
 function PinSlot({ digit, next, paired, sizes }: { digit: string | null; next: boolean; paired: boolean; sizes: PinSizes }) {
   const cw = useColorway();
-  const tone = cw.caps.alpha;
   const pop = useSharedValue(1);
   const filled = digit !== null;
 
   useEffect(() => {
-    if (filled) pop.value = withSequence(withTiming(0.84, { duration: 0 }), withSpring(1, springs.bouncy));
+    if (filled) pop.value = withSequence(withTiming(0.92, { duration: 0 }), withSpring(1, springs.arrive));
   }, [filled, pop]);
-  useEffect(() => {
-    if (paired) pop.value = withSequence(withTiming(1.1, { duration: 120 }), withSpring(1, springs.bouncy));
-  }, [paired, pop]);
 
   const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
-  const ringColor = paired ? cw.ok : next ? cw.focus : null;
 
   return (
-    <View style={{ width: snap(sizes.slotWidth), height: snap(sizes.slotHeight), padding: SLOT.inset, paddingTop: SLOT.inset + VOXEL }}>
-      <SunkenFace color={cw.socket} lip={cw.lip} />
-      {ringColor ? <Ring steps={1} color={ringColor} gap={SLOT.ringGap} /> : null}
+    <View style={{ width: whole(sizes.slotWidth), height: whole(sizes.slotHeight), alignItems: 'center', justifyContent: 'center' }}>
+      {next ? <HardEdge size={3} color={cw.blue} /> : null}
+      <Plate fill={paired ? cw.okTint : cw.card} line={paired ? cw.ok : next ? cw.blue : filled ? cw.lineStrong : cw.lineQuiet} />
       {filled ? (
-        <Animated.View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: SLOT.blockDepth }, popStyle]}>
-          <RaisedFace tone={tone} depth={SLOT.blockDepth} />
-          <Text style={{ fontFamily: fonts.plex.semibold, fontSize: sizes.slotHeight * 0.38, lineHeight: sizes.slotHeight * 0.46, color: tone.legend }}>
-            {digit}
-          </Text>
+        <Animated.View style={popStyle}>
+          <Text style={{ fontFamily: fonts.mono.regular, fontSize: sizes.slotHeight * 0.38, lineHeight: sizes.slotHeight * 0.5 }}>{digit}</Text>
         </Animated.View>
       ) : null}
     </View>
@@ -194,7 +177,7 @@ function DigitKey({ digit, sizes, onPress }: { digit: string; sizes: PinSizes; o
       onPress={onPress}
       accessibilityLabel={digit}
       centerLegend={
-        <Text style={{ fontFamily: fonts.plex.semibold, fontSize: sizes.keyHeight * 0.36, lineHeight: sizes.keyHeight * 0.44, color: tone.legend }}>
+        <Text style={{ fontFamily: fonts.mono.regular, fontSize: sizes.keyHeight * 0.36, lineHeight: sizes.keyHeight * 0.44, color: tone.ink }}>
           {digit}
         </Text>
       }
@@ -214,7 +197,7 @@ function GlyphKey({ glyph, label, sizes, onPress }: { glyph: GlyphName; label: s
       icon={NO_ICON}
       onPress={onPress}
       accessibilityLabel={label}
-      centerLegend={<Glyph name={glyph} size={sizes.keyHeight >= LARGE_GLYPH_KEY ? 36 : 24} color={tone.legend} />}
+      centerLegend={<Glyph name={glyph} size={sizes.keyHeight >= LARGE_GLYPH_KEY ? 28 : 22} color={tone.ink} />}
     />
   );
 }

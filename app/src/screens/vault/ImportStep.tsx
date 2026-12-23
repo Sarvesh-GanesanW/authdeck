@@ -9,11 +9,11 @@ import type { NewAccount } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
+import { Plate } from '../../ui/paper';
 import { Glyph } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 import { accountKey, announceAdded, isInVault } from './addFlow';
 import { accountName, codeShape, plural } from './format';
 import { Problems } from './Problems';
@@ -141,7 +141,7 @@ export function useImportStep({
     body: (
       <>
         <TransferHelp />
-        <Text weight="semibold" accessibilityLiveRegion="polite">
+        <Text weight="medium" accessibilityLiveRegion="polite">
           {progress}
         </Text>
         <QrScanner onCode={onCode} onTypeKey={onTypeKey} label="Camera view for the Google Authenticator export" />
@@ -161,10 +161,10 @@ function TransferHelp() {
     'The accounts are copied, so they keep working in Google Authenticator until you remove them there.',
   ];
   return (
-    <Well steps={2} style={{ padding: 16, paddingTop: 16 + VOXEL, gap: 10 }}>
+    <Well style={{ padding: 16, gap: 10 }}>
       {steps.map((step, i) => (
         <View key={step} style={{ flexDirection: 'row', gap: 10 }}>
-          <Text variant="caption" weight="semibold" tone="focus">
+          <Text variant="caption" weight="medium" tone="link">
             {`${i + 1}.`}
           </Text>
           <Text variant="caption" tone="dim" style={{ flex: 1 }}>
@@ -183,16 +183,15 @@ function ReviewRow({ found, checked, onToggle }: { found: Found; checked: boolea
   return (
     <Press
       onPress={onToggle}
-      scaleTo={0.98}
       accessibilityRole="checkbox"
       accessibilityState={{ checked }}
       accessibilityLabel={`${accountName(account)}, ${account.label}`}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingTop: 12 + VOXEL, paddingBottom: 12 }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 12 }}
     >
-      <Well color={cw.surfaceAlt} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-      <Glyph name={checked ? 'checkbox-on' : 'checkbox'} size={24} color={checked ? cw.focus : cw.textFaint} />
+      <Plate fill={checked ? cw.tint : cw.card} line={checked ? cw.lineStrong : cw.lineQuiet} />
+      <Glyph name={checked ? 'square-check' : 'square'} size={20} color={checked ? cw.text : cw.textFaint} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text weight="semibold" numberOfLines={1}>
+        <Text weight="medium" numberOfLines={1}>
           {accountName(account)}
         </Text>
         <Text variant="caption" tone="dim">

@@ -108,7 +108,7 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
       <EnvRow
         icon={request.form === 'tablet' ? 'tablet' : 'phone'}
         title={request.label}
-        lines={[{ text: ownDevice ? 'Your other device · would join as a member' : 'Would join as a member' }]}
+        lines={[{ text: ownDevice ? 'Your other device, would join as a member' : 'Would join as a member' }]}
       />
       {locked ? (
         <Notice tone="info" icon="lock">{`The vault is locked. Unlock with ${deviceUnlockWords(Platform.OS)} to approve; Decline works without it.`}</Notice>
@@ -139,7 +139,7 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
   );
 
   const main = locked ? (
-    <PrimaryButton icon="unlock" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={unlock} />
+    <PrimaryButton icon="lock-open" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={unlock} />
   ) : ownDevice && !answered ? (
     <PrimaryButton label={model.approveLabel} busy={busy === 'answer'} disabled={busy !== null || !name.ready} onPress={answer} />
   ) : (

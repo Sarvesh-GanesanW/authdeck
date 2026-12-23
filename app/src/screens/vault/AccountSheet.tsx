@@ -9,7 +9,6 @@ import { Well } from '../../ui/Panel';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { unheardNote } from './addFlow';
 import { showDone, showFailure } from './feedback';
@@ -78,17 +77,17 @@ function LiveCode({ account }: { account: AccountView }) {
   const runningOut = !!code && code.period > 0 && code.secondsLeft <= SECONDS_RUNNING_OUT;
   const countdown = !code ? 'Unlock the vault to see the code.' : code.period === 0 ? 'Stays until you use it.' : `New code in ${code.secondsLeft} s`;
   return (
-    <Well steps={2} style={{ paddingTop: 18 + VOXEL, paddingBottom: 18, paddingHorizontal: 20, gap: 10 }}>
+    <Well style={{ padding: 18, gap: 10 }}>
       <Text
         selectable
         accessibilityLabel={code ? `Code ${code.code.split('').join(' ')}` : 'No code'}
-        style={{ fontSize: compact ? 40 : 48, lineHeight: compact ? 48 : 56, letterSpacing: 2, color: runningOut ? cw.run : cw.text }}
-        weight="semibold"
+        style={{ fontSize: compact ? 40 : 48, lineHeight: compact ? 48 : 56, letterSpacing: 2, color: runningOut ? cw.warn : cw.text }}
+        weight="medium"
         variant="mono"
       >
         {code ? spacedCode(code.code) : '– – –'}
       </Text>
-      {code && code.period > 0 ? <CountdownBar fraction={code.secondsLeft / code.period} color={runningOut ? cw.run : cw.ok} /> : null}
+      {code && code.period > 0 ? <CountdownBar fraction={code.secondsLeft / code.period} color={runningOut ? cw.warn : cw.blue} /> : null}
       <Text variant="caption" tone="dim" accessibilityLiveRegion="polite">
         {countdown}
       </Text>
@@ -96,12 +95,12 @@ function LiveCode({ account }: { account: AccountView }) {
   );
 }
 
-/** Time left on the code, drawn in voxel-wide steps. */
+/** Time left on the code. */
 function CountdownBar({ fraction, color }: { fraction: number; color: string }) {
   const cw = useColorway();
   return (
-    <View style={{ height: VOXEL * 2, backgroundColor: cw.surfaceAlt }}>
-      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`, height: '100%', backgroundColor: color }} />
+    <View style={{ height: 4, borderRadius: 2, backgroundColor: cw.sel }}>
+      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`, height: '100%', borderRadius: 2, backgroundColor: color }} />
     </View>
   );
 }

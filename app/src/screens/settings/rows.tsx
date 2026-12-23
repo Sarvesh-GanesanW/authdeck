@@ -1,25 +1,24 @@
-/** Grouped rows for settings: a sunken well of rows with voxel-thick separators. */
+/** Grouped rows for settings: a plate of rows with thin lines between them. */
 import { Children, Fragment, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { Switch } from '../../ui/controls';
-import { Well } from '../../ui/Panel';
+import { Plate, Rule } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 
-/** Separators are half a voxel thick, indented to the row text. */
-const SEPARATOR = { height: VOXEL / 2, indent: 18 };
+/** Rows keep this distance from the plate's line. */
+const ROW_PAD = 14;
 
 export function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
   return (
     <View style={{ gap: 9 }}>
-      <Text variant="label" tone="dim" accessibilityRole="header" style={{ paddingHorizontal: 4 }}>
+      <Text variant="label" family="mono" tone="dim" accessibilityRole="header">
         {title}
       </Text>
       {children}
       {footer ? (
-        <Text variant="caption" tone="faint" style={{ paddingHorizontal: 4 }}>
+        <Text variant="caption" tone="faint">
           {footer}
         </Text>
       ) : null}
@@ -27,31 +26,29 @@ export function Section({ title, footer, children }: { title: string; footer?: s
   );
 }
 
-/**
- * A sunken well of rows. It uses surfaceAlt rather than the plate colour so the sunken
- * switch tracks inside it still read.
- */
+/** Rows on one plate. */
 export function Group({ children }: { children: ReactNode }) {
   const cw = useColorway();
   const rows = Children.toArray(children).filter(Boolean);
   return (
-    <Well color={cw.surfaceAlt} steps={2} style={{ paddingTop: VOXEL }}>
+    <View>
+      <Plate fill={cw.card} line={cw.lineQuiet} />
       {rows.map((row, i) => (
         <Fragment key={i}>
-          {i > 0 ? <View style={{ height: SEPARATOR.height, backgroundColor: cw.line, marginLeft: SEPARATOR.indent }} /> : null}
+          {i > 0 ? <Rule inset={ROW_PAD} /> : null}
           {row}
         </Fragment>
       ))}
-    </Well>
+    </View>
   );
 }
 
 export function Row({ label, detail, children }: { label: string; detail?: string; children?: ReactNode }) {
   const { compact } = useScreen();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: compact ? 54 : 60, paddingHorizontal: 18, paddingVertical: 10 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: compact ? 52 : 56, paddingHorizontal: ROW_PAD, paddingVertical: 6 }}>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text weight="semibold">{label}</Text>
+        <Text variant="subhead">{label}</Text>
         {detail ? (
           <Text variant="caption" tone="dim">
             {detail}

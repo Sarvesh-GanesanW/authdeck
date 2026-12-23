@@ -3,27 +3,25 @@ import { Children, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import type { EnvChangeView, EnvMemberView } from '../../auth/envContract';
-import { GhostButton, IconButton, PressBlock } from '../../ui/controls';
+import { GhostButton, IconButton, Press } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { RaisedFace, VOXEL } from '../../ui/voxel';
+import { LINE } from '../../ui/paper';
 import { fonts } from '../../theme/type';
-import { Tag, Tile } from '../vault/parts';
+import { Tag, Tile, useRowStyle } from '../vault/parts';
 import { changeLine, type LineTone, LOADS_CODE_LINE, memberDetail } from './view';
 
-/** Rows sit on a raised block whose front face is one voxel tall (as the vault's ItemRow). */
-const ROW_PAD = { top: 12, bottom: 12, left: 14, right: 12 };
 /** GhostButton's small height: rows holding one are this tall inside their padding. */
 const SMALL_BUTTON = 44;
 
 export function useLineColor(): (tone: LineTone) => string {
   const cw = useColorway();
-  return (tone) => ({ ok: cw.ok, warning: cw.run, danger: cw.dangerText, dim: cw.textDim })[tone];
+  return (tone) => ({ ok: cw.ok, warning: cw.warn, danger: cw.danger, dim: cw.textDim })[tone];
 }
 
-/** A raised row: tile, title, lines under it, something at the end. Pressable when given onPress. */
+/** A row: tile, title, lines under it, something at the end. Pressable when given onPress. */
 export function EnvRow({
   icon,
   iconColor,
@@ -51,14 +49,15 @@ export function EnvRow({
   action?: ReactNode;
 }) {
   const cw = useColorway();
+  const rowStyle = useRowStyle();
   const content = (
     <>
       {icon ? <Tile icon={icon} color={iconColor} /> : null}
       {/* At least a small button's height, so rows with and without one line up. */}
       <View style={{ flex: 1, minWidth: 0, minHeight: SMALL_BUTTON, justifyContent: 'center', gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {warning ? <Glyph name="square-alert" size={18} color={cw.run} /> : null}
-          <Text weight="semibold" numberOfLines={1} style={[{ flexShrink: 1 }, mono ? { fontFamily: fonts.plex.semibold } : null]}>
+          {warning ? <Glyph name="triangle-exclamation-point" size={18} color={cw.warn} /> : null}
+          <Text weight="medium" numberOfLines={1} style={[{ flexShrink: 1 }, mono ? { fontFamily: fonts.mono.medium } : null]}>
             {title}
           </Text>
         </View>
@@ -72,30 +71,21 @@ export function EnvRow({
       {trailing}
     </>
   );
-  const rowStyle = {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: 14,
-    paddingTop: ROW_PAD.top,
-    paddingLeft: ROW_PAD.left,
-    paddingRight: ROW_PAD.right,
-  };
   if (onPress) {
     return (
-      <PressBlock tone={cw.control} onPress={onPress} accessibilityLabel={accessibilityLabel ?? title} contentStyle={[rowStyle, { paddingBottom: ROW_PAD.bottom }]}>
+      <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? title} style={rowStyle}>
         {content}
-      </PressBlock>
+      </Press>
     );
   }
   return (
-    <View style={[rowStyle, { paddingBottom: ROW_PAD.bottom + VOXEL }]} accessible={!trailing} accessibilityLabel={accessibilityLabel}>
-      <RaisedFace tone={cw.control} shadow={cw.shadow} />
+    <View style={rowStyle} accessible={!trailing} accessibilityLabel={accessibilityLabel}>
       {content}
     </View>
   );
 }
 
-/** A heading inside a sheet, with an action on the right: "Variables · 12   + Add". */
+/** A heading inside a sheet, with an action on the right: "12 variables   + Add". */
 export function SubHeading({ title, action, accessory }: { title: string; action?: { label: string; icon: GlyphName; onPress: () => void }; accessory?: ReactNode }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
@@ -108,22 +98,22 @@ export function SubHeading({ title, action, accessory }: { title: string; action
   );
 }
 
-/** Label and value pairs in a sunken box: "Command   npm run dev". */
+/** Label and value pairs in a quiet box: "Command   npm run dev". */
 export function FactTable({ facts }: { facts: { label: string; value: string }[] }) {
   const cw = useColorway();
   return (
-    <Well steps={2} style={{ paddingTop: 6 + VOXEL, paddingBottom: 6, paddingHorizontal: 16 }}>
+    <Well style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
       {facts.map((fact, i) => (
         <View
           key={fact.label}
           accessible
           accessibilityLabel={`${fact.label}: ${fact.value}`}
-          style={{ flexDirection: 'row', gap: 14, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : VOXEL / 2, borderTopColor: cw.line }}
+          style={{ flexDirection: 'row', gap: 14, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : LINE, borderTopColor: cw.line }}
         >
           <Text variant="caption" tone="dim" style={{ width: 96, paddingTop: 1 }}>
             {fact.label}
           </Text>
-          <Text variant="label" style={{ flex: 1, minWidth: 0, fontFamily: fonts.plex.medium }}>
+          <Text variant="label" style={{ flex: 1, minWidth: 0, fontFamily: fonts.mono.medium }}>
             {fact.value}
           </Text>
         </View>
@@ -135,9 +125,9 @@ export function FactTable({ facts }: { facts: { label: string; value: string }[]
 /** A push's diff: one line per name, marked + ~ −, with the new value when shown. */
 export function ChangeList({ changes, source, values }: { changes: EnvChangeView[]; source: string | null; values?: Record<string, string | null> }) {
   const cw = useColorway();
-  const markColor = { add: cw.ok, change: cw.run, remove: cw.dangerText };
+  const markColor = { add: cw.ok, change: cw.warn, remove: cw.danger };
   return (
-    <Well steps={2} style={{ paddingTop: 4 + VOXEL, paddingBottom: 4, paddingHorizontal: 16 }}>
+    <Well style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
       {changes.map((change, i) => {
         const line = changeLine(change, source);
         const value = values?.[change.name];
@@ -146,15 +136,15 @@ export function ChangeList({ changes, source, values }: { changes: EnvChangeView
             key={change.name}
             accessible
             accessibilityLabel={`${change.name}: ${line.words}${change.loadsCode ? `. ${LOADS_CODE_LINE}` : ''}`}
-            style={{ flexDirection: 'row', gap: 12, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : VOXEL / 2, borderTopColor: cw.line }}
+            style={{ flexDirection: 'row', gap: 12, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : LINE, borderTopColor: cw.line }}
           >
-            <Text weight="semibold" color={markColor[change.change]} style={{ width: 14, textAlign: 'center' }}>
+            <Text weight="medium" color={markColor[change.change]} style={{ width: 14, textAlign: 'center' }}>
               {line.mark}
             </Text>
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                {change.loadsCode ? <Glyph name="square-alert" size={16} color={cw.run} /> : null}
-                <Text variant="label" weight="semibold" style={{ flexShrink: 1, fontFamily: fonts.plex.semibold }}>
+                {change.loadsCode ? <Glyph name="triangle-exclamation-point" size={16} color={cw.warn} /> : null}
+                <Text variant="label" weight="medium" style={{ flexShrink: 1, fontFamily: fonts.mono.medium }}>
                   {line.name}
                 </Text>
               </View>
@@ -162,12 +152,12 @@ export function ChangeList({ changes, source, values }: { changes: EnvChangeView
                 {line.words}
               </Text>
               {change.loadsCode ? (
-                <Text variant="caption" color={cw.run}>
+                <Text variant="caption" color={cw.warn}>
                   {LOADS_CODE_LINE}
                 </Text>
               ) : null}
               {value ? (
-                <Text variant="caption" selectable numberOfLines={4} style={{ fontFamily: fonts.plex.medium }}>
+                <Text variant="caption" selectable numberOfLines={4} style={{ fontFamily: fonts.mono.medium }}>
                   {value}
                 </Text>
               ) : null}
@@ -202,13 +192,13 @@ export function MemberRow({ member, onRemove }: { member: EnvMemberView; onRemov
 export function SixWords({ words, label }: { words: string[]; label: string }) {
   const lines = [words.slice(0, 3).join(' '), words.slice(3).join(' ')];
   return (
-    <Well steps={2} style={{ paddingTop: 14 + VOXEL, paddingBottom: 16, paddingHorizontal: 18, gap: 6 }}>
+    <Well style={{ padding: 16, gap: 6 }}>
       <View accessible accessibilityLabel={`${label}: ${words.join(' ')}`} style={{ gap: 6 }}>
         <Text variant="caption" tone="dim">
           {label}
         </Text>
         {lines.map((line) => (
-          <Text key={line} variant="lead" weight="semibold" selectable>
+          <Text key={line} variant="lead" weight="medium" selectable>
             {line}
           </Text>
         ))}

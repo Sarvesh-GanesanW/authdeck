@@ -1,24 +1,20 @@
-/** Building blocks shared by the vault screens: sunken sections, raised rows, tiles, tags and alerts. */
+/** Building blocks shared by the vault screens: sections, rows, tiles, tags and alerts. */
 import type { ReactNode } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
 
-import { PressBlock } from '../../ui/controls';
+import { Press, PressPlate } from '../../ui/controls';
+import { Sign } from '../../ui/art';
 import { Glyph, type GlyphName } from '../../ui/Icon';
-import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { RaisedFace, Shape, SunkenFace, VOXEL } from '../../ui/voxel';
+import { Dot, EDGE, LINE, Plate } from '../../ui/paper';
 import { headerMetrics } from '../deck/HeaderButton';
 
-/** Space between rows inside a section, and between a section's parts. */
-export const SECTION_GAP = 12;
-/** Rows sit on a raised block whose front face is one voxel tall. */
-const ROW_PAD = { top: 12, bottom: 12 + VOXEL, left: 14, right: 12 };
-const TILE_SIZE = 40;
-/** Alerts are the warning colour laid thinly over the section; the top lip gets a second coat. */
-const ALERT_TINT = 0.16;
+/** Space between a section's rows, and between its parts. */
+export const SECTION_GAP = 10;
+const TILE_SIZE = 38;
 
-/** A sunken section (Accounts, Trusted devices, History), with a heading when given a title. */
+/** A section (Accounts, Trusted devices, History), with a heading when given a title. */
 export function SectionWell({
   title,
   accessory,
@@ -34,14 +30,11 @@ export function SectionWell({
   const cw = useColorway();
   const { compact } = useScreen();
   return (
-    <Well
-      color={cw.plate}
-      steps={2}
-      style={[{ paddingTop: (compact ? 18 : 22) + VOXEL, paddingHorizontal: compact ? 14 : 20, paddingBottom: compact ? 14 : 16, gap: SECTION_GAP }, style]}
-    >
+    <View style={[{ paddingTop: compact ? 12 : 14, paddingHorizontal: compact ? 14 : 18, paddingBottom: compact ? 12 : 14, gap: SECTION_GAP }, style]}>
+      <Plate fill={cw.card} line={cw.lineStrong} />
       {title ? <SectionHeading title={title} accessory={accessory} /> : null}
       {children}
-    </Well>
+    </View>
   );
 }
 
@@ -49,7 +42,7 @@ export function SectionWell({
 export function SectionHeading({ title, accessory, style }: { title: string; accessory?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 28 }, style]}>
-      <Text variant="heading" accessibilityRole="header" style={{ flex: 1 }}>
+      <Text variant="subhead" family="mono" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </Text>
       {accessory}
@@ -67,13 +60,13 @@ export function Hint({ children, style }: { children: ReactNode; style?: StylePr
   );
 }
 
-/** A small sunken square holding an icon. */
+/** A small plate holding a sign. */
 export function Tile({ icon, color }: { icon: GlyphName; color?: string }) {
   const cw = useColorway();
   return (
-    <View style={{ width: TILE_SIZE, height: TILE_SIZE, alignItems: 'center', justifyContent: 'center', paddingTop: VOXEL }}>
-      <SunkenFace color={cw.surfaceAlt} lip={cw.lip} />
-      <Glyph name={icon} size={24} color={color ?? cw.text} />
+    <View style={{ width: TILE_SIZE, height: TILE_SIZE, alignItems: 'center', justifyContent: 'center' }}>
+      <Plate fill={cw.soft} line={cw.line} />
+      <Glyph name={icon} size={20} color={color ?? cw.text} />
     </View>
   );
 }
@@ -83,8 +76,8 @@ export function Tag({ label }: { label: string }) {
   const cw = useColorway();
   return (
     <View style={{ paddingHorizontal: 8, paddingVertical: 3 }}>
-      <Shape steps={1} color={cw.surfaceAlt} />
-      <Text variant="caption" weight="medium" tone="dim" numberOfLines={1}>
+      <Plate fill={cw.soft} line={cw.line} />
+      <Text variant="caption" tone="dim" numberOfLines={1}>
         {label}
       </Text>
     </View>
@@ -114,7 +107,7 @@ function ItemRowContent({ icon, iconColor, title, titleColor, detail, detailLine
     <>
       <Tile icon={icon} color={iconColor} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text weight="semibold" color={titleColor} numberOfLines={1}>
+        <Text weight="medium" color={titleColor} numberOfLines={1}>
           {title}
         </Text>
         {detail ? (
@@ -123,7 +116,7 @@ function ItemRowContent({ icon, iconColor, title, titleColor, detail, detailLine
           </Text>
         ) : null}
         {warning ? (
-          <Text variant="caption" weight="medium" color={cw.dangerText}>
+          <Text variant="caption" weight="medium" color={cw.danger}>
             {warning}
           </Text>
         ) : null}
@@ -133,34 +126,32 @@ function ItemRowContent({ icon, iconColor, title, titleColor, detail, detailLine
   );
 }
 
-const rowContentStyle: ViewStyle = {
-  flexDirection: 'row',
-  alignItems: 'center',
-  gap: 14,
-  paddingTop: ROW_PAD.top,
-  paddingBottom: ROW_PAD.bottom,
-  paddingLeft: ROW_PAD.left,
-  paddingRight: ROW_PAD.right,
-};
-
-/** A raised row with a tile, a title, a detail line and something at the end. */
-export function ItemRow(props: ItemRowProps) {
+/** A row under a thin line; the space above the line comes from the section. */
+export function useRowStyle(): ViewStyle {
   const cw = useColorway();
+  return {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 54,
+    paddingTop: SECTION_GAP,
+    borderTopWidth: LINE,
+    borderTopColor: cw.line,
+  };
+}
+
+/** A row with a tile, a title, a detail line and something at the end. */
+export function ItemRow(props: ItemRowProps) {
+  const style = useRowStyle();
   if (props.onPress) {
     return (
-      <PressBlock
-        tone={cw.control}
-        onPress={props.onPress}
-        accessibilityLabel={props.accessibilityLabel ?? props.title}
-        contentStyle={[rowContentStyle, { paddingBottom: ROW_PAD.bottom - VOXEL }]}
-      >
+      <Press onPress={props.onPress} accessibilityLabel={props.accessibilityLabel ?? props.title} style={style}>
         <ItemRowContent {...props} />
-      </PressBlock>
+      </Press>
     );
   }
   return (
-    <View style={rowContentStyle}>
-      <RaisedFace tone={cw.control} shadow={cw.shadow} />
+    <View style={style}>
       <ItemRowContent {...props} />
     </View>
   );
@@ -169,22 +160,17 @@ export function ItemRow(props: ItemRowProps) {
 /** A tinted box for things that need attention: a rejected change, a rollback. */
 export function Alert({ title, children, tone = 'danger' }: { title: string; children?: ReactNode; tone?: 'danger' | 'warning' }) {
   const cw = useColorway();
-  const ink = tone === 'danger' ? cw.dangerText : cw.run;
+  const ink = tone === 'danger' ? cw.danger : cw.warn;
   return (
-    <View accessibilityRole="alert" style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 16 }}>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: ALERT_TINT }}>
-        <Shape steps={1} color={ink} />
-      </View>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: VOXEL, opacity: ALERT_TINT }}>
-        <Shape steps={1} color={ink} bottom={false} />
-      </View>
-      <Glyph name="square-alert" size={24} color={ink} />
+    <View accessibilityRole="alert" style={{ flexDirection: 'row', gap: 12, padding: 14 }}>
+      <Plate fill={tone === 'danger' ? cw.dangerTint : cw.warnTint} line={ink} />
+      <Glyph name="triangle-exclamation-point" size={20} color={ink} />
       <View style={{ flex: 1, gap: 4 }}>
-        <Text weight="semibold" color={ink}>
+        <Text variant="subhead" color={ink}>
           {title}
         </Text>
         {typeof children === 'string' ? (
-          <Text variant="caption" color={ink} style={{ opacity: 0.85 }}>
+          <Text variant="caption">
             {children}
           </Text>
         ) : (
@@ -195,11 +181,11 @@ export function Alert({ title, children, tone = 'danger' }: { title: string; chi
   );
 }
 
-/** A square status light and its words: "Chain verified". */
+/** A status light and its words: "Chain verified". */
 export function StatusLight({ label, color }: { label: string; color: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ width: 10, height: 10, backgroundColor: color }} />
+      <Dot color={color} />
       <Text variant="caption" weight="medium" color={color}>
         {label}
       </Text>
@@ -207,41 +193,40 @@ export function StatusLight({ label, color }: { label: string; color: string }) 
   );
 }
 
-/** The amber header block with an icon: "Add account". Same height as the other header buttons. */
-export function HeaderAccentIconButton({ label, icon, onPress, compact }: { label: string; icon: GlyphName; onPress: () => void; compact: boolean }) {
+/** The filled header button with a sign: "Add account". Same height as the other header buttons. */
+export function HeaderAddButton({ label, icon, onPress, compact }: { label: string; icon: GlyphName; onPress: () => void; compact: boolean }) {
   const cw = useColorway();
-  const tone = cw.caps.a;
+  const tone = cw.primary;
   const m = headerMetrics(compact);
   return (
-    <PressBlock
+    <PressPlate
       tone={tone}
+      edge={EDGE}
       onPress={onPress}
       accessibilityLabel={label}
       style={{ height: m.control }}
       contentStyle={{
         paddingHorizontal: compact ? 14 : 18,
-        paddingBottom: VOXEL,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
       }}
     >
-      <Glyph name={icon} size={m.icon} color={tone.legend} />
-      <Text weight="semibold" color={tone.legend} numberOfLines={1}>
+      <Glyph name={icon} size={m.icon} color={tone.ink} />
+      <Text variant="subhead" color={tone.ink} numberOfLines={1}>
         {label}
       </Text>
-    </PressBlock>
+    </PressPlate>
   );
 }
 
 /** A centred message for an empty list or an empty screen. */
 export function EmptyNote({ icon, title, children }: { icon: GlyphName; title: string; children?: ReactNode }) {
-  const cw = useColorway();
   return (
     <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24, paddingHorizontal: 12 }}>
-      <Glyph name={icon} size={36} color={cw.textFaint} />
-      <Text weight="semibold" center>
+      <Sign name={icon} width={104} />
+      <Text variant="subhead" center>
         {title}
       </Text>
       {children}

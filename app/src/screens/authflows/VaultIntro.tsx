@@ -95,7 +95,7 @@ function Point({ icon, text }: { icon: GlyphName; text: string }) {
   const cw = useColorway();
   return (
     <View style={{ flexDirection: 'row', gap: 14, alignItems: 'flex-start' }}>
-      <Glyph name={icon} size={24} color={cw.focus} />
+      <Glyph name={icon} size={20} color={cw.link} />
       <Text style={{ flex: 1 }}>{text}</Text>
     </View>
   );

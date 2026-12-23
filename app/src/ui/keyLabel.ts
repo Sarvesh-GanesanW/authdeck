@@ -1,5 +1,5 @@
 /**
- * Lays out a key's label for the room on its top face. Labels are set in IBM Plex Mono, whose
+ * Lays out a key's label for the room on its plate. Labels are set in Geist Mono, whose
  * every character advances 0.6 em, so the lines can be worked out here instead of left to the
  * text engine, which breaks a word that doesn't fit in the middle ("Comma / nd").
  *
@@ -7,7 +7,7 @@
  * whatever still doesn't fit ends in an ellipsis.
  */
 
-/** Advance of one IBM Plex Mono character, in em. */
+/** Advance of one Geist Mono character, in em. */
 const MONO_ADVANCE = 0.6;
 /** Smallest the label may shrink to, against its normal size. */
 export const MIN_LABEL_SCALE = 0.8;
@@ -97,7 +97,7 @@ export function fitLabel(label: string, room: LabelRoom): FittedLabel {
 export interface FaceRoom {
   /** Width the text may use, in dp. */
   width: number;
-  /** Height of the top face inside its padding, in dp: icon, gap and label share it. */
+  /** Height of the plate inside its padding, in dp: icon, gap and label share it. */
   height: number;
   /** Height the icon takes; 0 for a key without one. */
   iconHeight: number;
@@ -116,7 +116,7 @@ export interface FaceLayout {
 }
 
 /**
- * Icon and label for a key's top face. A key whose face can't hold the icon above two lines of
+ * Icon and label for a key's plate. A key whose face can't hold the icon above two lines of
  * the label at its smallest size drops the icon, so its label is read in full instead of cut to a
  * few letters. A key without a label always keeps its icon: then the icon is its meaning.
  */

@@ -5,17 +5,17 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import Animated, { FadeIn, FadeInRight } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { sublegend } from '../../lib/describe';
 import type { Action, AppEntry } from '../../protocol';
 import type { DeckKey, KeyIcon, Page } from '../../state/model';
 import { entryFor, useStore } from '../../state/store';
-import { springs } from '../../theme/motion';
 import { CapSwatches, Choice, Field, GhostButton, IconButton } from '../../ui/controls';
 import { type GlyphName, resolveGlyph } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
-import { PANEL_FRONT, PanelFace } from '../../ui/Panel';
+import { LINE } from '../../ui/paper';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
@@ -52,23 +52,32 @@ const LABEL_MAX = 40;
 
 export function KeyInspectorPane(props: KeyInspectorProps) {
   const { width } = useScreen();
+  const cw = useColorway();
+  const insets = useSafeAreaInsets();
   const paneW = Math.max(PANE_MIN_W, Math.min(PANE_MAX_W, width * 0.32));
   return (
     <Animated.View
-      entering={FadeInRight.springify(springs.smooth.duration).dampingRatio(springs.smooth.dampingRatio)}
+      entering={FadeIn.duration(160)}
       accessibilityLabel="Key settings"
-      style={{ width: paneW, alignSelf: 'stretch', flexShrink: 0, paddingBottom: PANEL_FRONT }}
+      style={{
+        width: paneW + insets.right,
+        paddingRight: insets.right,
+        alignSelf: 'stretch',
+        flexShrink: 0,
+        backgroundColor: cw.card,
+        borderLeftWidth: LINE,
+        borderLeftColor: cw.lineStrong,
+      }}
     >
-      <PanelFace />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 28, paddingTop: 22, paddingBottom: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 14, paddingTop: 12, paddingBottom: 4 }}>
         <Text variant="heading" accessibilityRole="header" style={{ flex: 1 }}>
           Edit key
         </Text>
-        <IconButton icon="close" label="Done editing this key" onPress={props.onClose} />
+        <IconButton icon="x" label="Done editing this key" onPress={props.onClose} />
       </View>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 28, paddingTop: 12 }}
+        contentContainerStyle={{ padding: 24, paddingTop: 10, paddingBottom: 24 + insets.bottom }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -224,8 +233,8 @@ function IconAndColour({
   const symbol = icon.kind === 'glyph' ? resolveGlyph(icon.name) : null;
   const options: { value: IconMode; label: string; icon?: GlyphName }[] = [
     { value: 'glyph', label: 'Symbol', icon: symbol ?? 'shapes' },
-    ...(appIconId ? [{ value: 'app' as const, label: "App's icon", icon: 'app-windows' as const }] : []),
-    { value: 'none', label: 'None', icon: 'cancel' },
+    ...(appIconId ? [{ value: 'app' as const, label: "App's icon", icon: 'app-window' as const }] : []),
+    { value: 'none', label: 'None', icon: 'ban' },
   ];
 
   const choose = (mode: IconMode) => {

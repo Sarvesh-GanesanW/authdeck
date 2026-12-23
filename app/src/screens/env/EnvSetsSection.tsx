@@ -92,7 +92,7 @@ function JoinBanner({ request }: { request: EnvJoinRequestView }) {
   return (
     <Alert title={words.title} tone="warning">
       <View style={{ gap: 12 }}>
-        <Text variant="caption" color={cw.run} style={{ opacity: 0.85 }}>
+        <Text variant="caption" color={cw.warn} style={{ opacity: 0.85 }}>
           {words.text}
         </Text>
         <View style={{ alignItems: 'flex-start' }}>
@@ -110,7 +110,7 @@ function SetListRow({ set }: { set: EnvSetView }) {
   return (
     <EnvRow
       icon="file-text"
-      iconColor={set.role === 'removed' ? cw.dangerText : undefined}
+      iconColor={set.role === 'removed' ? cw.danger : undefined}
       title={row.title}
       lines={[{ text: row.detail }, { text: row.status, color: lineColor(row.tone) }]}
       trailing={<Tag label={row.tag} />}
@@ -134,7 +134,7 @@ function OwnRequestRow({ env, request }: { env: EnvApi; request: EnvOwnRequestVi
       title={request.setName}
       lines={
         status?.refused
-          ? [{ text: status.text, color: cw.dangerText }]
+          ? [{ text: status.text, color: cw.danger }]
           : [
               { text: `Asked to join ${when(request.madeAt, now)} from ${request.computerName}. Read these words to ${personName(request.ownerLabel)}:` },
               { text: request.keyWords.join(' '), selectable: true },

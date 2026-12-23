@@ -1,37 +1,36 @@
 /**
- * Large voxel surfaces: panels (sheets, side panes, menus) and sunken wells.
- * Panels have stepped corners, a lit top edge, a darker front face and a solid shadow.
+ * Large surfaces: sheets and panels, and the quiet areas inside them. A panel lies on the page with a
+ * second sheet looking out behind it; a sheet at the bottom of the screen only has its line on top.
  */
 import type { ReactNode } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
 
 import { useColorway } from './theme';
-import { Bands, lipBands, Shape, SunkenFace, VOXEL } from './voxel';
-
-/** Height of a panel's front face; add it to the panel's bottom padding. */
-export const PANEL_FRONT = 2 * VOXEL;
+import { HardEdge, LINE, Plate, SHEET_EDGE } from './paper';
 
 /**
  * Draws a panel behind its siblings, filling the parent.
- * `attached`: the panel sits on the bottom edge of the screen (bottom sheet): square
- * bottom corners, no front face, no shadow.
+ * `attached`: the panel sits on the bottom edge of the screen (a phone's sheet).
  */
 export function PanelFace({ attached }: { attached?: boolean }) {
   const cw = useColorway();
-  const v = VOXEL;
-  const hi = cw.dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.75)';
-  const front = cw.dark ? 'rgba(0,0,0,0.28)' : 'rgba(70,58,36,0.16)';
+  if (attached) {
+    return (
+      <View
+        pointerEvents="none"
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: cw.card, borderTopWidth: LINE, borderTopColor: cw.pen }}
+      />
+    );
+  }
   return (
     <>
-      {attached ? null : <Shape steps={2} color={cw.shadow} inset={{ top: 2 * v, left: 2 * v, right: -2 * v, bottom: -2 * v }} />}
-      <Shape steps={2} color={cw.surface} bottom={!attached} />
-      <Bands bands={lipBands(2, v, v)} color={hi} />
-      {attached ? null : <Shape steps={2} color={front} top={false} inset={{ height: PANEL_FRONT }} />}
+      <HardEdge size={SHEET_EDGE} color={cw.card} line={cw.pen} />
+      <Plate fill={cw.card} line={cw.pen} />
     </>
   );
 }
 
-/** A raised panel with content on top. Pad the content yourself; leave PANEL_FRONT at the bottom. */
+/** A panel with content on top. Pad the content yourself. */
 export function Panel({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={style}>
@@ -41,22 +40,12 @@ export function Panel({ children, style }: { children?: ReactNode; style?: Style
   );
 }
 
-/** A sunken area with a dark lip along the top: groups of rows, output, lists. */
-export function Well({
-  children,
-  style,
-  color,
-  steps = 1,
-}: {
-  children?: ReactNode;
-  style?: StyleProp<ViewStyle>;
-  color?: string;
-  steps?: number;
-}) {
+/** A quiet area with a thin line around it: groups of rows, output, lists. */
+export function Well({ children, style, color }: { children?: ReactNode; style?: StyleProp<ViewStyle>; color?: string }) {
   const cw = useColorway();
   return (
     <View style={style}>
-      <SunkenFace color={color ?? cw.plate} lip={cw.lip} steps={steps} />
+      <Plate fill={color ?? cw.soft} line={cw.line} />
       {children}
     </View>
   );

@@ -1,7 +1,6 @@
-/** Grid geometry shared by sockets, keys and the drag hit test. */
+/** Grid geometry shared by empty places, keys and the drag hit test. */
 import { fitGrid, gridGap } from '../../lib/fit';
-import { keyVoxel } from '../../ui/Keycap';
-import { snap } from '../../ui/voxel';
+import { whole } from '../../ui/keySize';
 
 export interface Geo {
   count: number;
@@ -18,10 +17,8 @@ export interface Geo {
 export function gridGeometry(count: number, width: number, height: number): Geo {
   const gap = gridGap(width, height);
   const fit = fitGrid(count, width, height, gap);
-  // Cells snap to the key's voxel so every step lands on a pixel.
-  const v = keyVoxel(fit.cellW, fit.cellH);
-  const cellW = snap(fit.cellW, v);
-  const cellH = snap(fit.cellH, v);
+  const cellW = whole(fit.cellW);
+  const cellH = whole(fit.cellH);
   return {
     count,
     cols: fit.cols,

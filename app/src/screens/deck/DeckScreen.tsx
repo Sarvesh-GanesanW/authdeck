@@ -1,10 +1,10 @@
 /**
- * The deck: a header (pages, computer, Edit, settings) over a sunken plate of keys.
- * Pages swipe; Edit lifts the keys so they can be changed, added, dragged and removed;
- * holding a key opens a menu. When the computer drops, the keys power down.
+ * The deck: a header (pages, computer, Edit, settings) over a tray of dotted paper with the keys, which
+ * reaches to every edge of the screen. Pages swipe; Edit lets the keys be changed, added, dragged and
+ * removed; holding a key opens a menu. When the computer drops, the keys lie down flat.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Dimensions, type LayoutChangeEvent, View } from 'react-native';
+import { BackHandler, Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -23,14 +23,16 @@ import { springs } from '../../theme/motion';
 import { ContextMenu, type MenuItem, type Rect } from '../../ui/ContextMenu';
 import { PrimaryButton } from '../../ui/controls';
 import { Keycap } from '../../ui/Keycap';
-import { Panel, PANEL_FRONT, Well } from '../../ui/Panel';
+import { DeckArt, Pictured, Sign } from '../../ui/art';
+import { Panel } from '../../ui/Panel';
+import { DottedPaper, LINE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { KeyInspectorPane, KeyInspectorSheet } from '../edit/KeyInspector';
 import { PageSettingsSheet } from '../edit/PageSettingsSheet';
 import { ComputerSheet } from '../settings/ComputerSheet';
 import { SettingsSheet } from '../settings/SettingsSheet';
-import { Fill, HeaderAccentButton, HeaderButton, headerMetrics } from './HeaderButton';
+import { Fill, HeaderButton, HeaderPlateButton, headerMetrics } from './HeaderButton';
 import { MoveKeySheet } from './MoveKeySheet';
 import { otpFaces } from './OtpFace';
 import { OutputSheet } from './OutputSheet';
@@ -355,7 +357,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
           ? [
               {
                 label: 'Move to page',
-                icon: 'arrow-right-box' as const,
+                icon: 'square-arrow-right' as const,
                 onSelect: () => setMoving({ pageId: menu.pageId, index: menu.index, label: menu.key.label }),
               },
             ]
@@ -364,6 +366,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       ]
     : [];
 
+  const paneOpen = wide && editing && !!selected;
   const dimmed = status !== 'online';
   const showSublegend = settings.sublegends && !compact;
   const onPlateLayout = (e: LayoutChangeEvent) => {
@@ -380,9 +383,16 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   }, [windowKey]);
   const plateCurrent = plate.window === windowKey || settledWindow === windowKey;
 
-  const pagePad = compact ? 12 : 20;
-  const gridW = Math.max(0, plate.width - pagePad * 2);
-  const gridH = Math.max(0, plate.height - pagePad * 2);
+  // The tray runs under the screen's rounded corners and cutouts; its keys keep clear of them.
+  const pagePad = compact ? 14 : 24;
+  const trayPad = {
+    left: pagePad + insets.left,
+    right: pagePad + (paneOpen ? 0 : insets.right),
+    top: pagePad,
+    bottom: pagePad + insets.bottom,
+  };
+  const gridW = Math.max(0, plate.width - trayPad.left - trayPad.right);
+  const gridH = Math.max(0, plate.height - trayPad.top - trayPad.bottom);
 
   // A 2FA page before there is a vault says what it is for; the deck's refusal panel stands alone.
   const offerSetup = vault.status === 'none' && status !== 'unauthorized';
@@ -463,8 +473,6 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
   // VaultControls draws nothing until there is a vault.
   const vaultShown = hasOtp(pages[index]) && (vault.status === 'open' || vault.status === 'locked');
-  // In one row the computer's name always follows the tabs; in two rows, Add page or the vault's controls may.
-  const tabsBeforeBlock = compact && (!twoRowHeader || editing || vaultShown);
   const tabs = (
     <PageTabs
       pages={pages}
@@ -484,7 +492,6 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       stretch={twoRowHeader}
       grow={compact}
       frontAppId={frontAppId}
-      beforeBlock={tabsBeforeBlock}
       onRoom={twoRowHeader ? undefined : onTabsRoom}
     />
   );
@@ -492,11 +499,10 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     <HeaderButton label="Add page" icon="plus" iconOnly compact={compact} onPress={addPage} />
   ) : null;
   const editButton = editing ? (
-    <HeaderAccentButton label="Done" compact={compact} onPress={stopEditing} />
+    <HeaderPlateButton filled label="Done" onPress={stopEditing} />
   ) : (
-    <HeaderButton
+    <HeaderPlateButton
       label="Edit"
-      compact={compact}
       onPress={() => {
         haptics.tick();
         guarded(() => setEditing(true));
@@ -505,36 +511,38 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   );
   const showComputerSheet = useCallback(() => setShowComputers(true), []);
   const statusPill = <StatusPill name={name} compact={compact} dotOnly={pillDot} onPress={showComputerSheet} />;
-  const settingsButton = <HeaderButton label="Settings" icon="settings-cog" iconOnly compact={compact} onPress={() => setShowSettings(true)} />;
+  const settingsButton = <HeaderButton label="Settings" icon="settings" iconOnly compact={compact} onPress={() => setShowSettings(true)} />;
   const vaultControls = vaultShown ? <VaultControls compact={compact} /> : null;
 
   const sidePad = { paddingLeft: insets.left + m.margin, paddingRight: insets.right + m.margin };
-  const paneOpen = wide && editing && !!selected;
+  // The computer's name and the settings sign have room of their own: in a row of their own it
+  // reaches into the margin, so their ink lines up with the tabs below.
+  const plainSidePad = { paddingLeft: insets.left + m.margin - 10, paddingRight: insets.right + m.margin - 10 };
   const vaultCovers = useAuthUi((s) => s.surface === 'vault');
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: cw.case, paddingTop: insets.top + (compact ? 12 : m.margin) }}
+      style={{ flex: 1, backgroundColor: cw.page, paddingTop: insets.top + m.padY }}
       // The vault screen covers the deck; screen readers skip what is under it.
       importantForAccessibility={vaultCovers ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={vaultCovers}
     >
       {twoRowHeader ? (
         <>
-          <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control + 4 }, sidePad]}>
+          <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control }, plainSidePad]}>
             {statusPill}
             <Fill />
             {editButton}
             {settingsButton}
           </View>
-          <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, marginTop: m.gap }, sidePad]}>
+          <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, marginTop: m.padY }, sidePad]}>
             {tabs}
             {addPageButton}
             {vaultControls}
           </View>
         </>
       ) : (
-        <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control + 4 }, sidePad]}>
+        <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control }, sidePad]}>
           {tabs}
           {addPageButton}
           {/* On a phone the tabs bar takes the free width, so every control is one gap apart. */}
@@ -559,16 +567,14 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       )}
 
       <View
-        style={[
-          { flex: 1, flexDirection: 'row', gap: m.margin, marginTop: m.gap, paddingBottom: insets.bottom + m.margin },
-          sidePad,
-        ]}
+        style={{ flex: 1, flexDirection: 'row', marginTop: m.padY, borderTopWidth: LINE, borderTopColor: cw.lineStrong }}
       >
-        <Well color={cw.plate} steps={2} style={{ flex: 1 }}>
-          {/* Clipped so neighbouring pages never show outside the plate. */}
+        <View style={{ flex: 1 }}>
+          <DottedPaper />
+          {/* Clipped so neighbouring pages never show outside the tray. */}
           <View style={{ flex: 1, overflow: 'hidden' }} onLayout={onPlateLayout}>
             {gridW > 0 && gridH > 0 ? (
-              <View style={{ position: 'absolute', left: pagePad, top: pagePad, opacity: plateCurrent ? 1 : 0 }}>
+              <View style={{ position: 'absolute', left: trayPad.left, top: trayPad.top, opacity: plateCurrent ? 1 : 0 }}>
                 <Pager
                   count={pages.length}
                   index={index}
@@ -584,7 +590,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
             ) : null}
             {status === 'unauthorized' ? <Unauthorized agentId={agentId} name={name} repair={!!computer && needsRepair(computer)} /> : null}
           </View>
-        </Well>
+        </View>
         {paneOpen && selected ? (
           <KeyInspectorPane agentId={agentId} pageId={selected.pageId} index={selected.index} onClose={() => setSelectedId(null)} />
         ) : null}
@@ -650,12 +656,12 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
 /**
  * The computer refused this device, or it was paired before the connection was encrypted:
- * ask to pair again, over the powered-down keys.
+ * ask to pair again, over the keys lying flat.
  */
 function Unauthorized({ agentId, name, repair }: { agentId: string; name: string; repair: boolean }) {
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-      <Panel style={{ maxWidth: 460, padding: 24, paddingBottom: 24 + PANEL_FRONT, gap: 16 }}>
+    <View style={styles.over}>
+      <Panel style={{ maxWidth: 440, padding: 24, gap: 14 }}>
         <Text variant="heading">{name} needs pairing again</Text>
         <Text tone="dim">
           {repair
@@ -668,39 +674,51 @@ function Unauthorized({ agentId, name, repair }: { agentId: string; name: string
   );
 }
 
-/** Below this plate height (a small phone on its side) the setup panel drops its outer room. */
+/** Below this height of the tray (a small phone on its side) the setup leaves its picture out. */
 const TIGHT_PLATE = 280;
 
 /** A 2FA page while there is no vault: what the page is for, and the authenticator's setup. */
 function TwoFaSetup({ tight }: { tight: boolean }) {
-  const pad = tight ? 16 : 24;
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: tight ? 0 : 24 }}>
-      <Panel style={{ maxWidth: 460, padding: pad, paddingBottom: pad + PANEL_FRONT, gap: tight ? 10 : 16 }}>
-        <Text variant="heading">2FA codes on your deck</Text>
-        <Text tone="dim">Keep your two-factor codes here and tap a key to type one on your computer.</Text>
-        <PrimaryButton label="Set up" icon="lock" onPress={() => useAuthUi.getState().open('intro')} />
-      </Panel>
+    <View style={[styles.over, tight ? { padding: 0 } : null]}>
+      <Pictured gap={tight ? 10 : 22} art={tight ? null : <Sign name="lock" />}>
+        <Text variant="heading" center>
+          2FA codes on your deck
+        </Text>
+        <Text tone="dim" center>
+          Keep your two-factor codes here and tap a key to type one on your computer.
+        </Text>
+        <View style={{ marginTop: 14 }}>
+          <PrimaryButton label="Set up" icon="lock" onPress={() => useAuthUi.getState().open('intro')} />
+        </View>
+      </Pictured>
     </View>
   );
 }
 
 /** Paired, but no deck yet: one is built from the computer's apps when it connects. */
 function SettingUp({ name }: { name: string }) {
-  const cw = useColorway();
   const insets = useSafeAreaInsets();
+  const { height } = useScreen();
   const status = useLive((s) => s.status);
   const waiting = status !== 'online';
   return (
-    <View style={{ flex: 1, backgroundColor: cw.case, alignItems: 'center', justifyContent: 'center', padding: 24, paddingTop: insets.top + 24 }}>
-      <Panel style={{ maxWidth: 480, padding: 24, paddingBottom: 24 + PANEL_FRONT, gap: 12 }}>
-        <Text variant="heading">{waiting ? `Waiting for ${name}` : 'Setting up your deck'}</Text>
-        <Text tone="dim">
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, paddingTop: insets.top + 24 }}>
+      <DottedPaper />
+      <Pictured gap={24} art={height < TIGHT_PLATE ? null : <DeckArt state="waiting" />}>
+        <Text variant="heading" center>
+          {waiting ? `Waiting for ${name}` : 'Setting up your deck'}
+        </Text>
+        <Text tone="dim" center>
           {waiting
             ? `Your starter pages are built from the apps on ${name}. Make sure the AuthDeck agent is running there.`
             : `Building starter pages from the apps on ${name}.`}
         </Text>
-      </Panel>
+      </Pictured>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  over: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: 24 },
+});

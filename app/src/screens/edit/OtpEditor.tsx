@@ -13,7 +13,7 @@ import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
 import { Glyph, resolveGlyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { Ring, Shape } from '../../ui/voxel';
+import { Plate } from '../../ui/paper';
 import { otpGlyph } from '../../state/templates';
 import { useAddAccount } from '../deck/useAddAccount';
 import { searchable } from './actionModel';
@@ -22,7 +22,6 @@ import { Notice } from './parts';
 
 /** Above this many accounts the list gets a search field. */
 const SEARCH_FROM = 6;
-const ROW_STEPS = 1;
 
 export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (account: AccountView) => void }) {
   const vault = useVault();
@@ -71,7 +70,7 @@ export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (a
         <Notice title="The vault is locked" detail="Unlock it to choose an account for this key." />
         {unlockError ? <Notice tone="fail" title={unlockError} detail="Try again." /> : null}
         <View style={{ flexDirection: 'row' }}>
-          <GhostButton label={unlocking ? 'Unlocking…' : 'Unlock'} icon="unlock" disabled={unlocking} onPress={() => void unlock()} />
+          <GhostButton label={unlocking ? 'Unlocking…' : 'Unlock'} icon="lock-open" disabled={unlocking} onPress={() => void unlock()} />
         </View>
       </View>
     );
@@ -109,27 +108,23 @@ function AccountRow({ account, on, onPress }: { account: AccountView; on: boolea
       accessibilityRole="radio"
       accessibilityState={{ selected: on }}
       accessibilityLabel={[account.issuer, account.label, account.team ? `shared with ${account.team}` : ''].filter(Boolean).join(', ')}
-      scaleTo={0.98}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 12, paddingVertical: 8 }}
     >
       {on ? (
-        <>
-          <Shape steps={ROW_STEPS} color={cw.surfaceAlt} />
-          <Ring steps={ROW_STEPS} color={cw.focus} gap={0} />
-        </>
+        <Plate fill={cw.tint} line={cw.lineStrong} />
       ) : null}
-      <Glyph name={resolveGlyph(otpGlyph(account))} size={24} color={on ? cw.text : cw.textDim} />
+      <Glyph name={resolveGlyph(otpGlyph(account))} size={20} color={on ? cw.text : cw.textDim} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text weight="medium" numberOfLines={1}>
+        <Text variant="subhead" numberOfLines={1}>
           {account.issuer || account.label || 'Unnamed account'}
         </Text>
         {account.issuer && account.label ? (
           <Text variant="label" tone="dim" numberOfLines={1}>
-            {account.team ? `${account.label} · ${account.team}` : account.label}
+            {account.team ? `${account.label}, shared with ${account.team}` : account.label}
           </Text>
         ) : null}
       </View>
-      {on ? <Glyph name="check" size={24} color={cw.focus} /> : null}
+      {on ? <Glyph name="check" size={20} color={cw.link} /> : null}
     </Press>
   );
 }

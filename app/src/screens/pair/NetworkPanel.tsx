@@ -19,15 +19,13 @@ import { defaultPort, testOverrides } from '../../net/testOverrides';
 import { GhostButton, IconButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { SunkenFace, VOXEL } from '../../ui/voxel';
-import { computerDetail, Lamp, OsTile } from './ComputerTile';
+import { Dot, Plate } from '../../ui/paper';
+import { computerDetail, OsTile } from './ComputerTile';
 import type { PairTarget } from './pairing';
 import { InlinePinCard } from './PinStep';
 import type { PairFlow } from './usePairFlow';
 import type { NetworkScan } from './useNetworkScan';
 
-/** The plate is recessed: a hard dark lip along its top edge. */
-const PLATE_LIP = 2 * VOXEL;
 
 function targetFromFound(f: Found): PairTarget {
   return {
@@ -73,8 +71,8 @@ export function NetworkPanel({
       {rows.map((t) => (
         <Animated.View
           key={`${t.agentId}@${t.hosts[0]}`}
-          entering={FadeInDown.springify().dampingRatio(0.8)}
-          layout={LinearTransition.springify().dampingRatio(1)}
+          entering={FadeInDown.duration(200)}
+          layout={LinearTransition.duration(200)}
         >
           <ComputerRow target={t} onPair={() => flow.choose(t)} />
         </Animated.View>
@@ -90,12 +88,11 @@ export function NetworkPanel({
       style={{
         flex: fill ? 1 : undefined,
         minWidth: 0,
-        padding: compact ? 10 : 30,
-        paddingTop: compact ? 14 + PLATE_LIP : 30,
-        gap: compact ? 4 : 12,
+        padding: compact ? 8 : 20,
+        gap: compact ? 4 : 10,
       }}
     >
-      <SunkenFace color={cw.plate} lip={cw.lip} steps={2} lipDepth={PLATE_LIP} />
+      <Plate fill={cw.card} line={cw.lineStrong} />
       <PanelHeader scan={scan} />
       {fill ? (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
@@ -148,25 +145,24 @@ function PanelHeader({ scan }: { scan: NetworkScan }) {
           {status}
         </Text>
       ) : null}
-      {scan.status === 'done' || scan.status === 'failed' ? <IconButton icon="refresh" label="Scan again" onPress={scan.rescan} /> : null}
+      {scan.status === 'done' || scan.status === 'failed' ? <IconButton icon="refresh-cw" label="Scan again" onPress={scan.rescan} /> : null}
     </View>
   );
 }
 
 function StatusDot({ status, found }: { status: NetworkScan['status']; found: boolean }) {
   const cw = useColorway();
-  const { compact } = useScreen();
   const glow = useSharedValue(1);
   const scanning = status === 'scanning';
   useEffect(() => {
     glow.value = scanning ? withRepeat(withSequence(withTiming(0.35, { duration: 650 }), withTiming(1, { duration: 650 })), -1) : withTiming(1, { duration: 200 });
   }, [scanning, glow]);
   const style = useAnimatedStyle(() => ({ opacity: glow.value }));
-  const color = scanning ? cw.run : status === 'failed' ? cw.danger : found ? cw.ok : cw.textFaint;
+  const color = scanning ? cw.warn : status === 'failed' ? cw.danger : found ? cw.ok : cw.textFaint;
   if (status === 'unsupported') return null;
   return (
     <Animated.View style={style}>
-      <Lamp color={color} size={compact ? 6 : 2 * VOXEL} />
+      <Dot color={color} />
     </Animated.View>
   );
 }
@@ -174,10 +170,10 @@ function StatusDot({ status, found }: { status: NetworkScan['status']; found: bo
 function ComputerRow({ target, onPair }: { target: PairTarget; onPair: () => void }) {
   const { compact } = useScreen();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 14 : 18, padding: compact ? 12 : 18, paddingHorizontal: compact ? 12 : 22 }}>
-      <OsTile platform={target.platform} size={compact ? 42 : 52} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10, paddingHorizontal: compact ? 8 : 10 }}>
+      <OsTile platform={target.platform} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text variant={compact ? 'body' : 'lead'} weight="semibold">
+        <Text variant="subhead">
           {target.name}
         </Text>
         <Text variant="label" tone="dim" numberOfLines={1}>

@@ -78,7 +78,12 @@ describe('SecureCapture with queued native calls (I8-1)', () => {
       await Promise.all(Array.from({ length: 4 }, async () => {
         for (let i = 0; i < 3; i++) await sheet();
       }));
-      await sleep(80);
+      // Short timers take 16 ms on Windows, so the queue may need a while to run dry: wait until
+      // nothing has been blocked for a moment, at most 3 s.
+      for (let quiet = 0, waited = 0; quiet < 100 && waited < 3000; waited += 20) {
+        await sleep(20);
+        quiet = state.blocked || state.snapshotHidden ? 0 : quiet + 20;
+      }
       clearInterval(watch);
       assert.equal(state.blocked || state.snapshotHidden, false, `round ${round} left something blocked`);
       state.failNext = 0;

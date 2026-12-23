@@ -1,32 +1,34 @@
 /**
- * Shared controls, built from voxel blocks. A pressable block's top travels down into
- * its front face under the finger and springs back with a little overshoot.
+ * Shared controls: flat plates with a line of ink. The main button of a view is filled and stands on
+ * a small hard edge, onto which it is pressed; the others lie flat and answer with their colour.
  */
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Pressable, type StyleProp, StyleSheet, TextInput, type TextInputProps, View, type ViewStyle } from 'react-native';
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { interpolate, interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { haptics } from '../lib/haptics';
 import { sounds } from '../lib/sounds';
-import { type BlockTone, CAP_COLORS, type CapColor } from '../theme/colorways';
-import { springs } from '../theme/motion';
+import { CAP_COLORS, type CapColor, type PlateTone } from '../theme/colorways';
+import { springs, timings } from '../theme/motion';
 import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
+import { EDGE, HardEdge, Outline, Plate } from './paper';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
-import { RaisedFace, Ring, Shape, SunkenFace, VOXEL } from './voxel';
 
 const APressable = Animated.createAnimatedComponent(Pressable);
 
 type Role = 'button' | 'radio' | 'switch' | 'link' | 'tab' | 'checkbox';
 
-/** Pressable with spring feedback, for things that are not blocks (rows, links, tiles). */
+/** The smallest side of anything pressed with a finger. */
+export const TOUCH = 44;
+
+/** Pressable that steps back a little under the finger, for things without a plate (rows, links, tiles). */
 export function Press({
   onPress,
   disabled,
   style,
   children,
-  scaleTo = 0.96,
   accessibilityLabel,
   accessibilityRole = 'button',
   accessibilityState,
@@ -36,32 +38,28 @@ export function Press({
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
-  scaleTo?: number;
   accessibilityLabel?: string;
   accessibilityRole?: Role;
   accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
   hitSlop?: number;
 }) {
   const p = useSharedValue(0);
-  const anim = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(p.value, [0, 1], [1, scaleTo]) }],
-    opacity: interpolate(p.value, [0, 1], [1, 0.82]),
-  }));
+  const anim = useAnimatedStyle(() => ({ opacity: interpolate(p.value, [0, 1], [1, 0.6]) }));
   return (
     <APressable
       onPress={onPress}
       disabled={disabled}
       hitSlop={hitSlop}
       onPressIn={() => {
-        p.value = withSpring(1, springs.pressIn);
+        p.value = withTiming(1, timings.press);
       }}
       onPressOut={() => {
-        p.value = withSpring(0, springs.pressOut);
+        p.value = withTiming(0, timings.fade);
       }}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, ...accessibilityState }}
-      style={[style, anim, disabled ? { opacity: 0.4 } : null]}
+      style={[style, anim, disabled ? { opacity: 0.5 } : null]}
     >
       {children}
     </APressable>
@@ -69,15 +67,16 @@ export function Press({
 }
 
 /**
- * A raised voxel block you can press. `style` sizes the whole block (front face included);
- * `contentStyle` lays out what sits on the top face.
+ * A plate you can press. `style` sizes it; `contentStyle` lays out what lies on it. With `edge` it
+ * stands on a hard edge (drawn outside its box, on the lower left) and moves onto it when pressed;
+ * without, it lies flat and only its colour answers.
  */
-export function PressBlock({
+export function PressPlate({
   tone,
   onPress,
   disabled,
-  steps = 1,
-  depth = VOXEL,
+  busy,
+  edge = 0,
   style,
   contentStyle,
   children,
@@ -86,12 +85,12 @@ export function PressBlock({
   accessibilityState,
   hitSlop,
 }: {
-  tone: BlockTone;
+  tone: PlateTone;
   onPress?: () => void;
   disabled?: boolean;
-  steps?: number;
-  /** Height of the front face; the top travels this far when pressed. */
-  depth?: number;
+  /** Can't be pressed because its work is going on: it keeps its colours. */
+  busy?: boolean;
+  edge?: number;
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   children?: ReactNode;
@@ -101,43 +100,46 @@ export function PressBlock({
   hitSlop?: number;
 }) {
   const cw = useColorway();
-  const v = VOXEL;
   const p = useSharedValue(0);
-  const travel = useAnimatedStyle(() => ({ transform: [{ translateY: p.value * depth }] }));
+  const travel = useAnimatedStyle(() => ({ transform: [{ translateX: -p.value * edge }, { translateY: p.value * edge }] }));
+  const shade = useAnimatedStyle(() => ({ opacity: p.value * 0.09 }));
   return (
     <Pressable
       onPress={onPress}
-      disabled={disabled}
+      disabled={disabled || busy}
       hitSlop={hitSlop}
       onPressIn={() => {
-        p.value = withSpring(1, springs.pressIn);
+        p.value = withTiming(1, timings.press);
         sounds.tick();
       }}
       onPressOut={() => {
-        p.value = withSpring(0, springs.pressOut);
+        p.value = edge > 0 ? withSpring(0, springs.pressOut) : withTiming(0, timings.fade);
       }}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled, ...accessibilityState }}
-      style={[{ paddingBottom: depth }, style, disabled ? { opacity: 0.42 } : null]}
+      accessibilityState={{ disabled: disabled || busy, busy, ...accessibilityState }}
+      style={style}
     >
-      <Shape steps={steps} v={v} color={cw.shadow} top={false} inset={{ left: v, right: -v, bottom: -v, height: depth }} />
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, travel]}>
-        <Shape steps={steps} v={v} color={cw.shadow} inset={{ top: v, left: v, right: -v, bottom: depth - v }} />
-      </Animated.View>
-      {/* The front face reaches up under the top so the top can sink all the way down. */}
-      <Shape steps={steps} v={v} color={tone.front} top={false} inset={{ height: depth * 2 }} />
+      {edge > 0 && !disabled ? <HardEdge size={edge} color={tone.line} /> : null}
       <Animated.View style={[{ flexGrow: 1 }, travel]}>
-        <Shape steps={steps} v={v} color={tone.shade} />
-        <Shape steps={steps} v={v} color={tone.hi} inset={{ right: v, bottom: v }} />
-        <Shape steps={steps - 1} v={v} color={tone.top} inset={{ top: v, left: v, right: v, bottom: v }} />
+        <Plate fill={disabled ? cw.soft : tone.fill} line={disabled ? cw.lineQuiet : tone.line} />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text }, shade]} />
         <View style={[{ flexGrow: 1 }, contentStyle]}>{children}</View>
       </Animated.View>
     </Pressable>
   );
 }
 
-/** Main action: an accent block. */
+/** The words of a button: Geist Mono, a little tighter. */
+function ButtonText({ children, color, small }: { children: string; color: string; small?: boolean }) {
+  return (
+    <Text variant={small ? 'label' : 'subhead'} family="mono" color={color} numberOfLines={1} style={{ flexShrink: 1 }}>
+      {children}
+    </Text>
+  );
+}
+
+/** Main action: the one filled button of a view. */
 export function PrimaryButton({
   label,
   onPress,
@@ -154,28 +156,26 @@ export function PrimaryButton({
   grow?: boolean;
 }) {
   const cw = useColorway();
-  const { compact } = useScreen();
-  const tone = cw.caps.a;
+  const tone = cw.primary;
+  const color = disabled && !busy ? cw.textFaint : tone.ink;
   return (
-    <PressBlock
+    <PressPlate
       tone={tone}
       onPress={onPress}
-      disabled={disabled || busy}
-      depth={2 * VOXEL}
+      disabled={disabled && !busy}
+      busy={busy}
+      edge={EDGE}
       accessibilityLabel={label}
-      accessibilityState={{ disabled: disabled || busy }}
-      style={{ height: compact ? 52 : 56, flexGrow: grow ? 1 : 0 }}
-      contentStyle={[styles.row, { paddingHorizontal: compact ? 18 : 22, paddingBottom: VOXEL, gap: 10 }]}
+      style={{ height: 48, flexGrow: grow ? 1 : 0 }}
+      contentStyle={[styles.row, { paddingHorizontal: 20, gap: 10 }]}
     >
-      {icon ? <Glyph name={icon} size={24} color={tone.legend} /> : null}
-      <Text weight="semibold" color={tone.legend}>
-        {busy ? `${label}…` : label}
-      </Text>
-    </PressBlock>
+      {icon ? <Glyph name={icon} size={18} color={color} /> : null}
+      <ButtonText color={color}>{busy ? `${label}…` : label}</ButtonText>
+    </PressPlate>
   );
 }
 
-/** Secondary action: a neutral block. */
+/** Secondary action: a plate with a line. */
 export function GhostButton({
   label,
   onPress,
@@ -194,25 +194,25 @@ export function GhostButton({
   small?: boolean;
 }) {
   const cw = useColorway();
-  const color = danger ? cw.dangerText : cw.text;
+  const color = disabled ? cw.textFaint : danger ? cw.danger : cw.text;
   return (
-    <PressBlock
+    <PressPlate
       tone={cw.control}
       onPress={onPress}
       disabled={disabled}
       accessibilityLabel={label}
-      style={{ height: small ? 44 : 52, flexGrow: grow ? 1 : 0 }}
-      contentStyle={[styles.row, { paddingHorizontal: small ? 14 : 18, paddingBottom: VOXEL, gap: 8 }]}
+      style={{ height: small ? TOUCH : 48, flexGrow: grow ? 1 : 0 }}
+      contentStyle={[styles.row, { paddingHorizontal: small ? 14 : 18, gap: 8 }]}
     >
-      {icon ? <Glyph name={icon} size={24} color={color} /> : null}
-      <Text weight="medium" color={color} variant={small ? 'label' : 'body'}>
+      {icon ? <Glyph name={icon} size={18} color={color} /> : null}
+      <ButtonText color={color} small={small}>
         {label}
-      </Text>
-    </PressBlock>
+      </ButtonText>
+    </PressPlate>
   );
 }
 
-/** Square block with a symbol: close, delete, settings. */
+/** A sign to press, without a plate of its own: close, delete, back. */
 export function IconButton({
   icon,
   label,
@@ -227,48 +227,62 @@ export function IconButton({
   disabled?: boolean;
 }) {
   const cw = useColorway();
-  const { compact } = useScreen();
-  const size = compact ? 44 : 48;
+  const p = useSharedValue(0);
+  const rest = useAnimatedStyle(() => ({ opacity: p.value }));
   return (
-    <PressBlock
-      tone={cw.control}
+    <Pressable
       onPress={onPress}
       disabled={disabled}
+      onPressIn={() => {
+        p.value = withTiming(1, timings.press);
+        sounds.tick();
+      }}
+      onPressOut={() => {
+        p.value = withTiming(0, timings.fade);
+      }}
+      hitSlop={4}
+      accessibilityRole="button"
       accessibilityLabel={label}
-      hitSlop={6}
-      style={{ width: size, height: size }}
-      contentStyle={[styles.center, { paddingBottom: VOXEL }]}
+      accessibilityState={{ disabled }}
+      style={[styles.center, { width: TOUCH, height: TOUCH, borderRadius: 2 }]}
     >
-      <Glyph name={icon} size={24} color={tint ?? cw.text} />
-    </PressBlock>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.sel, borderRadius: 2 }, rest]} />
+      <Glyph name={icon} size={20} color={disabled ? cw.lineQuiet : (tint ?? cw.text)} />
+    </Pressable>
   );
 }
 
 export function LinkButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Press onPress={onPress} accessibilityRole="link" accessibilityLabel={label} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
-      <Text weight="semibold" tone="focus">
+    <Press
+      onPress={onPress}
+      accessibilityRole="link"
+      accessibilityLabel={label}
+      hitSlop={8}
+      style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}
+    >
+      <Text variant="label" family="mono" tone="link" style={{ textDecorationLine: 'underline' }}>
         {label}
       </Text>
     </Press>
   );
 }
 
-/** A sunken track with a block that slides across it. */
+const SWITCH = { width: 46, height: 26, knob: 16, inset: 4 };
+const SWITCH_TRAVEL = SWITCH.width - SWITCH.knob - 2 * SWITCH.inset - 2;
+
+/** A flat track with a square knob that slides across it. */
 export function Switch({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
   const cw = useColorway();
   const v = useSharedValue(value ? 1 : 0);
   useEffect(() => {
     v.value = withSpring(value ? 1 : 0, springs.snappy);
   }, [value, v]);
-  const fill = useAnimatedStyle(() => ({ opacity: v.value }));
-  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(v.value, [0, 1], [0, 24]) }] }));
-  const knobTone = {
-    hi: '#FFFFFF',
-    top: cw.dark ? '#F0EADC' : '#FFFDF7',
-    shade: cw.dark ? '#D9D2C3' : '#E2DCCF',
-    front: cw.dark ? '#B9B2A3' : '#BDB5A3',
-  };
+  const track = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(v.value, [0, 1], [cw.card, cw.primary.fill]) }));
+  const knob = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(v.value, [0, 1], [cw.textFaint, cw.primary.ink]),
+    transform: [{ translateX: v.value * SWITCH_TRAVEL }],
+  }));
   return (
     <Pressable
       onPress={() => {
@@ -280,23 +294,19 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: value }}
-      hitSlop={8}
+      hitSlop={4}
+      style={{ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center' }}
     >
-      <View style={{ width: 60, height: 36, padding: 4 }}>
-        <SunkenFace color={cw.plate} lip={cw.lip} />
-        <Animated.View style={[StyleSheet.absoluteFill, fill]}>
-          <Shape steps={1} color={cw.caps.a.top} />
-          <Shape steps={1} color={cw.caps.a.shade} inset={{ height: VOXEL }} />
-        </Animated.View>
-        <Animated.View style={[{ width: 28, height: 28 }, knob]}>
-          <RaisedFace tone={knobTone} depth={VOXEL} />
-        </Animated.View>
-      </View>
+      <Animated.View
+        style={[{ width: SWITCH.width, height: SWITCH.height, borderRadius: 2, borderWidth: 1, borderColor: cw.lineStrong, justifyContent: 'center' }, track]}
+      >
+        <Animated.View style={[{ marginLeft: SWITCH.inset, width: SWITCH.knob, height: SWITCH.knob, borderRadius: 1 }, knob]} />
+      </Animated.View>
     </Pressable>
   );
 }
 
-/** A row of choices; the chosen one is an accent block. */
+/** A row of choices; the chosen one is tinted and has the full line. */
 export function Choice<T extends string>({
   options,
   value,
@@ -312,95 +322,119 @@ export function Choice<T extends string>({
 }) {
   const cw = useColorway();
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: wrap ? 'wrap' : 'nowrap', gap: 10 }}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: wrap ? 'wrap' : 'nowrap', gap: 8 }}>
       {options.map((o) => {
         const on = o.value === value;
-        const tone = on ? cw.caps.a : cw.control;
-        const color = on ? cw.caps.a.legend : cw.text;
+        const color = on ? cw.text : cw.textDim;
         return (
-          <PressBlock
+          <PressPlate
             key={o.value}
-            tone={tone}
+            tone={on ? { fill: cw.tint, line: cw.lineStrong, ink: cw.text } : { fill: cw.card, line: cw.lineQuiet, ink: cw.textDim }}
             accessibilityRole="radio"
-            accessibilityState={{ selected: on }}
+            accessibilityState={{ selected: on, checked: on }}
             accessibilityLabel={o.label}
             onPress={() => {
               if (!on) haptics.tick();
               onChange(o.value);
             }}
-            style={{ height: 44 }}
-            contentStyle={[styles.row, { paddingHorizontal: 14, paddingBottom: VOXEL, gap: 8 }]}
+            style={{ height: TOUCH, flexShrink: 1 }}
+            contentStyle={[styles.row, { paddingHorizontal: 14, gap: 8 }]}
           >
-            {o.icon ? <Glyph name={o.icon} size={24} color={color} /> : null}
-            <Text variant="label" weight="medium" color={color}>
+            {o.icon ? <Glyph name={o.icon} size={18} color={color} /> : null}
+            <ButtonText color={color} small>
               {o.label}
-            </Text>
-          </PressBlock>
+            </ButtonText>
+          </PressPlate>
         );
       })}
     </View>
   );
 }
 
-/** A sunken text field. */
+/** How a field looks around what is written in it: ink at rest, blue while writing, red with a mistake. */
+export function FieldFace({ focused, wrong, quiet }: { focused?: boolean; wrong?: boolean; quiet?: boolean }) {
+  const cw = useColorway();
+  const line = wrong ? cw.danger : focused ? cw.blue : quiet ? cw.lineQuiet : cw.lineStrong;
+  return (
+    <>
+      {wrong || focused ? <HardEdge size={3} color={wrong ? cw.dangerEdge : cw.blue} /> : null}
+      <Plate fill={quiet ? cw.soft : cw.card} line={line} />
+    </>
+  );
+}
+
+/** Style of the text inside a field, whoever draws it. What people write is set in Geist. */
+export function useFieldText() {
+  const cw = useColorway();
+  return {
+    color: cw.text,
+    fontFamily: fonts.sans.regular,
+    // 16 so a phone's browser doesn't zoom in on the field.
+    fontSize: 16,
+    // The field draws its own ring.
+    outlineWidth: 0,
+  } as const;
+}
+
+/** A text field under its label. */
 export function Field({ label, ...input }: TextInputProps & { label: string }) {
   const cw = useColorway();
-  const { compact } = useScreen();
+  const text = useFieldText();
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 7 }}>
       <Text variant="label" tone="dim">
         {label}
       </Text>
       <View>
-        <SunkenFace color={cw.field} lip={cw.lip} />
+        <FieldFace focused={focused} quiet={input.editable === false} />
         <TextInput
           placeholderTextColor={cw.textFaint}
-          selectionColor={cw.focus}
+          selectionColor={cw.blue}
           accessibilityLabel={label}
           autoCorrect={false}
           {...input}
-          style={[
-            {
-              position: 'relative',
-              minHeight: compact ? 48 : 52,
-              color: cw.text,
-              paddingHorizontal: 16,
-              paddingTop: 12,
-              paddingBottom: 8,
-              fontFamily: fonts.plex.regular,
-              fontSize: compact ? 15 : 16,
-            },
-            input.style,
-          ]}
+          onFocus={(e) => {
+            setFocused(true);
+            input.onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            input.onBlur?.(e);
+          }}
+          style={[{ position: 'relative', minHeight: 48, paddingHorizontal: 14, paddingVertical: 10 }, text, input.style]}
         />
       </View>
     </View>
   );
 }
 
-/** Key colour picker: five little blocks. */
+/** Key colour picker: five little keys. */
 export function CapSwatches({ value, onChange }: { value: CapColor; onChange: (c: CapColor) => void }) {
   const cw = useColorway();
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Key colour" style={{ flexDirection: 'row', gap: 14, paddingVertical: 4 }}>
+    <View accessibilityRole="radiogroup" accessibilityLabel="Key colour" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, padding: 4 }}>
       {CAP_COLORS.map((c) => {
         const t = cw.caps[c];
         const on = c === value;
         return (
           <View key={c}>
-            {on ? <Ring steps={1} color={cw.focus} gap={2 * VOXEL} /> : null}
-            <PressBlock
+            {on ? <Outline color={cw.pen} gap={4} width={1.5} /> : null}
+            <PressPlate
               tone={t}
+              edge={EDGE}
               accessibilityRole="radio"
               accessibilityLabel={t.name}
-              accessibilityState={{ selected: on }}
+              accessibilityState={{ selected: on, checked: on }}
               onPress={() => {
                 if (!on) haptics.tick();
                 onChange(c);
               }}
-              depth={2 * VOXEL}
-              style={{ width: 44, height: 48 }}
-            />
+              style={{ width: TOUCH, height: TOUCH }}
+              contentStyle={styles.center}
+            >
+              {on ? <Glyph name="check" size={18} color={t.ink} /> : null}
+            </PressPlate>
           </View>
         );
       })}

@@ -11,11 +11,10 @@ import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Bands, outlineBands, SunkenFace, VOXEL } from '../../ui/voxel';
+import { LINE, Outline, Plate } from '../../ui/paper';
 
 /** The camera keeps reporting a code while it is in view; the same text counts once in this window. */
 const SAME_CODE_COOLDOWN_MS = 2500;
-const CAMERA_FRAME = 2 * VOXEL;
 const canUseCamera = Platform.OS !== 'web';
 
 export function scannerHeight(compact: boolean): number {
@@ -51,12 +50,12 @@ function CameraScanner({ onCode, onTypeKey, label }: { onCode: (text: string) =>
     return <CameraBlocked canAskAgain={permission!.canAskAgain} onAllow={() => void requestPermission()} onTypeKey={onTypeKey} />;
   }
   return (
-    <View style={{ height: scannerHeight(compact), padding: CAMERA_FRAME, paddingTop: CAMERA_FRAME + VOXEL }}>
-      <SunkenFace color={cw.socket} lip={cw.lip} steps={2} />
+    <View style={{ height: scannerHeight(compact), padding: LINE }}>
+      <Plate fill={cw.soft} line={cw.lineStrong} />
       <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} accessibilityLabel={label} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
         <View style={{ height: '70%', aspectRatio: 1, opacity: 0.9 }}>
-          <Bands bands={outlineBands(2, VOXEL)} color={cw.ok} />
+          <Outline color="#FFFFFF" width={2} />
         </View>
       </View>
     </View>
@@ -68,8 +67,8 @@ function CameraAsk({ onScan, onTypeKey }: { onScan: () => void; onTypeKey: () =>
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Glyph name="camera" size={24} color={cw.textDim} />
-        <Text weight="semibold" style={{ flex: 1 }}>
+        <Glyph name="camera" size={20} color={cw.textDim} />
+        <Text weight="medium" style={{ flex: 1 }}>
           Scan the QR code
         </Text>
       </View>
@@ -91,8 +90,8 @@ function CameraBlocked({ canAskAgain, onAllow, onTypeKey }: { canAskAgain: boole
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Glyph name="camera" size={24} color={cw.textDim} />
-        <Text weight="semibold" style={{ flex: 1 }}>
+        <Glyph name="camera" size={20} color={cw.textDim} />
+        <Text weight="medium" style={{ flex: 1 }}>
           AuthDeck can't use the camera
         </Text>
       </View>
@@ -105,7 +104,7 @@ function CameraBlocked({ canAskAgain, onAllow, onTypeKey }: { canAskAgain: boole
         {canAskAgain ? (
           <PrimaryButton label="Allow camera" icon="camera" onPress={onAllow} />
         ) : (
-          <GhostButton label="Open Settings" icon="settings-cog" onPress={() => void Linking.openSettings()} />
+          <GhostButton label="Open Settings" icon="settings" onPress={() => void Linking.openSettings()} />
         )}
         <GhostButton label="Type the key" icon="keyboard" onPress={onTypeKey} />
       </View>
@@ -143,17 +142,17 @@ export function FoundFrame({ label }: { label: string }) {
   const { compact } = useScreen();
   return (
     <View accessibilityRole="image" accessibilityLabel={label} style={{ height: scannerHeight(compact), alignItems: 'center', justifyContent: 'center' }}>
-      <SunkenFace color={cw.socket} lip={cw.lip} steps={2} />
+      <Plate fill={cw.soft} line={cw.lineStrong} />
       <View style={{ height: '72%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <Bands bands={outlineBands(2, VOXEL)} color={cw.ok} />
+        <Outline color={cw.ok} width={2} />
         <Glyph name="qr-code" size={96} color={cw.textFaint} />
       </View>
       <View
-        style={{ position: 'absolute', bottom: 14, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 }}
+        style={{ position: 'absolute', bottom: 14, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6 }}
       >
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: cw.plate }]} />
-        <Glyph name="check" size={24} color={cw.ok} />
-        <Text variant="label" weight="semibold" color={cw.ok}>
+        <Plate fill={cw.card} line={cw.ok} />
+        <Glyph name="check" size={20} color={cw.ok} />
+        <Text variant="label" weight="medium" color={cw.ok}>
           {label}
         </Text>
       </View>

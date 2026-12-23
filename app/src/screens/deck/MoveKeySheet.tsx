@@ -2,7 +2,7 @@
 import { View } from 'react-native';
 
 import type { Page } from '../../state/model';
-import { PressBlock } from '../../ui/controls';
+import { PressPlate } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
@@ -33,22 +33,22 @@ export function MoveKeySheet({
             const used = p.slots.filter(Boolean).length;
             const full = used >= p.slots.length;
             return (
-              <PressBlock
+              <PressPlate
                 key={p.id}
                 tone={cw.control}
                 onPress={() => onPick(p.id)}
                 accessibilityLabel={`Move to ${p.name}`}
-                style={{ minHeight: 64 }}
+                style={{ minHeight: 60 }}
                 contentStyle={{ paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
                 <View style={{ flex: 1 }}>
-                  <Text weight="medium">{p.name || 'Untitled'}</Text>
+                  <Text variant="subhead">{p.name || 'Untitled'}</Text>
                   <Text variant="caption" tone="dim">
                     {full ? `Full, so a slot is added (${used} keys)` : `${used} of ${p.slots.length} slots used`}
                   </Text>
                 </View>
-                <Glyph name="chevron-right" size={24} color={cw.textFaint} />
-              </PressBlock>
+                <Glyph name="chevron-right" size={20} color={cw.textFaint} />
+              </PressPlate>
             );
           })}
       </View>

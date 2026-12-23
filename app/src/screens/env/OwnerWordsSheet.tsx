@@ -103,7 +103,7 @@ function CheckSheet({ visible, request, onClose }: { visible: boolean; request: 
       visible={visible}
       onClose={onClose}
       title={words.check}
-      subtitle={`${request.setName} · from ${request.computerName}`}
+      subtitle={`${request.setName}, from ${request.computerName}`}
       maxWidth={560}
       footer={inline ? undefined : footer}
     >

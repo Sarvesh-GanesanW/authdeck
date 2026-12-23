@@ -7,27 +7,21 @@ import { describe, it } from 'node:test';
 
 import { CODE_FLOOR, CODE_MIN, type OtpKeyMetrics, codeLineHeight, otpLayout } from '../src/screens/deck/otpLayout';
 import { MIN_LABEL_SCALE } from '../src/ui/keyLabel';
+import { bottomPad, keyMetrics } from '../src/ui/keySize';
 
-/** keyMetrics (ui/Keycap) for a 2FA key, which always asks for a front face; Keycap pulls in native modules. */
-function metrics(width: number, height: number): OtpKeyMetrics {
-  const v = Math.min(width, height) >= 112 ? 4 : 2;
-  const w = Math.round(width / v) * v;
-  const h = Math.round(height / v) * v;
-  const sub = v === 4;
-  const capH = h - (v === 4 ? 20 : 8);
-  return { v, w, capH, pad: v === 4 ? (w >= 150 ? 16 : 12) : 8, led: v === 4 ? 8 : 6, label: Math.round(Math.min(18, Math.max(11, w * 0.095))), sub };
-}
+/** The sizes a 2FA key gets: it always asks for the line along the bottom. */
+const metrics = (width: number, height: number): OtpKeyMetrics => keyMetrics(width, height, true);
 
-/** Width of a line of the code in Plex Mono with its tracking, in dp. */
+/** Width of a line of the code in Geist Mono with its tracking, in dp. */
 const codeWidth = (chars: number, size: number, scale = 1) => chars * size * 0.62 * scale;
 
 function codeFits(m: OtpKeyMetrics, digits: number, scale = 1) {
   const s = otpLayout(m, 'GitHub', digits, true, true, scale);
   const chars = s.split ? Math.ceil(digits / 2) : digits + (s.grouped ? 1 : 0);
-  const faceH = m.capH - m.pad - (Math.round(m.pad * 0.6) + m.v);
+  const faceH = m.capH - m.pad - bottomPad(m);
   const room = m.w - 2 * m.pad + 2 * s.bleed;
   const codeH = codeLineHeight(s.code) * (s.split ? 2 : 1) * scale;
-  const nameH = s.title ? s.nameTop + s.title.lines.length * s.title.lineHeight * scale + m.v : 0;
+  const nameH = s.title ? s.nameTop + s.title.lines.length * s.title.lineHeight * scale + m.unit : 0;
   const at = `${m.w}x${m.capH}`;
   assert.ok(s.showIcon || s.title, `${at}: a code without its name`);
   // Keys under about 44 x 48 dp (60 for eight digits) hold the name and the code at CODE_FLOOR in no
@@ -106,12 +100,12 @@ describe('2FA key layout', () => {
     assert.ok(crowded.title?.lines[0]!.endsWith('…'));
   });
 
-  it('keeps the name clear of the status light', () => {
+  it('keeps the name clear of the status dot', () => {
     for (let w = 40; w < 112; w += 2) {
       const m = metrics(w, w + 8);
       const s = otpLayout(m, 'Cloudflare', 6, true, true);
       if (s.showIcon) continue;
-      assert.ok(s.nameTop >= m.led + m.v || s.nameInset >= m.led + m.v, `${w}: name under the light`);
+      assert.ok(s.nameTop >= m.dot + m.unit || s.nameInset >= m.dot + m.unit, `${w}: name under the dot`);
     }
   });
 

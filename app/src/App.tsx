@@ -4,10 +4,8 @@ import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { Component, type ReactNode, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Appearance, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { interpolate, useAnimatedReaction, useAnimatedStyle } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 import { useShallow } from 'zustand/react/shallow';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -32,8 +30,8 @@ import { GhostButton, LinkButton, PrimaryButton } from './ui/controls';
 import { KeyWords } from './ui/KeyWords';
 import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
-import { DepthProvider, useColorway, useDepth } from './ui/theme';
-import { RaisedFace, VOXEL } from './ui/voxel';
+import { PanelFace } from './ui/Panel';
+import { useColorway } from './ui/theme';
 
 const KEEP_AWAKE_TAG = 'authdeck';
 
@@ -42,26 +40,26 @@ export default function App() {
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000' }}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <DepthProvider>
-          {screen === 'app' ? (
-            <RecoverFromCrash>
-              <Root />
-            </RecoverFromCrash>
-          ) : screen === 'recovery' ? (
-            <SavedStateRecovery />
-          ) : (
-            <Splash />
-          )}
-        </DepthProvider>
+        {screen === 'app' ? (
+          <RecoverFromCrash>
+            <Root />
+          </RecoverFromCrash>
+        ) : screen === 'recovery' ? (
+          <SavedStateRecovery />
+        ) : (
+          <Splash />
+        )}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
+/** The chosen colours are not known yet, so the page follows the device. */
 function Splash() {
-  return <View style={{ flex: 1, backgroundColor: COLORWAYS.graphite.case }} />;
+  const { page } = Appearance.getColorScheme() === 'dark' ? COLORWAYS.graphite : COLORWAYS.paper;
+  return <View style={{ flex: 1, backgroundColor: page }} />;
 }
 
 /**
@@ -82,7 +80,7 @@ function SavedStateRecovery() {
   };
   const why = load.status === 'failed' && load.tooLarge ? 'They grew too large for this device to read back.' : 'The saved copy is damaged.';
   return (
-    <View style={[styles.fill, styles.centered, { backgroundColor: cw.case }]}>
+    <View style={[styles.fill, styles.centered, { backgroundColor: cw.page }]}>
       <ScrollView contentContainerStyle={styles.crashBody}>
         <Text variant="title">Saved decks couldn't be loaded</Text>
         <Text tone="dim">{`AuthDeck couldn't read the decks, paired computers and settings saved on this device. ${why} They are left as they are until you choose what to do.`}</Text>
@@ -170,7 +168,7 @@ function CrashScreen({ crashedAgain, onRetry }: { crashedAgain: boolean; onRetry
   };
 
   return (
-    <View style={[styles.fill, styles.centered, { backgroundColor: cw.case }]}>
+    <View style={[styles.fill, styles.centered, { backgroundColor: cw.page }]}>
       <ScrollView contentContainerStyle={styles.crashBody}>
         <Text variant="title">Something went wrong</Text>
         <Text tone="dim">AuthDeck hit a problem drawing this screen. Your computers, keys and pages are saved.</Text>
@@ -208,7 +206,7 @@ function SwitchChoice({ computer, onPress }: { computer: Computer; onPress: () =
   const link = computerLink(computer);
   return (
     <View style={{ gap: 6 }}>
-      <Text weight="semibold">{computer.name}</Text>
+      <Text variant="subhead">{computer.name}</Text>
       {link.kind === 'linked' ? (
         <KeyWords keyWords={link.keyWords} />
       ) : (
@@ -216,7 +214,7 @@ function SwitchChoice({ computer, onPress }: { computer: Computer; onPress: () =
           {link.title}
         </Text>
       )}
-      <GhostButton small label="Use this computer" icon="arrow-bar-right" onPress={onPress} />
+      <GhostButton small label="Use this computer" icon="arrow-right-to-line" onPress={onPress} />
     </View>
   );
 }
@@ -256,7 +254,6 @@ async function tellHiddenIcons(): Promise<void> {
  * saved: connections go ahead without them.
  */
 function ConnectNotice() {
-  const cw = useColorway();
   const insets = useSafeAreaInsets();
   const { held, noticeShown, storageWarning } = useConnectCanary(
     useShallow((s) => ({ held: s.held, noticeShown: s.noticeShown, storageWarning: s.storageWarning })),
@@ -276,7 +273,7 @@ function ConnectNotice() {
   return (
     <View pointerEvents="box-none" style={[styles.noticeLayer, { bottom: insets.bottom + 16 }]}>
       <View accessibilityRole="alert" style={styles.notice}>
-        <RaisedFace tone={cw.float} steps={2} depth={2 * VOXEL} shadow={cw.shadow} />
+        <PanelFace />
         {storageWarning ? <Text variant="subhead">{STORAGE_WARNING}</Text> : null}
         {showHeld ? <Text variant="subhead">{heldNotice(held)}</Text> : null}
         <View style={styles.noticeButtons}>
@@ -325,8 +322,9 @@ function Root() {
   }, []);
 
   useEffect(() => {
-    SystemUI.setBackgroundColorAsync(cw.case).catch(() => undefined);
-  }, [cw.case]);
+    SystemUI.setBackgroundColorAsync(cw.page).catch(() => undefined);
+  }, [cw.page]);
+  useKeyboardRing(cw.blue);
 
   useEffect(() => {
     if (!keepAwake) return;
@@ -349,7 +347,7 @@ function Root() {
   return (
     <View style={styles.fill}>
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
-      <PushedBack color={cw.case}>{showPair ? <PairScreen /> : <DeckScreen />}</PushedBack>
+      <View style={[styles.fill, { backgroundColor: cw.page }]}>{showPair ? <PairScreen /> : <DeckScreen />}</View>
       <AuthHost />
       <ConnectNotice />
       <ToastHost />
@@ -357,33 +355,15 @@ function Root() {
   );
 }
 
-/** Shrinks the app back like an iOS card stack while a phone sheet is open. */
-function PushedBack({ color, children }: { color: string; children: ReactNode }) {
-  const depth = useDepth();
-  const stack = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: interpolate(depth.value, [0, 1], [0, 10]) },
-      { scale: interpolate(depth.value, [0, 1], [1, 0.93]) },
-    ],
-  }));
-  // Scaling a whole deck every frame is costly, so while it moves it's drawn from a cached
-  // texture. At rest it draws normally and stays sharp.
-  const [moving, setMoving] = useState(false);
-  useAnimatedReaction(
-    () => depth.value > 0 && depth.value < 1,
-    (now, before) => {
-      if (now !== before) scheduleOnRN(setMoving, now);
-    },
-  );
-  return (
-    <Animated.View
-      renderToHardwareTextureAndroid={moving}
-      shouldRasterizeIOS={moving}
-      style={[styles.fill, { backgroundColor: color, overflow: 'hidden' }, stack]}
-    >
-      {children}
-    </Animated.View>
-  );
+/** In a browser, what the keyboard is on gets a blue ring; fields draw their own (ui/controls). */
+function useKeyboardRing(color: string) {
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const style = document.createElement('style');
+    style.textContent = `:focus-visible{outline:2px solid ${color};outline-offset:2px}:is(input,textarea):focus-visible{outline:0}`;
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, [color]);
 }
 
 const styles = StyleSheet.create({
@@ -392,6 +372,6 @@ const styles = StyleSheet.create({
   crashBody: { maxWidth: 420, gap: 16 },
   crashOption: { gap: 10 },
   noticeLayer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 },
-  notice: { maxWidth: 520, width: '100%', gap: 12, paddingTop: 16, paddingBottom: 16 + 2 * VOXEL, paddingHorizontal: 20 },
+  notice: { maxWidth: 520, width: '100%', gap: 12, paddingVertical: 16, paddingHorizontal: 18 },
   noticeButtons: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 },
 });

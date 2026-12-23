@@ -1,14 +1,14 @@
 /**
  * The connected computer's name with a status light. Opens the computer switcher. Where the
- * header has no room for the name, the light alone, in a square block (`dotOnly`).
+ * header has no room for the name, the light alone (`dotOnly`).
  */
 import { useEffect } from 'react';
-import { View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { useLive } from '../../state/live';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
+import { Dot } from '../../ui/paper';
 import { useColorway } from '../../ui/theme';
 import { HeaderButton } from './HeaderButton';
 
@@ -25,7 +25,7 @@ export function StatusPill({ name, compact, dotOnly, onPress }: { name: string; 
   const status = useLive((s) => s.status);
   const pulse = useSharedValue(1);
 
-  const color = status === 'online' ? cw.ok : status === 'unauthorized' || status === 'offline' ? cw.danger : cw.run;
+  const color = status === 'online' ? cw.ok : status === 'unauthorized' || status === 'offline' ? cw.danger : cw.warn;
   const pulsing = status === 'connecting' || status === 'offline';
 
   useEffect(() => {
@@ -35,11 +35,9 @@ export function StatusPill({ name, compact, dotOnly, onPress }: { name: string; 
   }, [pulsing, pulse]);
   const light = useAnimatedStyle(() => ({ opacity: pulse.value }));
 
-  const size = compact ? 6 : 8;
   const lamp = (
-    // A square lamp with a square halo.
-    <Animated.View style={[{ width: size, height: size, backgroundColor: color }, light]}>
-      <View style={{ position: 'absolute', left: -3, top: -3, right: -3, bottom: -3, backgroundColor: color, opacity: 0.22 }} />
+    <Animated.View style={light}>
+      <Dot color={color} />
     </Animated.View>
   );
   const spoken = `${name}, ${STATUS_WORDS[status]}. Switch computer`;
@@ -58,13 +56,11 @@ export function StatusPill({ name, compact, dotOnly, onPress }: { name: string; 
       onPress={onPress}
       accessibilityLabel={spoken}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 8 : 10, marginRight: -6, minWidth: 0, flexShrink: 1 }}>
-        {lamp}
-        <Text weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {name}
-        </Text>
-        <Glyph name="chevron-down" size={24} color={cw.textDim} />
-      </View>
+      {lamp}
+      <Text variant="subhead" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {name}
+      </Text>
+      <Glyph name="chevron-down" size={16} color={cw.textDim} />
     </HeaderButton>
   );
 }

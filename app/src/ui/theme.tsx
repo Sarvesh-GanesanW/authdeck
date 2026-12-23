@@ -1,6 +1,5 @@
-import { createContext, useContext, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useColorScheme, useWindowDimensions } from 'react-native';
-import { type SharedValue, useSharedValue } from 'react-native-reanimated';
 
 import { COLORWAYS, type Colorway } from '../theme/colorways';
 import { useStore } from '../state/store';
@@ -29,21 +28,4 @@ export function useScreen(): Screen {
     const compact = short < 600;
     return { width, height, landscape: width > height, compact, wide: !compact && width >= 900 };
   }, [width, height]);
-}
-
-/**
- * How far the app is "pushed back" by open sheets (0 = not at all, 1 = one sheet).
- * The root view reads it to shrink like an iOS card stack.
- */
-const DepthContext = createContext<SharedValue<number> | null>(null);
-
-export function DepthProvider({ children }: { children: React.ReactNode }) {
-  const depth = useSharedValue(0);
-  return <DepthContext.Provider value={depth}>{children}</DepthContext.Provider>;
-}
-
-export function useDepth(): SharedValue<number> {
-  const d = useContext(DepthContext);
-  if (!d) throw new Error('useDepth outside DepthProvider');
-  return d;
 }

@@ -20,8 +20,8 @@ import { KeyWords } from '../../ui/KeyWords';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Bands, outlineBands, Shape, VOXEL } from '../../ui/voxel';
-import { computerDetail, Lamp, OsTile } from '../pair/ComputerTile';
+import { Dot, Plate } from '../../ui/paper';
+import { computerDetail, OsTile } from '../pair/ComputerTile';
 import { AGENT_COMMAND } from '../pair/pairing';
 import { type ConfirmRequest, ConfirmSheet } from './ConfirmSheet';
 
@@ -162,7 +162,7 @@ function useStatusColor(status: ConnStatus): string {
   if (status === 'online') return cw.ok;
   if (status === 'unauthorized') return cw.danger;
   if (status === 'offline') return cw.textFaint;
-  return cw.run;
+  return cw.warn;
 }
 
 /** Window width (dp) below which a computer's Re-pair and Forget buttons sit under its details. */
@@ -202,36 +202,34 @@ function ComputerRow({
   const buttons = (
     <>
       {canRepair ? <GhostButton small label={link.kind === 'repair' ? 'Pair again' : 'Re-pair'} icon="key" onPress={onRepair} /> : null}
-      <IconButton icon="trash" label={`Forget ${computer.name}`} onPress={onForget} tint={cw.dangerText} />
+      <IconButton icon="trash" label={`Forget ${computer.name}`} onPress={onForget} tint={cw.danger} />
     </>
   );
 
   return (
     <View>
-      {active ? <Shape steps={2} color={cw.surfaceAlt} /> : null}
-      <Bands bands={outlineBands(2, VOXEL)} color={active ? cw.focus : cw.line} />
+      <Plate fill={active ? cw.tint : cw.card} line={active ? cw.lineStrong : cw.lineQuiet} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 10 }}>
         <Press
           onPress={onSelect}
           accessibilityRole="radio"
           accessibilityState={{ selected: active }}
           accessibilityLabel={`${computer.name}, ${link.kind === 'linked' ? `key words ${link.keyWords}, ` : ''}${computerDetail(computer.platform, null)}, ${statusText}${active ? ', in use' : ''}`}
-          scaleTo={0.98}
           style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, padding: compact ? 12 : 14 }}
         >
-          <OsTile platform={computer.platform} size={compact ? 42 : 48} />
+          <OsTile platform={computer.platform} />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text weight="semibold" style={{ flexShrink: 1 }}>
+              <Text variant="subhead" style={{ flexShrink: 1 }}>
                 {computer.name}
               </Text>
-              {active ? <Glyph name="check" size={24} color={cw.focus} /> : null}
+              {active ? <Glyph name="check" size={20} color={cw.link} /> : null}
             </View>
             <Text variant="label" tone="dim" numberOfLines={1}>
               {computerDetail(computer.platform, host)}
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {status && link.kind !== 'repair' ? <Lamp color={dot} /> : null}
+              {status && link.kind !== 'repair' ? <Dot color={dot} /> : null}
               <Text variant="caption" tone={mustRepair ? 'danger' : 'faint'} style={{ flexShrink: 1 }}>
                 {statusText}
               </Text>

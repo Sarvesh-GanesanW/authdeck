@@ -1,5 +1,5 @@
 /**
- * Result banner: a voxel slab that drops in from the top like an iOS notification.
+ * Result banner: a dark slip of paper that comes in from the top.
  * Close it with its × button, or swipe it up or sideways; tap "Show output" for command results.
  */
 import { useEffect, useState } from 'react';
@@ -17,24 +17,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { type Toast, useLive } from '../state/live';
-import { rubberBand, springs } from '../theme/motion';
-import { PressBlock } from './controls';
+import { rubberBand, springs, timings } from '../theme/motion';
+import { Press, TOUCH } from './controls';
 import { useInWindowSheets } from './Sheet';
-import { Glyph } from './Icon';
+import { Glyph, type GlyphName } from './Icon';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
-import { RaisedFace, VOXEL } from './voxel';
+import { HardEdge, Plate } from './paper';
 
 /** Where the banner sits while hidden, above the top edge. */
-const HIDDEN_Y = -160;
-/** Height of the banner's buttons; also the close button's touch target. */
-const BUTTON_SIZE = 44;
+const HIDDEN_Y = -80;
+/** What each kind of message starts with. */
+const SIGNS_BY_TONE: Record<Toast['tone'], GlyphName> = { ok: 'check', fail: 'triangle-exclamation-point', info: 'info' };
 /** A swipe dismisses once it passes this distance or is flung faster than SWIPE_VELOCITY. */
 const SWIPE_UP_DISTANCE = 30;
 const SWIPE_SIDE_DISTANCE = 80;
 const SWIPE_VELOCITY = 500;
 /** Reduced motion: the banner fades instead of sliding. */
-const FADE = { duration: 180 };
+const FADE = timings.fade;
 const FLING = { duration: 200 };
 
 /**
@@ -74,14 +74,14 @@ export function ToastHost() {
         'worklet';
         if (finished) scheduleOnRN(setShown, null);
       };
-      presence.value = reduce ? withTiming(0, FADE, done) : withSpring(0, { ...springs.smooth, overshootClamping: true }, done);
+      presence.value = reduce ? withTiming(0, FADE, done) : withTiming(0, timings.leave, done);
       return;
     }
     setShown(toast);
     dragX.value = 0;
     dragY.value = 0;
     presence.value = 0;
-    presence.value = reduce ? withTiming(1, FADE) : withSpring(1, springs.bouncy);
+    presence.value = reduce ? withTiming(1, FADE) : withSpring(1, springs.arrive);
     const t = setTimeout(() => dismiss(toast.id), autoDismissMs(toast));
     return () => clearTimeout(t);
   }, [toast, dismiss, reduce, presence, dragX, dragY]);
@@ -107,8 +107,8 @@ export function ToastHost() {
         scheduleOnRN(dismiss, id);
         return;
       }
-      dragX.value = withSpring(0, springs.bouncy);
-      dragY.value = withSpring(0, springs.bouncy);
+      dragX.value = withSpring(0, springs.arrive);
+      dragY.value = withSpring(0, springs.arrive);
     },
   });
 
@@ -122,20 +122,20 @@ export function ToastHost() {
       transform: [
         { translateX: dragX.value },
         { translateY: interpolate(presence.value, [0, 1], [HIDDEN_Y, 0]) + dragY.value },
-        { scale: interpolate(presence.value, [0, 1], [0.9, 1]) },
       ],
     };
   });
 
   if (!shown) return null;
-  const led = shown.tone === 'ok' ? cw.ok : shown.tone === 'fail' ? cw.danger : cw.run;
   const { output } = shown;
   const button = output ? { label: 'Show output', run: () => showOutput(output) } : shown.action;
+  const paper = cw.message;
+  const sign = SIGNS_BY_TONE[shown.tone];
 
   return (
     <View
       pointerEvents={toast ? 'box-none' : 'none'}
-      style={{ position: 'absolute', top: insets.top + (compact ? 6 : 104), left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 }}
+      style={{ position: 'absolute', top: insets.top + (compact ? 8 : 84), left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 }}
     >
       <GestureDetector gesture={pan}>
         <Animated.View
@@ -143,59 +143,53 @@ export function ToastHost() {
           accessibilityLiveRegion="polite"
           style={[
             {
-              maxWidth: 640,
+              maxWidth: 560,
               width: compact ? '100%' : undefined,
-              minWidth: compact ? undefined : 420,
+              minWidth: compact ? undefined : 360,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 12,
-              paddingTop: 12,
-              paddingBottom: 12 + 2 * VOXEL,
-              paddingLeft: 20,
-              paddingRight: 12,
+              paddingVertical: 6,
+              paddingLeft: 16,
+              paddingRight: 4,
             },
             style,
           ]}
         >
-          <RaisedFace tone={cw.float} steps={2} depth={2 * VOXEL} shadow={cw.shadow} />
-          <View style={{ width: 8, height: 8, backgroundColor: led }}>
-            <View style={{ position: 'absolute', left: -4, top: -4, right: -4, bottom: -4, backgroundColor: led, opacity: 0.25 }} />
-          </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text variant="subhead" numberOfLines={2}>
+          <HardEdge size={4} color={cw.card} line={cw.pen} />
+          <Plate fill={paper.fill} line={cw.pen} />
+          <Glyph name={sign} size={18} color={shown.tone === 'ok' ? paper.ok : shown.tone === 'fail' ? paper.danger : paper.dim} />
+          <View style={{ flex: 1, gap: 1, paddingVertical: 6 }}>
+            <Text variant="subhead" color={paper.ink} numberOfLines={2}>
               {textOf(shown.title)}
             </Text>
             {textOf(shown.detail) ? (
-              <Text variant="label" tone="dim" numberOfLines={3}>
+              <Text variant="caption" color={paper.dim} numberOfLines={3}>
                 {textOf(shown.detail)}
               </Text>
             ) : null}
           </View>
           {button ? (
-            <PressBlock
-              tone={cw.caps.a}
+            <Press
               onPress={() => {
                 button.run();
                 dismiss(shown.id);
               }}
-              style={{ height: BUTTON_SIZE }}
-              contentStyle={{ paddingHorizontal: 14, paddingBottom: VOXEL, justifyContent: 'center' }}
+              style={{ height: TOUCH, paddingHorizontal: 8, justifyContent: 'center', flexShrink: 0 }}
               accessibilityLabel={button.label}
             >
-              <Text variant="label" weight="semibold" color={cw.caps.a.legend}>
+              <Text variant="label" family="mono" color={paper.link} style={{ textDecorationLine: 'underline' }}>
                 {button.label}
               </Text>
-            </PressBlock>
+            </Press>
           ) : null}
-          <PressBlock
-            tone={cw.control}
+          <Press
             onPress={() => dismiss(shown.id)}
             accessibilityLabel="Dismiss"
-            style={{ width: BUTTON_SIZE, height: BUTTON_SIZE }}
-            contentStyle={{ alignItems: 'center', justifyContent: 'center', paddingBottom: VOXEL }}
+            style={{ width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Glyph name="close" size={24} color={cw.textDim} />
-          </PressBlock>
+            <Glyph name="x" size={18} color={paper.dim} />
+          </Press>
         </Animated.View>
       </GestureDetector>
     </View>

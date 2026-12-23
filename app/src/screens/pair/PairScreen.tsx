@@ -17,7 +17,7 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Bands, outlineBands, VOXEL } from '../../ui/voxel';
+import { Plate } from '../../ui/paper';
 import { ConfirmSheet, type ConfirmRequest } from '../settings/ConfirmSheet';
 import { AddressSheet } from './AddressSheet';
 import { BrandMark } from './ComputerTile';
@@ -92,7 +92,7 @@ export function PairScreen() {
 
   if (phonePin) {
     return (
-      <View style={{ flex: 1, backgroundColor: cw.case }}>
+      <View style={{ flex: 1, backgroundColor: cw.page }}>
         <PhonePinStep flow={flow} target={flow.target!} onBack={() => choose(null)} />
         {sheets}
       </View>
@@ -125,7 +125,7 @@ export function PairScreen() {
 
   if (twoColumns) {
     return (
-      <Animated.View entering={FadeIn.duration(260)} style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.case }, pad]}>
+      <Animated.View entering={FadeIn.duration(160)} style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.page }, pad]}>
         <ScrollView
           style={{ width: Math.min(620, screen.width * 0.4), flexGrow: 0, flexShrink: 0 }}
           contentContainerStyle={{ flexGrow: 1, gap: 40 }}
@@ -148,7 +148,7 @@ export function PairScreen() {
   }
 
   return (
-    <Animated.View entering={FadeIn.duration(260)} style={{ flex: 1, backgroundColor: cw.case }}>
+    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1, backgroundColor: cw.page }}>
       <ScrollView contentContainerStyle={[{ flexGrow: 1, gap: screen.compact ? 24 : 32 }, pad]} showsVerticalScrollIndicator={false}>
         {intro}
         {canScanQr ? <Finders grow onScanQr={() => setSheet('qr')} onEnterAddress={null} /> : null}
@@ -229,24 +229,23 @@ function Intro({
 }) {
   const cw = useColorway();
   return (
-    <View style={{ gap: large ? 40 : 22 }}>
+    <View style={{ gap: large ? 32 : 20 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 46 }}>
         <BrandMark large={large} />
-        {canCancel ? <GhostButton small label="Cancel" icon="close" onPress={onCancel} /> : null}
+        {canCancel ? <GhostButton small label="Cancel" icon="x" onPress={onCancel} /> : null}
       </View>
       <Text
         variant="display"
         accessibilityRole="header"
-        style={large ? { fontSize: 56, lineHeight: 58, letterSpacing: -0.5 } : { fontSize: 34, lineHeight: 37 }}
       >
         {title}
       </Text>
-      <View style={{ gap: large ? 28 : 16 }}>
+      <View style={{ gap: large ? 24 : 16 }}>
         <Step number={1} large={large}>
           <Text variant={large ? 'lead' : 'body'} style={{ color: cw.text }}>
             Start the AuthDeck agent on your Mac, Windows or Linux computer.
           </Text>
-          <Well style={{ alignSelf: 'flex-start', paddingHorizontal: 16, paddingTop: 11 + VOXEL, paddingBottom: 11 }}>
+          <Well style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 9 }}>
             <Text variant="mono" weight="medium" selectable accessibilityLabel={`Command: ${AGENT_COMMAND}`}>
               {AGENT_COMMAND}
             </Text>
@@ -269,12 +268,12 @@ function Intro({
 
 function Step({ number, large, children }: { number: number; large: boolean; children: React.ReactNode }) {
   const cw = useColorway();
-  const size = large ? 9 * VOXEL : 7 * VOXEL;
+  const size = 28;
   return (
     <View style={{ flexDirection: 'row', gap: large ? 18 : 14 }}>
       <View importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-        <Bands bands={outlineBands(1, VOXEL)} color={cw.textFaint} />
-        <Text variant="label" weight="semibold" tone="dim">
+        <Plate fill={cw.card} line={cw.lineStrong} />
+        <Text variant="label" family="mono">
           {number}
         </Text>
       </View>

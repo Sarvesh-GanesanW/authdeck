@@ -1,27 +1,24 @@
 /** Choose one of the apps installed on the computer: a searchable grid with the apps' own icons. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, type ListViewToken, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, type ListViewToken, StyleSheet, TextInput, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
 import type { AppEntry } from '../../protocol';
 import { useLive } from '../../state/live';
-import { fonts } from '../../theme/type';
-import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
+import { GhostButton, Press, PrimaryButton, TOUCH, useFieldText } from '../../ui/controls';
 import { AppIcon, Glyph } from '../../ui/Icon';
 import { SHORT_WINDOW, Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Ring, Shape } from '../../ui/voxel';
+import { Plate } from '../../ui/paper';
 import { searchable } from './actionModel';
 import { InputFrame, Notice, useAppName, useEnv, useOnline } from './parts';
 
-/** Corner steps of an app tile, which is as big as a key. */
-const TILE_STEPS = 2;
 const EMPTY_ICON = 36;
 
 const TILE_MIN_W = 112;
-const TILE_H = 132;
+const TILE_H = 120;
 /**
  * Below SHORT_WINDOW (a phone on its side) the tiles are shorter and the computer's name is
  * left out, so a full row of apps fits between the search field and the buttons.
@@ -106,7 +103,7 @@ function AppPickerSheet({ visible, onClose, onPick, title = 'Choose an app', sel
           <SearchField value={query} onChange={setQuery} placeholder="Search apps" />
           <GhostButton
             label={refreshing ? 'Looking…' : 'Look again'}
-            icon="refresh"
+            icon="refresh-cw"
             small
             onPress={refresh}
             disabled={!online || refreshing}
@@ -231,13 +228,10 @@ function AppTile({ app, width, on, onPress }: { app: AppEntry; width: number; on
       style={{ width, height: tileH, alignItems: 'center', justifyContent: 'center', gap: tileH < TILE_H ? 6 : 10, paddingHorizontal: 8 }}
     >
       {on ? (
-        <>
-          <Shape steps={TILE_STEPS} color={cw.surfaceAlt} />
-          <Ring steps={TILE_STEPS} color={cw.focus} gap={0} />
-        </>
+        <Plate fill={cw.tint} line={cw.lineStrong} />
       ) : null}
-      <AppIcon appId={app.id} size={tileH < TILE_H ? 40 : 56} placeholderColor={cw.surfaceAlt} />
-      <Text variant="label" weight="medium" center numberOfLines={2}>
+      <AppIcon appId={app.id} size={tileH < TILE_H ? 36 : 48} />
+      <Text variant="label" center numberOfLines={2}>
         {app.name}
       </Text>
     </Press>
@@ -246,26 +240,29 @@ function AppTile({ app, width, on, onPress }: { app: AppEntry; width: number; on
 
 export function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   const cw = useColorway();
-  const { compact } = useScreen();
+  const text = useFieldText();
+  const [focused, setFocused] = useState(false);
   return (
-    <InputFrame style={{ flex: 1, height: compact ? 48 : 54, gap: 10, paddingLeft: 14, paddingRight: 6 }}>
-      <Glyph name="search" size={24} color={cw.textFaint} />
+    <InputFrame focused={focused} style={{ flex: 1, gap: 9, paddingLeft: 13, paddingRight: 4 }}>
+      <Glyph name="search" size={18} color={cw.textFaint} />
       <TextInput
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.focus}
+        selectionColor={cw.blue}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         accessibilityLabel={placeholder}
         autoCorrect={false}
         autoCapitalize="none"
         returnKeyType="search"
         clearButtonMode="while-editing"
-        style={{ position: 'relative', flex: 1, alignSelf: 'stretch', color: cw.text, fontFamily: fonts.plex.regular, fontSize: compact ? 15 : 16 }}
+        style={[{ position: 'relative', flex: 1, minWidth: 0, alignSelf: 'stretch' }, text]}
       />
       {value ? (
-        <Press onPress={() => onChange('')} accessibilityLabel="Clear search" hitSlop={8} style={{ padding: 8 }}>
-          <Glyph name="close" size={24} color={cw.textDim} />
+        <Press onPress={() => onChange('')} accessibilityLabel="Clear search" style={styles.clear}>
+          <Glyph name="x" size={18} color={cw.textDim} />
         </Press>
       ) : null}
     </InputFrame>
@@ -299,18 +296,18 @@ export function AppChoice({
     <View style={{ gap: 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50 }}>
         {appId ? (
-          <AppIcon appId={appId} size={EMPTY_ICON} placeholderColor={cw.surfaceAlt} />
+          <AppIcon appId={appId} size={EMPTY_ICON} />
         ) : (
           <View style={{ width: EMPTY_ICON, height: EMPTY_ICON }}>
-            <Ring steps={1} color={cw.textFaint} gap={0} />
+            <Plate line={cw.textFaint} dashed />
           </View>
         )}
         <Text style={{ flex: 1 }} numberOfLines={1} tone={appId ? 'normal' : 'dim'}>
           {appId ? name : emptyText}
         </Text>
         {appId && onClear ? (
-          <Press onPress={onClear} accessibilityLabel={`Remove ${name}`} hitSlop={6} style={{ padding: 10 }}>
-            <Glyph name="close" size={24} color={cw.textDim} />
+          <Press onPress={onClear} accessibilityLabel={`Remove ${name}`} style={styles.clear}>
+            <Glyph name="x" size={18} color={cw.textDim} />
           </Press>
         ) : null}
         <GhostButton small label={appId ? 'Change' : 'Choose'} onPress={() => setOpen(true)} />
@@ -326,3 +323,7 @@ export function AppChoice({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  clear: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+});

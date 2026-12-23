@@ -14,8 +14,9 @@ import { useUi } from '../../state/ui';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { showFailure } from './feedback';
-import { Glyph, type GlyphName } from '../../ui/Icon';
-import { Panel, PANEL_FRONT } from '../../ui/Panel';
+import { Sign } from '../../ui/art';
+import type { GlyphName } from '../../ui/Icon';
+import { Panel } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Fill, HeaderButton, headerMetrics } from '../deck/HeaderButton';
@@ -25,7 +26,7 @@ import { VoidedChangesNotice } from './VoidedChanges';
 import { BackupSection, DevicesSection } from './DevicesSection';
 import { vaultSummary } from './format';
 import { ChainStatus, HistoryBody } from './HistorySection';
-import { Alert, HeaderAccentIconButton, SECTION_GAP, SectionHeading, SectionWell } from './parts';
+import { Alert, HeaderAddButton, SECTION_GAP, SectionHeading, SectionWell } from './parts';
 import { vaultFeatures } from '../../vault/features';
 import { deviceUnlockWords } from '../../auth/engine/lockWords';
 import { EnvSetsSection } from '../env/EnvSetsSection';
@@ -77,7 +78,7 @@ export function VaultScreen({ onClose }: SurfaceProps) {
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: cw.case,
+    backgroundColor: cw.page,
     paddingTop: insets.top + (compact ? 12 : m.margin),
     paddingLeft: insets.left + m.margin,
     paddingRight: insets.right + m.margin,
@@ -102,9 +103,9 @@ function Header({ vault, onClose }: { vault: VaultApi; onClose: () => void }) {
   const back = <HeaderButton label="Deck" icon="arrow-left" accessibilityLabel="Back to the deck" compact={compact} onPress={onClose} />;
   const lock = isOpen ? <HeaderButton label="Lock now" icon="lock" iconOnly={compact} compact={compact} onPress={() => vault.lock()} /> : null;
   const add =
-    isOpen && !vault.removed ? <HeaderAccentIconButton label="Add account" icon="plus" compact={compact} onPress={() => openSurface('add-account')} /> : null;
+    isOpen && !vault.removed ? <HeaderAddButton label="Add account" icon="plus" compact={compact} onPress={() => openSurface('add-account')} /> : null;
   const title = (
-    <Text variant="title" accessibilityRole="header" numberOfLines={1}>
+    <Text variant="heading" accessibilityRole="header" numberOfLines={1}>
       Vault
     </Text>
   );
@@ -216,7 +217,7 @@ function WarningBanners({ warnings }: { warnings: VaultWarning[] }) {
             <LostOwnLine text={warning.text} />
           ) : warning.kind === 'no-recovery' ? (
             <View style={{ gap: 12 }}>
-              <Text variant="caption" color={cw.run} style={{ opacity: 0.85 }}>
+              <Text variant="caption">
                 {warning.text}
               </Text>
               <View style={{ alignItems: 'flex-start' }}>
@@ -249,7 +250,7 @@ function LostOwnLine({ text }: { text: string }) {
     });
   return (
     <View style={{ gap: 12 }}>
-      <Text variant="caption" color={cw.dangerText} style={{ opacity: 0.85 }}>
+      <Text variant="caption">
         {text}
       </Text>
       <View style={{ alignItems: 'flex-start' }}>
@@ -284,7 +285,7 @@ function RemovedNotice({ vault, onLeave }: { vault: VaultApi; onLeave: () => voi
     <>
       <Alert title="This device was removed from the vault">
         <View style={{ gap: 12 }}>
-          <Text variant="caption" color={cw.dangerText} style={{ opacity: 0.85 }}>
+          <Text variant="caption">
             {vault.removed}
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -312,7 +313,7 @@ function RePairButton({ onLeave }: { onLeave: () => void }) {
   return <GhostButton small icon="key" label="Re-pair" onPress={rePair} />;
 }
 
-/** A column on wide screens: a sunken section whose contents scroll, with an optional fixed heading. */
+/** A column on wide screens: a section whose contents scroll, with an optional fixed heading. */
 function ScrollingColumn({ heading, children }: { heading?: ReactNode; children: ReactNode }) {
   return (
     <SectionWell style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -350,21 +351,20 @@ function ClosedVault({ vault, onLeave }: { vault: VaultApi; onLeave: () => void 
   );
 }
 
-function StatePanel({ icon, iconColor, title, children }: { icon: GlyphName; iconColor?: string; title: string; children: ReactNode }) {
-  const cw = useColorway();
+function StatePanel({ icon, title, children }: { icon: GlyphName; title: string; children: ReactNode }) {
   const { compact } = useScreen();
   return (
     <Panel
       style={{
         width: '100%',
-        maxWidth: 520,
+        maxWidth: 480,
         paddingTop: compact ? 24 : 32,
         paddingHorizontal: compact ? 20 : 32,
-        paddingBottom: (compact ? 24 : 32) + PANEL_FRONT,
+        paddingBottom: compact ? 24 : 32,
       }}
     >
       <View style={{ gap: 16 }}>
-        <Glyph name={icon} size={48} color={iconColor ?? cw.focus} />
+        <Sign name={icon} />
         <Text variant="heading" accessibilityRole="header">
           {title}
         </Text>
@@ -405,7 +405,7 @@ function Locked({ vault, onLeave }: { vault: VaultApi; onLeave: () => void }) {
         {vault.appLockBlocked ? (
           <PrimaryButton label="Unlock with recovery phrase" icon="key" onPress={() => openSurface('restore')} />
         ) : (
-          <PrimaryButton label="Unlock" icon="unlock" busy={busy} onPress={() => void unlock()} />
+          <PrimaryButton label="Unlock" icon="lock-open" busy={busy} onPress={() => void unlock()} />
         )}
         {vault.appLock && !vault.appLockBlocked ? <GhostButton label="Use recovery phrase" icon="key" onPress={() => openSurface('restore')} /> : null}
         {vault.heldRemoval ? <RePairButton onLeave={onLeave} /> : null}

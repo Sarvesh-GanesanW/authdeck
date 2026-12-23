@@ -1,6 +1,7 @@
 /**
- * What a 2FA key shows: the issuer and account on top, the live code large below them, and a
- * ten-cell countdown on the front face (or under the code on keys too small for one). Small keys
+ * What a 2FA key shows: the issuer and account on top, the live code large below them, and the time
+ * it has left as a thin ring: with its seconds along the bottom of the key or under the code, or alone
+ * in the corner of a key too small for that. Small keys
  * drop the icon and the account line and centre the name over the code; the name always stays
  * (see otpLayout).
  *
@@ -9,6 +10,7 @@
  */
 import { memo, useMemo } from 'react';
 import { useWindowDimensions, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 
 import type { CodeView } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
@@ -17,15 +19,14 @@ import type { DeckKey, KeyIcon } from '../../state/model';
 import type { CapTone } from '../../theme/colorways';
 import { fonts } from '../../theme/type';
 import { Glyph, KeyIconView } from '../../ui/Icon';
-import { keyMetrics } from '../../ui/Keycap';
+import { keyMetrics } from '../../ui/keySize';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { useKeyCode } from './otpClock';
 import { CODE_TRACKING, codeLineHeight, otpLayout } from './otpLayout';
 
-/** The countdown turns amber this many seconds before the code changes. */
+/** The ring and the code turn amber this many seconds before the code changes. */
 export const WARN_SECONDS = 5;
-const BAR_CELLS = 10;
 
 export interface OtpFaceProps {
   accountId: string;
@@ -54,17 +55,17 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
     () => otpLayout(m, title, digits, groupable, open, fontScale),
     // The metrics follow from the key's width and height.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [m.w, m.capH, m.v, m.sub, title, digits, groupable, open, fontScale],
+    [m.w, m.capH, m.foot, title, digits, groupable, open, fontScale],
   );
   const center = !s.showIcon;
-  const glyph = m.v === 4 ? 8 : 4;
+  const gap = m.big ? 8 : 5;
 
   const bottom =
     vault.status === 'open' && !account ? (
       <Text
         numberOfLines={2}
         adjustsFontSizeToFit
-        style={{ fontFamily: fonts.plex.medium, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, textAlign: center ? 'center' : 'left' }}
+        style={{ fontFamily: fonts.mono.medium, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, textAlign: center ? 'center' : 'left' }}
       >
         {accountId ? 'Not in the vault' : 'Pick an account'}
       </Text>
@@ -75,12 +76,12 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
     ) : center ? (
       // Too small for words: the lock alone says the vault is shut.
       <View style={{ alignItems: 'center' }} accessible accessibilityLabel={vault.status === 'none' ? 'No vault' : 'Locked'}>
-        <Glyph name="lock" size={s.icon} color={tone.legend} />
+        <Glyph name="lock" size={s.icon} color={tone.ink} />
       </View>
     ) : (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: glyph }}>
-        <Glyph name="lock" size={s.icon} color={tone.legend} />
-        <Text numberOfLines={1} style={{ fontFamily: fonts.plex.semibold, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.legend }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap }}>
+        <Glyph name="lock" size={s.icon} color={tone.ink} />
+        <Text numberOfLines={1} style={{ fontFamily: fonts.mono.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}>
           {vault.status === 'none' ? 'No vault' : 'Locked'}
         </Text>
       </View>
@@ -97,7 +98,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
               key={i}
               numberOfLines={1}
               ellipsizeMode="clip"
-              style={{ fontFamily: fonts.plex.semibold, fontSize: s.title!.fontSize, lineHeight: s.title!.lineHeight, color: tone.legend, textAlign: 'center' }}
+              style={{ fontFamily: fonts.mono.medium, fontSize: s.title!.fontSize, lineHeight: s.title!.lineHeight, color: tone.ink, textAlign: 'center' }}
             >
               {line}
             </Text>
@@ -105,11 +106,11 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
         </View>
       ) : (
         <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: glyph, paddingRight: m.led + m.v * 2 }}>
-            <KeyIconView icon={icon} size={s.icon} color={tone.legend} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap, paddingRight: m.dot + m.unit * 2 }}>
+            <KeyIconView icon={icon} size={s.icon} color={tone.ink} />
             <Text
               numberOfLines={1}
-              style={{ flexShrink: 1, fontFamily: fonts.plex.semibold, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.legend }}
+              style={{ flexShrink: 1, fontFamily: fonts.mono.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}
             >
               {title}
             </Text>
@@ -118,7 +119,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={{ fontFamily: fonts.plex.regular, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, marginTop: 2 }}
+              style={{ fontFamily: fonts.mono.regular, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, marginTop: 2 }}
             >
               {subtitle}
             </Text>
@@ -128,13 +129,20 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
       {center ? null : <View style={{ flex: 1 }} />}
       {bottom}
       {s.countdown && account && open ? (
-        <View style={{ marginTop: m.v }}>
+        <View style={{ marginTop: m.unit, alignItems: center ? 'center' : 'flex-start' }}>
           <Countdown accountId={accountId} ticking={ticking} tone={tone} small />
+        </View>
+      ) : !m.foot && account && open ? (
+        <View style={{ position: 'absolute', top: -CORNER_OUT, right: -CORNER_OUT }}>
+          <Countdown accountId={accountId} ticking={ticking} tone={tone} ringOnly={m.dot + 2 * CORNER_OUT} />
         </View>
       ) : null}
     </View>
   );
 });
+
+/** The ring in a corner is a little larger than the dot that shows there after a run, and lies around it. */
+const CORNER_OUT = 2;
 
 function isWarning(code: CodeView | null): boolean {
   return !!code && code.period > 0 && code.secondsLeft <= WARN_SECONDS;
@@ -170,14 +178,14 @@ const CodeLine = memo(function CodeLine({
         <Text
           key={i}
           numberOfLines={1}
-          // otpLayout sizes the code to fit; this only guards a font that runs wider than Plex Mono.
+          // otpLayout sizes the code to fit; this only guards a font that runs wider than Geist Mono.
           adjustsFontSizeToFit
           style={{
-            fontFamily: fonts.plex.semibold,
+            fontFamily: fonts.mono.medium,
             fontSize: size,
             lineHeight: codeLineHeight(size),
             letterSpacing: size * CODE_TRACKING,
-            color: warn ? warnColor(cw, tone) : tone.legend,
+            color: warn ? cw.warn : tone.ink,
           }}
         >
           {line}
@@ -187,71 +195,80 @@ const CodeLine = memo(function CodeLine({
   );
 });
 
-/** Amber, unless the key itself is amber; then the danger red still stands out. */
-function warnColor(cw: ReturnType<typeof useColorway>, tone: CapTone): string {
-  return tone === cw.caps.a ? cw.danger : cw.run;
-}
-
-/** Ten pixel cells that empty as the code ages, and the seconds left. HOTP codes have none. */
+/** The time a code has left: a thin ring that empties, and the seconds. HOTP codes have none. */
 export const Countdown = memo(function Countdown({
   accountId,
   ticking,
   tone,
   small,
+  ringOnly,
 }: {
   accountId: string;
   ticking: boolean;
   tone: CapTone;
-  /** On the top face of a small key rather than on a front face. */
+  /** Under the code of a small key rather than along the bottom of a big one. */
   small?: boolean;
+  /** Just the ring, this large. */
+  ringOnly?: number;
 }) {
   const cw = useColorway();
   const code = useKeyCode(accountId, ticking);
   if (!code || code.period <= 0) return null;
   const warn = isWarning(code);
-  const lit = Math.max(1, Math.round((code.secondsLeft / code.period) * BAR_CELLS));
-  const on = warn ? warnColor(cw, tone) : cw.ok;
-  const cell = small ? 4 : 8;
-  return (
-    <View
-      style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 6 : 10, alignSelf: 'stretch' }}
-      accessible
-      accessibilityLabel={`${code.secondsLeft} seconds left`}
-    >
-      <View style={{ flex: 1, flexDirection: 'row', gap: small ? 2 : 3, height: cell }}>
-        {Array.from({ length: BAR_CELLS }, (_, i) => (
-          <View key={i} style={{ flex: 1, backgroundColor: i < lit ? on : tone.shade }} />
-        ))}
+  const left = Math.max(0.02, Math.min(1, code.secondsLeft / code.period));
+  const spoken = `${code.secondsLeft} seconds left`;
+  if (ringOnly) {
+    return (
+      <View accessible accessibilityLabel={spoken}>
+        <TimeRing left={left} size={ringOnly} color={warn ? cw.warn : cw.link} track={`${tone.ink}2E`} />
       </View>
+    );
+  }
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 5 : 8 }} accessible accessibilityLabel={spoken}>
+      <TimeRing left={left} size={small ? 11 : 16} color={warn ? cw.warn : cw.link} track={`${tone.ink}2E`} />
       <Text
         style={{
-          fontFamily: fonts.plex.medium,
+          fontFamily: fonts.mono.regular,
           fontSize: small ? 10 : 12,
           lineHeight: small ? 12 : 16,
-          color: warn ? on : tone.sub,
-          minWidth: small ? 22 : 30,
-          textAlign: 'right',
+          color: warn ? cw.warn : tone.sub,
         }}
       >
-        {`${code.secondsLeft} s`}
+        {`${code.secondsLeft} s`}
       </Text>
     </View>
   );
 });
 
-/** Keycap's `face` and `front` for a 2FA key of the given size. */
+/** A thin ring that is full at first and empties clockwise from the top. */
+export function TimeRing({ left, size, color, track }: { left: number; size: number; color: string; track: string }) {
+  const line = size >= 14 ? 2 : 1.5;
+  const r = (size - line) / 2;
+  const around = 2 * Math.PI * r;
+  return (
+    <Svg width={size} height={size} pointerEvents="none">
+      <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={line} />
+      <Circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth={line}
+        strokeDasharray={[around * left, around]}
+        // From the top, and emptying the way a clock's hand moves.
+        transform={`translate(${size} 0) scale(-1 1) rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </Svg>
+  );
+}
+
+/** Keycap's `face` and `foot` for a 2FA key of the given size. */
 export function otpFaces(key: DeckKey, tone: CapTone, width: number, height: number, ticking: boolean) {
   const accountId = key.otp?.accountId ?? '';
   const face = <OtpFace accountId={accountId} fallbackTitle={key.label} icon={key.icon} tone={tone} width={width} height={height} ticking={ticking} />;
-  const front = keyMetrics(width, height, true).sub ? <FrontCountdown accountId={accountId} ticking={ticking} tone={tone} /> : undefined;
-  return { face, front };
-}
-
-/** The front face's countdown, or an empty face while there is no ticking code to count. */
-function FrontCountdown({ accountId, ticking, tone }: { accountId: string; ticking: boolean; tone: CapTone }) {
-  return (
-    <View style={{ alignSelf: 'stretch', paddingHorizontal: 4 }}>
-      <Countdown accountId={accountId} ticking={ticking} tone={tone} />
-    </View>
-  );
+  // The line stays reserved, empty, while there is no ticking code to count.
+  const foot = keyMetrics(width, height, true).foot ? <Countdown accountId={accountId} ticking={ticking} tone={tone} /> : undefined;
+  return { face, foot };
 }

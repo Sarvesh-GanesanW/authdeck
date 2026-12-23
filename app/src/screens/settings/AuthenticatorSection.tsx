@@ -64,7 +64,7 @@ export function AuthenticatorSection({ onLeave }: { onLeave: () => void }) {
         />
         <View style={{ paddingHorizontal: 18, paddingTop: 12, paddingBottom: 16, gap: 12 }}>
           <View style={{ gap: 2 }}>
-            <Text weight="semibold">Lock after</Text>
+            <Text weight="medium">Lock after</Text>
             <Text variant="caption" tone="dim">
               The vault locks when AuthDeck goes unused this long.
             </Text>

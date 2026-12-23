@@ -34,7 +34,7 @@ export function VoidedChangesNotice({ changes }: { changes: VoidedChangeView[] }
 function AlertHint({ text }: { text: string }) {
   const cw = useColorway();
   return (
-    <Text variant="caption" color={cw.run} style={{ opacity: 0.85 }}>
+    <Text variant="caption" color={cw.warn} style={{ opacity: 0.85 }}>
       {text}
     </Text>
   );

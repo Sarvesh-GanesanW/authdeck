@@ -153,7 +153,7 @@ function askView(
         {request.kind === 'push' ? <PushChanges request={request} changes={request.changes} /> : null}
         {model.warning ? (
           <Notice tone={model.warning.tone === 'danger' ? 'danger' : 'warn'}>
-            <Text variant="label" weight="semibold">
+            <Text variant="label" weight="medium">
               {model.warning.title}
             </Text>
             <Text variant="caption" tone="dim">
@@ -239,7 +239,7 @@ function lockedView(request: EnvRequestView, secondsLeft: number, busy: EnvReque
       <View style={{ gap: 12 }}>
         <ButtonRow>
           <GhostButton danger label={busy === 'deny' ? 'Deny…' : 'Deny'} disabled={busy !== null} onPress={onDeny} />
-          <PrimaryButton icon="unlock" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={onUnlock} />
+          <PrimaryButton icon="lock-open" label="Unlock" busy={busy === 'unlock'} disabled={busy !== null} onPress={onUnlock} />
         </ButtonRow>
         <Text variant="caption" tone="faint">
           After you unlock, this sheet shows the request, with the same time left.
@@ -253,7 +253,7 @@ function LockedNote({ title, text }: { title: string; text: string }) {
   const cw = useColorway();
   return (
     <View style={{ gap: 10 }}>
-      <Glyph name="lock" size={36} color={cw.focus} />
+      <Glyph name="lock" size={36} color={cw.link} />
       <Text variant="subhead">{title}</Text>
       <Text tone="dim">{text}</Text>
     </View>

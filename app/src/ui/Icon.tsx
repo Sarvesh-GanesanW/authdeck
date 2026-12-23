@@ -1,7 +1,6 @@
 /**
- * Icons. Symbols come from the pixel icon set (see pixelIcons.ts), drawn on a 24-unit
- * grid with 2-unit pixels, so sizes that are multiples of 12 land every pixel on the
- * screen grid: 24 for controls, 36 or 48 on keys.
+ * Signs and icons. Signs are lucide outlines (see signs.ts), drawn as one thin line; an app's own
+ * icon comes from the computer and is shown as it is.
  */
 import { Component, memo, type ReactNode, useEffect, useMemo } from 'react';
 import { Image, View } from 'react-native';
@@ -13,142 +12,44 @@ import { iconCanary, useIconCanary } from '../state/iconCanary';
 import { useLive } from '../state/live';
 import { useStore } from '../state/store';
 import type { KeyIcon } from '../state/model';
-import { type GlyphName, PIXEL_ICONS } from './pixelIcons';
-import { Shape } from './voxel';
+import { Plate } from './paper';
+import { resolveGlyph } from './resolveGlyph';
+import { type GlyphName, SIGNS } from './signs';
+import { useColorway } from './theme';
 
-export type { GlyphName };
+export { resolveGlyph, type GlyphName };
 
-function isGlyphName(name: string): name is GlyphName {
-  return Object.prototype.hasOwnProperty.call(PIXEL_ICONS, name);
-}
+/** Line thickness in dp: 1.65 on a 24 dp sign, and only a little more on the large ones of a key. */
+const lineWidth = (size: number) => (size <= 24 ? (1.65 * size) / 24 : 1.65 + (size - 24) * 0.015);
 
-/**
- * Names saved by earlier builds, which used another icon set. Decks keep working:
- * each old name maps to the closest pixel icon.
- */
-const LEGACY: Record<string, GlyphName> = {
-  AppWindow: 'app-windows',
-  Archive: 'archive',
-  ArchiveArrowUp: 'arrow-up-box',
-  ArrowDownToDot: 'arrow-bar-down',
-  ArrowDownToLine: 'download',
-  ArrowRightToLine: 'arrow-bar-right',
-  ArrowUpFromDot: 'arrow-bar-up',
-  ArrowUpFromLine: 'upload',
-  Ban: 'cancel',
-  Bot: 'robot',
-  Box: 'box',
-  Braces: 'braces',
-  Camera: 'camera',
-  CameraOff: 'camera',
-  CircleCheck: 'checkbox-on',
-  CircleDot: 'target',
-  CircleExclamationPoint: 'square-alert',
-  CircleStop: 'stop',
-  CircleX: 'cancel',
-  ClipboardPaste: 'clipboard',
-  ClockArrowLeft: 'clock',
-  Columns2: 'text-colums',
-  Container: 'docker',
-  CornerLeftUp: 'corner-left-up',
-  FileCode: 'file-text',
-  FileDiff: 'file-text',
-  FileSearch: 'files',
-  FlaskConical: 'test-tube',
-  FolderOpen: 'folder',
-  GitCommitHorizontal: 'git-commit',
-  Hammer: 'tools',
-  House: 'home',
-  Info: 'circle-info',
-  KeyRound: 'key',
-  ListChecks: 'list-box',
-  ListOrdered: 'bulletlist',
-  MessageSquare: 'message',
-  MessageSquareCode: 'message-text',
-  PackagePlus: 'package',
-  PanelLeft: 'layout',
-  PencilLine: 'pencil',
-  Redo2: 'redo',
-  RefreshCw: 'refresh',
-  Rocket: 'zap',
-  RotateCcw: 'reload',
-  RotateCw: 'reload',
-  SaveAll: 'save',
-  ScanQrCode: 'qr-code',
-  ScanSearch: 'check-double',
-  Settings: 'settings-cog',
-  Square: 'stop',
-  SquareChevronRight: 'square-chevron-right',
-  SquareTerminal: 'terminal',
-  TextAlignStart: 'text-align-left',
-  Timer: 'hourglass',
-  Trash2: 'trash',
-  Type: 'text-cursor',
-  Undo2: 'undo',
-  X: 'close',
-};
-
-/** Turns any saved icon name into a pixel icon, falling back to a plain box. */
-export function resolveGlyph(name: string): GlyphName {
-  if (isGlyphName(name)) return name;
-  const legacy = LEGACY[name];
-  if (legacy) return legacy;
-  const kebab = name
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
-    .toLowerCase();
-  return isGlyphName(kebab) ? kebab : 'box';
-}
-
-export const Glyph = memo(function Glyph({
-  name,
-  size = 24,
-  color,
-  shadow,
-}: {
-  name: GlyphName;
-  size?: number;
-  color: string;
-  /** Hard shadow one icon pixel below, for icons printed on a block. */
-  shadow?: string;
-}) {
-  const d = PIXEL_ICONS[name];
-  const paths = typeof d === 'string' ? [d] : d;
-  const draw = (fill: string) => paths.map((p, i) => <Path key={i} d={p} fill={fill} />);
-  if (!shadow) {
-    return (
-      // Positioned so it paints above voxel faces drawn before it (browsers paint
-      // absolutely positioned layers over unpositioned content).
-      <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none" style={{ position: 'relative' }}>
-        {draw(color)}
-      </Svg>
-    );
-  }
-  const px = size / 12;
+export const Glyph = memo(function Glyph({ name, size = 20, color }: { name: GlyphName; size?: number; color: string }) {
   return (
-    <View style={{ width: size, height: size + px }} pointerEvents="none">
-      <Svg width={size} height={size} viewBox="0 0 24 24" style={{ position: 'absolute', top: px }}>
-        {draw(shadow)}
-      </Svg>
-      <Svg width={size} height={size} viewBox="0 0 24 24" style={{ position: 'absolute', top: 0 }}>
-        {draw(color)}
-      </Svg>
-    </View>
+    // Positioned so it paints above plates drawn before it (browsers paint absolutely positioned
+    // layers over unpositioned content).
+    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none" style={{ position: 'relative' }}>
+      <Path
+        d={SIGNS[name]}
+        fill="none"
+        stroke={color}
+        strokeWidth={(Math.max(1.1, lineWidth(size)) * 24) / size}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
 });
 
 interface AppIconProps {
   appId: string;
   size: number;
-  placeholderColor: string;
 }
 
-function IconPlaceholder({ size, placeholderColor }: Omit<AppIconProps, 'appId'>) {
-  const glyph = size >= 40 ? 24 : 12;
+function IconPlaceholder({ size }: Omit<AppIconProps, 'appId'>) {
+  const cw = useColorway();
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Shape steps={1} v={size >= 40 ? 4 : 2} color={placeholderColor} />
-      <Glyph name="box" size={glyph} color="rgba(255,255,255,0.55)" />
+      <Plate fill={cw.soft} line={cw.lineQuiet} />
+      <Glyph name="app-window" size={Math.round(size * 0.5)} color={cw.textFaint} />
     </View>
   );
 }
@@ -180,7 +81,7 @@ function useCanaryPermit(icon: object | null): { mayDraw: boolean; onDrawn: () =
 }
 
 /** Draws the computer's icon; anything that isn't a well-formed PNG icon draws the placeholder. */
-function ComputerIcon({ appId, size, placeholderColor }: AppIconProps) {
+function ComputerIcon({ appId, size }: AppIconProps) {
   const icon = useLive((s) => s.icons[appId]);
   const online = useLive((s) => s.status === 'online');
   // Kept in memory while shown; past the memory budget, icons not shown may be dropped.
@@ -191,7 +92,7 @@ function ComputerIcon({ appId, size, placeholderColor }: AppIconProps) {
   const drawable = useMemo(() => drawableIcon(icon), [icon]);
   const { mayDraw, onDrawn } = useCanaryPermit(drawable ? (icon as object) : null);
 
-  if (!drawable || !mayDraw) return <IconPlaceholder size={size} placeholderColor={placeholderColor} />;
+  if (!drawable || !mayDraw) return <IconPlaceholder size={size} />;
   return (
     <Image
       source={{ uri: `data:image/png;base64,${drawable.base64}` }}
@@ -220,12 +121,12 @@ class IconBoundary extends Component<AppIconProps & { icon: unknown; children: R
   }
 
   render() {
-    if (this.state.failed) return <IconPlaceholder size={this.props.size} placeholderColor={this.props.placeholderColor} />;
+    if (this.state.failed) return <IconPlaceholder size={this.props.size} />;
     return this.props.children;
   }
 }
 
-/** An app's own icon, fetched from the computer. Shows a quiet voxel tile until it arrives. */
+/** An app's own icon, fetched from the computer. Shows a quiet plate until it arrives. */
 export const AppIcon = memo(function AppIcon(props: AppIconProps) {
   const icon = useLive((s) => s.icons[props.appId]);
   return (
@@ -235,9 +136,14 @@ export const AppIcon = memo(function AppIcon(props: AppIconProps) {
   );
 });
 
-/** What a key shows on its top face: a pixel symbol, an app's icon, or nothing. */
-export function KeyIconView({ icon, size, color, shadow }: { icon: KeyIcon; size: number; color: string; shadow?: string }) {
-  if (icon.kind === 'glyph') return <Glyph name={resolveGlyph(icon.name)} size={size} color={color} shadow={shadow} />;
-  if (icon.kind === 'app') return <AppIcon appId={icon.appId} size={Math.round(size * 1.17)} placeholderColor="rgba(0,0,0,0.18)" />;
+/** What a key shows: a sign, an app's icon, or nothing. */
+export function KeyIconView({ icon, size, color }: { icon: KeyIcon; size: number; color: string }) {
+  if (icon.kind === 'glyph') return <Glyph name={resolveGlyph(icon.name)} size={size} color={color} />;
+  if (icon.kind === 'app') return <AppIcon appId={icon.appId} size={appIconSize(size)} />;
   return null;
+}
+
+/** App icons carry their own margin, so they are drawn a little larger than a sign. */
+export function appIconSize(size: number): number {
+  return Math.round(size * 1.17);
 }

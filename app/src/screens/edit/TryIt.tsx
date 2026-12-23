@@ -12,7 +12,6 @@ import { GhostButton } from '../../ui/controls';
 import { Well } from '../../ui/Panel';
 import { useRevealInSheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { VOXEL } from '../../ui/voxel';
 import { Notice, useEnv, useOnline } from './parts';
 
 type Outcome =
@@ -103,7 +102,7 @@ export function TryIt({ action, problem }: { action: Action | null; problem: str
         <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={{ gap: 10 }}>
           <Notice tone={outcome.phase} title={outcome.title} detail={outcome.detail} />
           {outcome.output ? (
-            <Well style={{ maxHeight: 200, paddingTop: VOXEL }}>
+            <Well style={{ maxHeight: 200 }}>
               <ScrollView contentContainerStyle={{ padding: 12 }} nestedScrollEnabled accessibilityLabel="Command output">
                 <Text variant="mono" tone="dim" selectable>
                   {outcome.output}
@@ -162,7 +161,7 @@ export function ConfirmDelete({
       onLayout={() => reveal(questionRef.current)}
     >
       <View style={{ gap: 4 }}>
-        <Text weight="semibold">{question}</Text>
+        <Text weight="medium">{question}</Text>
         {detail ? (
           <Text variant="label" tone="dim">
             {detail}

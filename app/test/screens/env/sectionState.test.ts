@@ -46,9 +46,9 @@ describe('section state', () => {
 
 describe('set rows', () => {
   it('counts variables and members, and says "only you" for a set of one', () => {
-    assert.equal(setCounts(aSet()), '12 variables · 4 members');
-    assert.equal(setCounts(aSet({ variableCount: 1, memberCount: 1 })), '1 variable · only you');
-    assert.equal(setCounts(aSet({ role: 'member', memberCount: 1 })), '12 variables · 1 member');
+    assert.equal(setCounts(aSet()), '12 variables, 4 members');
+    assert.equal(setCounts(aSet({ variableCount: 1, memberCount: 1 })), '1 variable, only you');
+    assert.equal(setCounts(aSet({ role: 'member', memberCount: 1 })), '12 variables, 1 member');
   });
 
   it('puts the most serious problem first, in its colour', () => {
@@ -88,13 +88,13 @@ describe('set rows', () => {
 
   it('names the owner on a member row, by person', () => {
     assert.equal(setRow(aSet({ role: 'member', ownerLabel: 'Ben Okafor · Pixel 9' }), NOW).status, 'Ben Okafor owns it');
-    assert.equal(setRow(aSet({ role: 'member', ownerLabel: null }), NOW).status, 'Not released yet · on MacBook Pro');
+    assert.equal(setRow(aSet({ role: 'member', ownerLabel: null }), NOW).status, 'Not released yet, on MacBook Pro');
   });
 
   it('says when the computer is offline, then when the set was last released', () => {
     assert.equal(setRow(aSet({ computerOnline: false }), NOW).status, 'MacBook Pro is offline');
     assert.equal(setRow(aSet({ lastReleasedAt: new Date(2026, 10, 18, 9, 30).getTime() }), NOW).status, 'Last released today 09:30');
-    assert.equal(setRow(aSet(), NOW).status, 'Not released yet · on MacBook Pro');
+    assert.equal(setRow(aSet(), NOW).status, 'Not released yet, on MacBook Pro');
   });
 });
 
@@ -107,21 +107,21 @@ describe('set sheet', () => {
   });
 
   it('subtitles the set by repo and file, or by what this phone can do with it', () => {
-    assert.equal(setSubtitle(aSet()), 'acme/api · .authdeck/acme-api.env');
-    assert.equal(setSubtitle(aSet({ role: 'removed', repo: 'tidepool/web' })), 'tidepool/web · read-only on this phone');
-    assert.equal(setSubtitle(aSet({ repo: null, role: 'outside' })), "MacBook Pro · this phone isn't in it");
+    assert.equal(setSubtitle(aSet()), 'acme/api, .authdeck/acme-api.env');
+    assert.equal(setSubtitle(aSet({ role: 'removed', repo: 'tidepool/web' })), 'tidepool/web, read-only on this phone');
+    assert.equal(setSubtitle(aSet({ repo: null, role: 'outside' })), "MacBook Pro, this phone isn't in it");
   });
 
   it('dates a removed set\'s variables to when this phone last read them', () => {
-    assert.equal(variablesHeading(aSet(), 12), 'Variables · 12');
+    assert.equal(variablesHeading(aSet(), 12), '12 variables');
     assert.equal(variablesHeading(aSet({ role: 'removed', syncedAt: new Date(2026, 10, 14).getTime() }), 3), 'Variables, as of 14 Nov');
   });
 
   it('shows each value\'s version, signer and time, and the countdown while revealed', () => {
     const variable = { name: 'STRIPE_WEBHOOK_SECRET', version: 5, by: 'Maya', byMemberId: 'm', time: new Date(2026, 10, 18, 11, 20).getTime(), loadsCode: false };
-    assert.equal(variableMeta(variable, NOW), 'v5 · Maya · today 11:20');
-    assert.equal(variableMeta(variable, NOW, 24), 'Hides in 0:24 · v5 · Maya · today 11:20');
-    assert.equal(variableMeta({ ...variable, time: new Date(2026, 10, 12).getTime() }, NOW), 'v5 · Maya · 12 Nov');
+    assert.equal(variableMeta(variable, NOW), 'v5, Maya, today 11:20');
+    assert.equal(variableMeta(variable, NOW, 24), 'Hides in 0:24. v5, Maya, today 11:20');
+    assert.equal(variableMeta({ ...variable, time: new Date(2026, 10, 12).getTime() }, NOW), 'v5, Maya, 12 Nov');
   });
 
   it('labels this phone and when the others joined', () => {

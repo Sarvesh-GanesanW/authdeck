@@ -12,7 +12,7 @@ import { GhostButton } from '../../ui/controls';
 import { SecureSheet } from '../../ui/SecureSheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
+import { Dot, LINE } from '../../ui/paper';
 import { fonts } from '../../theme/type';
 import { Notice, plainError } from '../authflows/parts';
 import { showDone, showFailure } from '../vault/feedback';
@@ -30,6 +30,7 @@ import {
   oldKeyText,
   orderProblems,
   personName,
+  plural,
   REFUSED_TITLE,
   removedRotate,
   setAbilities,
@@ -90,7 +91,7 @@ function SetBody({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
         const words = joinBanner(request);
         return (
           <Notice key={request.id} tone="warn" icon="user-plus">
-            <Text variant="label" weight="semibold">
+            <Text variant="label" weight="medium">
               {words.title}
             </Text>
             <Text variant="caption" tone="dim">
@@ -132,7 +133,7 @@ function OldKeyProblem({ set, problem }: { set: EnvSetView; problem: EnvProblemV
   const owner = set.role === 'owner';
   return (
     <Notice tone="warn">
-      <Text variant="label" weight="semibold">
+      <Text variant="label" weight="medium">
         {problem.title}
       </Text>
       <Text variant="caption" tone="dim">
@@ -163,7 +164,7 @@ function GrantBanner({ env, set }: { env: EnvApi; set: EnvSetView }) {
   };
   return (
     <Notice tone="ok" icon="clock">
-      <Text variant="label" weight="semibold">
+      <Text variant="label" weight="medium">
         {words.title}
       </Text>
       <Text variant="caption" tone="dim">
@@ -193,7 +194,7 @@ function RemovedNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
   return (
     <Alert title="You were removed">
       <View style={{ gap: 12 }}>
-        <Text variant="caption" color={cw.dangerText} style={{ opacity: 0.85 }}>
+        <Text variant="caption" color={cw.danger} style={{ opacity: 0.85 }}>
           {`${set.removedNote ?? `This phone was removed from ${set.name}.`} The values you saw stay readable here until you delete them.`}
         </Text>
         <View style={{ alignItems: 'flex-start' }}>
@@ -243,7 +244,7 @@ function Variables({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
   const { set, variables } = detail;
   const can = setAbilities(set.role);
   const reveal = useReveal();
-  const warn = useColorway().run;
+  const warn = useColorway().warn;
   const now = Date.now();
   const toggle = (name: string) =>
     reveal.toggle(name, () => env.reveal(set.id, name)).catch((e: unknown) => showFailure(`Could not show ${name}`, e));
@@ -309,7 +310,7 @@ function Members({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
   return (
     <View style={{ gap: 12 }}>
       <SubHeading
-        title={`Members · ${members.length}`}
+        title={plural(members.length, 'member')}
         action={can.manageMembers ? { label: 'Add', icon: 'plus', onPress: () => envSheets.setAddMember(true) } : undefined}
       />
       {members.map((member) => (
@@ -378,7 +379,7 @@ function History({ env, set }: { env: EnvApi; set: EnvSetView }) {
         title="History, from git"
         accessory={
           items.length > 0 ? (
-            unsigned ? <StatusLight label="Some changes aren't signed" color={cw.run} /> : <StatusLight label="Signatures check out" color={cw.ok} />
+            unsigned ? <StatusLight label="Some changes aren't signed" color={cw.warn} /> : <StatusLight label="Signatures check out" color={cw.ok} />
           ) : null
         }
       />
@@ -401,24 +402,26 @@ function History({ env, set }: { env: EnvApi; set: EnvSetView }) {
 
 function HistoryRow({ item, first, now }: { item: EnvHistoryItemView; first: boolean; now: number }) {
   const cw = useColorway();
-  const byline = `${item.by} · ${item.commit.slice(0, 7)}`;
+  const byline = `${item.by}, ${item.commit.slice(0, 7)}`;
   return (
     <View
       accessible
       accessibilityLabel={`${when(item.time, now)}: ${item.text}, by ${item.by}${item.signed ? '' : ", not signed by a member"}`}
-      style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, borderTopWidth: first ? 0 : VOXEL / 2, borderTopColor: cw.line }}
+      style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, borderTopWidth: first ? 0 : LINE, borderTopColor: cw.line }}
     >
-      <View style={{ width: 10, height: 10, marginTop: 5, backgroundColor: item.signed ? cw.ok : cw.run }} />
-      <Text variant="caption" tone="dim" style={{ width: 72, marginTop: 1 }}>
+      <View style={{ marginTop: 6 }}>
+        <Dot color={item.signed ? cw.ok : cw.warn} />
+      </View>
+      <Text variant="caption" tone="dim" style={{ width: 72 }}>
         {when(item.time, now)}
       </Text>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text weight="semibold">{item.text}</Text>
-        <Text variant="caption" tone="dim" style={{ fontFamily: fonts.plex.regular }}>
+        <Text weight="medium">{item.text}</Text>
+        <Text variant="caption" tone="dim" style={{ fontFamily: fonts.mono.regular }}>
           {byline}
         </Text>
         {item.signed ? null : (
-          <Text variant="caption" weight="medium" color={cw.run}>
+          <Text variant="caption" weight="medium" color={cw.warn}>
             Not signed by a member: shown, never trusted.
           </Text>
         )}

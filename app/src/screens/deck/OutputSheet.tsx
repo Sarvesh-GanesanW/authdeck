@@ -6,6 +6,7 @@ import { ScrollView, View } from 'react-native';
 import { formatDuration } from '../../lib/describe';
 import { type CommandOutput, useLive } from '../../state/live';
 import { GhostButton } from '../../ui/controls';
+import { Glyph } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
@@ -56,15 +57,13 @@ export function OutputSheet() {
     >
       <View style={{ flex: 1, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <View style={{ width: 8, height: 8, backgroundColor: failed ? cw.danger : cw.ok }}>
-            <View style={{ position: 'absolute', left: -4, top: -4, right: -4, bottom: -4, backgroundColor: failed ? cw.danger : cw.ok, opacity: 0.22 }} />
-          </View>
+          <Glyph name={failed ? 'x' : 'check'} size={18} color={failed ? cw.danger : cw.ok} />
           <Text variant="mono" tone="dim" numberOfLines={2} style={{ flex: 1 }} selectable>
             {shown?.command}
           </Text>
         </View>
-        <Well color={cw.field} steps={2} style={{ flex: 1 }}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingTop: 20 }}>
+        <Well style={{ flex: 1 }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14 }}>
             {shown?.output ? (
               <Text variant="mono" selectable>
                 {shown.output}

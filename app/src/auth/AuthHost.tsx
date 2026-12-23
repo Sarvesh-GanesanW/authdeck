@@ -29,8 +29,8 @@ const SURFACES: Record<AuthSurface, ComponentType<SurfaceProps>> = {
   join: JoinFlow,
 };
 
-/** Sheets slide closed (springs.smooth, 480 ms); the full-screen vault closes at once. */
-const CLOSE_MS = 520;
+/** Sheets slide closed (timings.leave, 160 ms); the full-screen vault closes at once. */
+const CLOSE_MS = 240;
 const SHEET_SURFACES = new Set<AuthSurface>(['add-account', 'intro', 'recovery-setup', 'restore', 'join']);
 
 export function AuthHost() {

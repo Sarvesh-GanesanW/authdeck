@@ -111,14 +111,14 @@ export function useSixWordCheck(words: string[] | null, label: string, key: stri
       <Notice tone="ok" icon="check">{`All ${WORD_COUNT} words match.`}</Notice>
     ) : (
       <View style={{ gap: 10 }}>
-        <Text variant="label" weight="semibold">
+        <Text variant="label" weight="medium">
           {question}
         </Text>
         <View accessibilityRole="radiogroup" accessibilityLabel={question} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {deal.steps[step]!.map((word) =>
             // A wrong pick reads as wrong (danger, with a cross), never as a selected answer.
             word === picked ? (
-              <GhostButton key={word} small danger icon="close" label={word} onPress={() => undefined} />
+              <GhostButton key={word} small danger icon="x" label={word} onPress={() => undefined} />
             ) : (
               <GhostButton key={word} small label={word} disabled={wrong} onPress={() => pick(word)} />
             ),
@@ -127,7 +127,7 @@ export function useSixWordCheck(words: string[] | null, label: string, key: stri
         {wrong ? <Notice tone="danger">{`${options.mismatchText ?? WORD_MISMATCH} ${LAST_TRY}`}</Notice> : null}
         {wrong ? (
           <View style={{ alignItems: 'flex-start' }}>
-            <GhostButton icon="reload" label="Try again" onPress={tryAgain} />
+            <GhostButton icon="rotate-cw" label="Try again" onPress={tryAgain} />
           </View>
         ) : null}
       </View>

@@ -92,7 +92,7 @@ export function usePhraseEntry({ editable }: { editable: boolean }): PhraseEntry
         <WordGrid words={words} unknown={unknown} editable={editable} inputs={inputs} onType={onType} onFocus={setFocused} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           <GhostButton small label="Paste all 12" icon="clipboard" onPress={() => void pasteAll()} />
-          <GhostButton small label="Clear" icon="close" onPress={clear} />
+          <GhostButton small label="Clear" icon="x" onPress={clear} />
         </View>
         {unknown.length > 0 ? (
           <Notice tone="danger">{`${describePositions(unknown, true)} ${unknown.length === 1 ? "isn't" : "aren't"} in the recovery word list. Check the spelling against your paper.`}</Notice>

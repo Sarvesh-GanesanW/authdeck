@@ -1,22 +1,25 @@
 /**
- * Header controls: voxel blocks that all share one height so the bar reads as a single
- * row (48 on tablets, 44 on phones), with one gap between them.
+ * Header controls. They all share one height so the bar reads as a single row; most are plain signs
+ * and words on the paper, and only what starts or ends editing has a plate.
  */
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 
-import { PressBlock } from '../../ui/controls';
+import { Press, PressPlate, TOUCH } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
+import { EDGE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 
 export function headerMetrics(compact: boolean) {
   return {
-    control: compact ? 44 : 48,
-    gap: 12,
-    margin: compact ? 12 : 24,
-    icon: 24,
+    control: TOUCH,
+    /** Between controls. The plain ones carry room of their own inside their touch area. */
+    gap: compact ? 6 : 10,
+    /** Above and below the row. */
+    padY: compact ? 6 : 10,
+    margin: compact ? 12 : 20,
+    icon: 20,
   };
 }
 
@@ -34,7 +37,7 @@ export function HeaderButton({
   icon?: GlyphName;
   onPress: () => void;
   compact: boolean;
-  /** Square button showing only the icon; `label` becomes the accessibility label. */
+  /** Only the sign; `label` becomes the accessibility label. */
   iconOnly?: boolean;
   accessibilityLabel?: string;
   /** Custom content instead of the label. */
@@ -45,8 +48,7 @@ export function HeaderButton({
   const cw = useColorway();
   const m = headerMetrics(compact);
   return (
-    <PressBlock
-      tone={cw.control}
+    <Press
       onPress={onPress}
       accessibilityLabel={accessibilityLabel ?? label}
       style={{
@@ -54,10 +56,7 @@ export function HeaderButton({
         minWidth: m.control,
         width: iconOnly ? m.control : undefined,
         flexShrink: shrink ? 1 : 0,
-      }}
-      contentStyle={{
-        paddingHorizontal: iconOnly ? 0 : compact ? 14 : 18,
-        paddingBottom: VOXEL,
+        paddingHorizontal: iconOnly ? 0 : 10,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -68,33 +67,33 @@ export function HeaderButton({
         <>
           {icon ? <Glyph name={icon} size={m.icon} color={cw.text} /> : null}
           {iconOnly ? null : (
-            <Text weight="medium" numberOfLines={1}>
+            <Text variant="subhead" numberOfLines={1}>
               {label}
             </Text>
           )}
         </>
       )}
-    </PressBlock>
+    </Press>
   );
 }
 
-/** The accent "Done" block at header height. */
-export function HeaderAccentButton({ label, onPress, compact }: { label: string; onPress: () => void; compact: boolean }) {
+/** "Edit" as a plate with a line, "Done" as the filled one, both at header height. */
+export function HeaderPlateButton({ label, onPress, filled }: { label: string; onPress: () => void; filled?: boolean }) {
   const cw = useColorway();
-  const tone = cw.caps.a;
-  const m = headerMetrics(compact);
+  const tone = filled ? cw.primary : cw.control;
   return (
-    <PressBlock
+    <PressPlate
       tone={tone}
+      edge={filled ? EDGE : 0}
       onPress={onPress}
       accessibilityLabel={label}
-      style={{ height: m.control }}
-      contentStyle={{ paddingHorizontal: compact ? 18 : 22, paddingBottom: VOXEL, alignItems: 'center', justifyContent: 'center' }}
+      style={{ height: TOUCH, flexShrink: 0 }}
+      contentStyle={{ paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' }}
     >
-      <Text weight="semibold" color={tone.legend}>
+      <Text variant="subhead" color={tone.ink} numberOfLines={1}>
         {label}
       </Text>
-    </PressBlock>
+    </PressPlate>
   );
 }
 
