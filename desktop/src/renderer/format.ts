@@ -111,7 +111,7 @@ export function outcomeView(outcome: ActivityOutcome): OutcomeView {
  * so none is promised there.
  */
 export function stayingNote(platform: Platform): { long: string; short: string } {
-  if (platform === 'linux') return { long: 'Closing this window keeps the agent running. Start AuthDeck again to see it.', short: 'Stays running.' };
+  if (platform === 'linux') return { long: 'Closing this window keeps the agent running.', short: 'Stays running.' };
   const place = platform === 'macos' ? 'the menu bar' : 'the system tray';
   return { long: `Closing this window keeps the agent running in ${place}.`, short: `Stays running in ${place}.` };
 }
