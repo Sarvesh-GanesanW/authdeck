@@ -38,7 +38,9 @@ saw earlier never works again. To pair another device later, use Pair another de
 menu bar or tray menu.
 
 Closing the window doesn't stop the agent. It keeps running in the menu bar (macOS) or the tray
-(Windows and Linux), and you quit it from there. The switch at the bottom of the window starts it
+(Windows and Linux), and you quit it from there. Many Linux desktops, GNOME among them, show no tray:
+there, open AuthDeck again to bring the window back, and quit with **Quit AuthDeck Agent** under the
+gear in the window. The switch at the bottom of the window starts it
 when you sign in. Once a device is paired, the window lists your devices, lets you unpair any of
 them, and shows what each key press did. The right mouse button on a device or a file opens a menu
 with what you can do with it. On macOS and Windows you can also pick where command keys run: Terminal
@@ -142,6 +144,8 @@ shortcuts can't reach an app you started as administrator, unless the agent runs
 too.
 
 ### Linux
+
+The AppImage needs FUSE 2: the package `libfuse2`, on Ubuntu 24.04 `libfuse2t64`.
 
 Shortcuts and typing need a keyboard tool for your session.
 

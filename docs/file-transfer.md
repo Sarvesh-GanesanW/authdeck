@@ -35,6 +35,11 @@ connected to the computer.
   <name>` to pick the device. It shows progress until each file has arrived, and exits 0 when all
   did, 77 when the phone declined one, and 75 when one wasn't taken or was cancelled.
 
+On Linux, sending and receiving have been tried with the AppImage on GNOME, with a test program in
+the phone's place, not a real phone: the files arrived unchanged both ways, a notification appeared,
+and **Show in Files** opened the folder with the file marked. The tray entry has not been tried
+there, as GNOME shows no tray.
+
 Files inside the agent's own folder (`~/.authdeck`, or wherever `AUTHDECK_HOME` points: its keys,
 settings and transfer records) are never sent; the agent refuses them, whichever way they were
 picked, and says so.

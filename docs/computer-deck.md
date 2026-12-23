@@ -110,6 +110,21 @@ Per system:
   good for 30 seconds, but turn off those tools' history for AuthDeck if you can. A shortcut or text key says "On Wayland, keys pressed in the deck can't reach
   the app you were in. Use them from a phone, or switch to an X11 session."
 
+## On Linux
+
+- Many desktops, GNOME among them, show no tray. Closing the window then leaves AuthDeck Agent
+  running with nothing to see. Open AuthDeck again to bring the window back. To end it, choose
+  **Quit AuthDeck Agent** under the gear in the window.
+- The AppImage needs FUSE 2 on your computer: the package `libfuse2`, on Ubuntu 24.04
+  `libfuse2t64`.
+- A program whose icon comes only as an SVG file shows a plain sign on its key.
+
+The deck has had little use on Linux. The AppImage has been tried on GNOME 46 with Wayland, also
+with X11 windows: opening the deck, keys that run a command, open a program or type text, setting
+up, locking and unlocking the 2FA codes, and quitting and starting again. KDE and other desktops, a
+desktop that runs on X11 itself and the .deb package have not been tried. Once, the first text a key
+typed into an X11 window lost its first capital letter; the texts after it were right.
+
 ## 2FA codes on the computer
 
 A vault lives on one device at a time (the "solo" rule from 0.3, which still holds). The deck

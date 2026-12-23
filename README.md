@@ -113,7 +113,7 @@ The builds aren't signed with paid certificates, so the first launch takes an ex
 - **Windows:** when SmartScreen stops it, click More info, then Run anyway. When the firewall asks, allow it on private networks.
 - **Linux:** shortcuts and typing need `xdotool` on X11, or `wtype` or `ydotool` on Wayland. [docs/agent.md](docs/agent.md) has the details for each desktop.
 
-Closing the window keeps the agent running in the menu bar (or the tray on Windows and Linux). It can start when you sign in; there's a switch at the bottom of its window.
+Closing the window keeps the agent running in the menu bar (or the tray on Windows and Linux). On a Linux desktop without a tray, open AuthDeck again to see the window, and quit under its gear. It can start when you sign in; there's a switch at the bottom of its window.
 
 The app refuses any launch argument it doesn't use itself and exits; on Linux `--no-sandbox` is allowed, because the AppImage needs it on some distributions (Ubuntu 24.04, for one). AuthDeck Agent doesn't defend against other programs running as you on the same computer: such a program can change its settings and paired devices in `~/.authdeck`. Keep the computer free of malware.
 
