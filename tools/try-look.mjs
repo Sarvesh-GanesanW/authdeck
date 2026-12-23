@@ -16,7 +16,11 @@
 // Beside that there are the window of the computer deck (look-window.mjs), with AuthDeck Agent's side
 // made up or, in "window computer", with that agent, and file transfer (look-files.mjs).
 //
-// It takes no pictures. It needs an installed Chrome and playwright-core (PLAYWRIGHT_CORE names its
+//   node tools/try-look.mjs --pictures docs/screenshots
+//
+// looks at nothing and takes the pictures of the deck that the README shows, with that dry agent.
+//
+// Otherwise it takes no pictures. It needs an installed Chrome and playwright-core (PLAYWRIGHT_CORE names its
 // folder; without it a copy in one of the projects beside this one is used).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -973,6 +977,9 @@ async function startAgent() {
   const home = path.join(work, 'home');
   fs.mkdirSync(path.join(home, '.authdeck'), { recursive: true });
   // Without this folder PowerShell writes its cache into the folder it was started in.
+  // A name of its own, so no picture and no report carries the name of the computer it runs on.
+  const settings = path.join(home, '.authdeck', 'agent.json');
+  if (!fs.existsSync(settings)) fs.writeFileSync(settings, JSON.stringify({ name: 'Workbench' }), { mode: 0o600 });
   const local = path.join(home, 'AppData', 'Local');
   fs.mkdirSync(local, { recursive: true });
   // Only on this computer, and on Windows under a name of its own: the pipe of the agent is called
@@ -1056,19 +1063,51 @@ function stopped(child) {
   });
 }
 
+/** Pairs a phone or a tablet with the dry agent by its address and the PIN, up to the starter deck. */
+async function pairByPin(t, agent) {
+  await t.open({ ...savedState(t.scheme, { computers: 0 }) });
+  await t.press('Enter address');
+  await t.page.getByRole('textbox').filter({ visible: true }).last().fill(`127.0.0.1:${AGENT_PORT}`);
+  await t.press(/Check|Continue|Next|Find|Connect/);
+  await t.reads(/Type the PIN shown on/);
+  const pairing = await agent.pin();
+  for (const digit of pairing.pin) await t.press(digit);
+  await t.button('Edit').waitFor({ timeout: 90_000 });
+  await pairing.done();
+}
+
+/** The pictures of the README: the starter deck as it is after pairing, and a key being edited. */
+const PICTURES = [
+  ['phone-deck', 'phone', 'paper'],
+  ['tablet-deck', 'tablet', 'paper'],
+  ['tablet-ink', 'tablet', 'graphite'],
+  ['tablet-edit', 'tablet on its side', 'paper', 'Save all'],
+];
+
+async function takePicture(t, file, edited) {
+  const agent = await startAgent();
+  try {
+    await pairByPin(t, agent);
+    if (edited) {
+      await t.press('Edit');
+      await t.button(new RegExp(`^${edited}`), false).click();
+      await t.reads('When pressed');
+    }
+    // The signs of the programs arrive after the names of the keys, and the message about the pairing goes.
+    await t.page.waitForTimeout(6000);
+    await t.page.mouse.move(0, 0);
+    await t.settle();
+    await t.page.screenshot({ path: file });
+  } finally {
+    await agent.stop();
+  }
+}
+
 /** Pairs for real with the dry agent and presses keys: what they say afterwards, and what happens when it goes. */
 async function withComputer(t) {
   const agent = await startAgent();
   try {
-    await t.open({ ...savedState(t.scheme, { computers: 0 }) });
-    await t.press('Enter address');
-    await t.page.getByRole('textbox').filter({ visible: true }).last().fill(`127.0.0.1:${AGENT_PORT}`);
-    await t.press(/Check|Continue|Next|Find|Connect/);
-    await t.reads(/Type the PIN shown on/);
-    const pairing = await agent.pin();
-    for (const digit of pairing.pin) await t.press(digit);
-    await t.button('Edit').waitFor({ timeout: 90_000 });
-    await pairing.done();
+    await pairByPin(t, agent);
     await t.look('The starter deck', { cut: [/…$/, /./] });
     await t.page.getByRole('tab', { name: /^Git/ }).click();
     await t.settle();
@@ -1137,7 +1176,8 @@ async function main() {
   const unknown = only?.filter((name) => !(name in PARTS) && !(name in WINDOW_PARTS) && !(name in FILES_PARTS) && name !== 'computer' && name !== 'window computer') ?? [];
   if (unknown.length > 0) throw new Error(`There is no part called ${unknown.join(', ')}`);
   const servers = [await serve(buildWeb())];
-  const files = Object.keys(FILES_PARTS).some((name) => !only || only.includes(name));
+  const pictures = option('pictures');
+  const files = !pictures && Object.keys(FILES_PARTS).some((name) => !only || only.includes(name));
   if (files) servers.push(await serve(buildFiles(), FILES_PORT));
   const playwright = findPlaywright();
   const { chromium } = createRequire(import.meta.url)(playwright);
@@ -1145,7 +1185,7 @@ async function main() {
 
   const start = async (device, scheme) => {
     const { width, height, touch = false } = sizeOf(device);
-    const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, colorScheme: scheme === 'graphite' ? 'dark' : 'light', permissions: [] });
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: pictures ? 2 : 1, hasTouch: touch, colorScheme: scheme === 'graphite' ? 'dark' : 'light', permissions: [] });
     const page = await context.newPage();
     const t = new Tour(page, device, scheme);
     if (device in WINDOWS) await page.addInitScript(fakeDeck);
@@ -1185,14 +1225,17 @@ async function main() {
 
   const queue = [];
   try {
-    for (const [device, scheme] of LOOKS) {
+    for (const [name, device, scheme, edited] of pictures ? PICTURES : []) {
+      await run(device, scheme, name, (t) => takePicture(t, path.join(pictures, `${name}.png`), edited));
+    }
+    for (const [device, scheme] of pictures ? [] : LOOKS) {
       if (onDevice && !onDevice.includes(device)) continue;
       for (const [name, part] of Object.entries({ ...PARTS, ...FILES_PARTS })) {
         if (name === 'audit' && device !== 'phone') continue;
         if (!only || only.includes(name)) queue.push(() => run(device, scheme, name, part));
       }
     }
-    for (const [device, scheme] of WINDOW_LOOKS) {
+    for (const [device, scheme] of pictures ? [] : WINDOW_LOOKS) {
       if (onDevice && !onDevice.includes(device)) continue;
       for (const [name, part] of Object.entries(WINDOW_PARTS)) {
         if (!only || only.includes(name)) queue.push(() => run(device, scheme, name, part));
@@ -1202,12 +1245,12 @@ async function main() {
     await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) await next();
     }));
-    if (!only || only.includes('computer')) {
+    if (!pictures && (!only || only.includes('computer'))) {
       for (const [device, scheme] of [['phone', 'paper'], ['tablet on its side', 'graphite']]) {
         if (!onDevice || onDevice.includes(device)) await run(device, scheme, 'computer', withComputer);
       }
     }
-    if (!only || only.includes('window computer')) {
+    if (!pictures && (!only || only.includes('window computer'))) {
       for (const [device, scheme] of [['window', 'paper'], ['small window', 'graphite']]) {
         if (!onDevice || onDevice.includes(device)) await run(device, scheme, 'window computer', withDeck);
       }

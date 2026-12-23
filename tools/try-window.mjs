@@ -9,7 +9,8 @@
 //
 // No agent and no Electron start: `window.authdeck` is a stand-in with the functions the preload
 // script names, which only writes down what was called. Nothing leaves this computer, and no window
-// opens. It takes no pictures. It needs an installed Chrome and playwright-core, as tools/try-look.mjs.
+// opens. With --pictures docs/screenshots it only takes the two pictures of the README, otherwise it
+// takes none. It needs an installed Chrome and playwright-core, as tools/try-look.mjs.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,6 +23,8 @@ import { audit } from './look-audit.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const desktopDir = path.join(root, 'desktop');
 const only = process.argv.indexOf('--only') > 0 ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
+
+const pictures = process.argv.indexOf('--pictures') > 0 ? process.argv[process.argv.indexOf('--pictures') + 1] : undefined;
 
 const PORT = 8764;
 const PATIENCE = 20_000;
@@ -297,7 +300,7 @@ function standIn(names) {
 }
 
 async function open(browser, size, scheme, bypassCSP) {
-  const context = await browser.newContext({ viewport: size, colorScheme: scheme, bypassCSP });
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: pictures ? 2 : 1, colorScheme: scheme, bypassCSP });
   const page = await context.newPage();
   page.setDefaultTimeout(PATIENCE);
   const look = `${size.width}x${size.height}, ${scheme}`;
@@ -621,6 +624,17 @@ async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const all = states(Date.now());
+    if (pictures) {
+      const { context, page } = await open(browser, SIZES[1], 'light', true);
+      const calm = { ...all['paired, activity'], devices: all['paired, activity'].devices.slice(0, 2), activity: all['paired, activity'].activity.slice(1, 6), transfers: all['files, every state'].transfers.slice(0, 1) };
+      for (const [name, state] of [['desktop-main', calm], ['desktop-pair', all.pairing]]) {
+        await show(page, state);
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: path.join(pictures, `${name}.png`) });
+      }
+      await context.close();
+      return;
+    }
     const wanted = Object.entries(all).filter(([name]) => !only || name.includes(only));
     if (wanted.length === 0) throw new Error(`No state has "${only}" in its name`);
     for (const size of SIZES) {
