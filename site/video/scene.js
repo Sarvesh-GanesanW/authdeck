@@ -127,9 +127,9 @@ function pressKey(el, dt, sink) {
 }
 
 function pressMark(svg, dt) {
-  const travel = dt === null ? { y: 0, isDown: false } : keyTravel(dt, 1);
-  // In mark units: one voxel down, a quarter voxel of overshoot.
-  const y = travel.y === -3 ? -0.25 : travel.y;
+  const travel = dt === null ? { y: 0, isDown: false } : keyTravel(dt, 2);
+  // In units of the logo, which is 32 wide: down onto the tile under it, and a little past its place on the way back.
+  const y = travel.y === -3 ? -0.5 : travel.y;
   svg.querySelector('.mark-cap').setAttribute('transform', `translate(0 ${y})`);
   svg.querySelector('.mark-shadow').style.visibility = travel.isDown ? 'hidden' : 'visible';
 }

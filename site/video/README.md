@@ -61,7 +61,7 @@ ffmpeg -i site/video/out/authdeck-promo.mp4 -vf "fps=1,scale=480:-1,tile=6x6" -f
 
 | Time | Scene | What happens |
 | --- | --- | --- |
-| 0 to 5.0 s | Intro | The logo key powers on and presses once; "AuthDeck" and the site's headline. |
+| 0 to 5.0 s | Intro | The logo powers on and is pressed once like a key; "AuthDeck" and the site's headline. |
 | 5.0 to 12.4 s | Keys | "Tap a key on your phone." Command palette opens the palette on the computer; Run tests runs `npm test` and the key turns green. "Your computer does it." |
 | 12.4 to 18.2 s | 2FA | A sign-in box waits for a 6-digit code; tapping GitHub in Codes types it in, then "Signed in". |
 | 18.2 to 25.6 s | Env sets | `authdeck env run -- npm run dev` asks the phone; "Allow for 15 minutes" releases the secrets and the dev server starts. Terminal lines match the site's env section. |
