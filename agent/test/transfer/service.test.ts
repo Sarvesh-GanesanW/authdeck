@@ -183,6 +183,12 @@ function call(h: Harness, method: string, urlPath: string, token: string | null,
 
 const sha = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
 
+/** The file of a transfer goes a moment after the transfer, later on a busy computer. */
+async function partIsGone(h: Harness, transferId: string): Promise<void> {
+  const part = path.join(h.receiveDir, '.authdeck-partial', `${transferId}.part`);
+  for (let i = 0; i < 100 && fs.existsSync(part); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 async function sendFile(h: Harness, offer: any, content: Buffer): Promise<HttpReply> {
   const hashes: string[] = [];
   for (let index = 0; index * offer.chunkSize < content.length; index++) {
@@ -341,7 +347,7 @@ describe('tokens and lifetimes', () => {
     await call(h, 'GET', `/ft/v1/transfers/${started.transferId}`, started.token);
     h.advance(UNSTARTED_TTL_MS);
     h.files.sweep();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await partIsGone(h, idle.transferId);
     assert.equal((await phone.request('file.token', { transferId: idle.transferId })).error?.code, 'not_found');
     assert.ok((await phone.request('file.token', { transferId: started.transferId })).result.token);
     assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), [`${started.transferId}.part`]);
@@ -394,7 +400,7 @@ describe('unpairing, cancelling and limits', () => {
     const mine = (await phone.request('file.offer', { name: 'a.bin', size: MIB })).result;
     const theirs = (await tablet.request('file.offer', { name: 'b.bin', size: MIB })).result;
     h.unpair('phone');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await partIsGone(h, mine.transferId);
     assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), [`${theirs.transferId}.part`]);
     const after = await call(h, 'GET', `/ft/v1/transfers/${mine.transferId}`, mine.token);
     assert.deepEqual([after.status, after.json.error, after.headers.connection], [403, 'device_mismatch', 'close'], 'the device stops instead of asking for a token');
