@@ -87,7 +87,7 @@
       "shortcutName": "AuthDeck Agent"
     },
     "linux": {
-      "icon": "resources/icon.png",
+      "icon": "resources/icon.icns",
       "category": "Development",
       "maintainer": "AuthDeck",
       "synopsis": "Lets the AuthDeck tablet and phone app control this computer",
