@@ -19,7 +19,7 @@ How to get the builds from `npm run release:android` and `npm run release:ios` o
 | App name | AuthDeck |
 | iOS bundle id / Android package | `dev.authdeck.app` |
 | Version | 0.6.0 (iOS build 11, Android versionCode 11) |
-| Website and support | https://authdeck.in |
+| Website and support | https://authdeck.in/authdeck |
 | Privacy policy | https://authdeck.in/privacy/ |
 | Contact email | hello@authdeck.in |
 
@@ -34,7 +34,7 @@ These need your accounts, money or judgment; nothing in the repo can do them.
 3. **Demo video** (see below). App Review can't pair a computer, so the video is what they judge the app by.
 4. **App Store screenshots** (see below). The Play screenshots are done.
 
-Already done: the privacy policy is hosted at https://authdeck.in/privacy/, AuthDeck Agent downloads are public at https://authdeck.in, and the Play feature graphic and screenshots are in `play/`. Keep the hosted policy in step with `privacy.md`.
+Already done: the privacy policy is hosted at https://authdeck.in/privacy/, AuthDeck Agent downloads are public at https://authdeck.in/authdeck, and the Play feature graphic and screenshots are in `play/`. Keep the hosted policy in step with `privacy.md`.
 
 ## Google Play
 
@@ -46,7 +46,7 @@ The upload key's owner is `CN=DevDeck` (the key was made before the rename) and 
 
 Use **Play App Signing** (the default for new apps): Google holds the key that signs what users install, and this key only proves uploads come from you. When you create the app, choose "Use Google-generated key" and upload the `.aab`; Play registers this key as the upload key from that first upload.
 
-Back up the `.p12` and its passwords somewhere other than this Mac. If the upload key is lost, Play support can reset it, but that takes days.
+Back up the `.p12` and its passwords somewhere other than the computer you build on. If the upload key is lost, Play support can reset it, but that takes days.
 
 ### Steps
 
@@ -60,7 +60,7 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
    - Target audience: 18 and over (it's a tool for people who use a computer for work; picking ages under 13 brings in the Families policy).
    - Data safety: `data-safety.md`.
    - Government app, financial features, health: no.
-4. **Store listing**: texts from `listing.md`, `play-icon.png`, `play/feature-graphic.png`, the phone screenshots and the tablet screenshots from `play/screenshots/` (upload the tablet ones under 10-inch tablet). Category: Productivity. Contact details: email hello@authdeck.in, website https://authdeck.in.
+4. **Store listing**: texts from `listing.md`, `play-icon.png`, `play/feature-graphic.png`, the phone screenshots and the tablet screenshots from `play/screenshots/` (upload the tablet ones under 10-inch tablet). Category: Productivity. Contact details: email hello@authdeck.in, website https://authdeck.in/authdeck.
 5. Testing › Closed testing: create a track, upload the `.aab`, add testers. Once the 14 days with 12 testers are done, promote it to Production and send it for review.
 
 ## App Store
@@ -74,7 +74,7 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
 5. In App Store Connect fill in:
    - App Information: subtitle, category (Developer Tools, secondary Productivity), age rating answers from `listing.md`.
    - App Privacy: privacy policy URL (https://authdeck.in/privacy/) and the answers in `data-safety.md` ("Data Not Collected").
-   - The version page: description, keywords, support URL (https://authdeck.in), screenshots, and the build.
+   - The version page: description, keywords, support URL (https://authdeck.in/authdeck), screenshots, and the build.
    - App Review Information: notes from `review-notes.md`, the demo video link, and your contact details. No sign-in is needed.
 6. Test with TestFlight first, then Submit for Review.
 

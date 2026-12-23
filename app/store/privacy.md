@@ -1,10 +1,10 @@
 # AuthDeck privacy policy
 
-Effective TBD (the day version 0.6.0 is released). Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
+Effective TBD (the day version 0.6.0 is released). Applies to the AuthDeck app for iPhone, iPad and Android, and to AuthDeck Agent for macOS, Windows and Linux.
 
 ## The short version
 
-AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository, or through a Groundwork project you connect, if you choose to. A website sees keys of yours only once you put its address on a list in AuthDeck Agent.
+We collect nothing. There's no account, no analytics of ours, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository, or through a Groundwork project you connect, if you choose to. A website sees keys of yours only once you put its address on a list in AuthDeck Agent. One library in the Android app, Google's reader for QR codes, sends Google technical data about itself; see "Third parties" below.
 
 ## What stays on your phone or tablet
 
@@ -117,29 +117,23 @@ iOS asks whether AuthDeck may find and connect to devices on your local network.
 
 ## Children
 
-AuthDeck is not directed at children and collects no personal information from anyone, of any age.
+AuthDeck is not directed at children, and we collect no personal information from anyone, of any age.
 
 ## Third parties
 
-The app has no third-party analytics, advertising, crash reporting or tracking libraries, and shares no data with anyone. Neither the app nor AuthDeck Agent checks for updates, reports crashes or sends usage data.
+We put no analytics, advertising, crash reporting or tracking into the app or AuthDeck Agent, and neither of them checks for updates.
+
+One library in the Android app reports to its maker. On Android the app reads QR codes with Google's ML Kit, which runs on your phone: the picture from the camera stays there. ML Kit does send Google technical data about itself and the device it runs on: the device's maker, model and Android version, the app's name and version, an identifier for this installation, how fast it ran, its settings, the size of what went in and came out, and error codes. Google says it uses this for diagnostics and usage analytics, encrypts it on the way and passes it to nobody else (see [Google's description](https://developers.google.com/ml-kit/android-data-disclosure) and the [ML Kit terms](https://developers.google.com/ml-kit/terms)). Google describes no way to turn this off.
+
+The iPhone and iPad app and AuthDeck Agent contain nothing of this kind.
 
 ## This website
 
-This section is about https://authdeck.in, where AuthDeck is downloaded and this policy is published.
-
-The site sets no cookies and runs no analytics, advertising or tracking scripts. Everything on it, including fonts and scripts, comes from authdeck.in itself. The pages are marked so that Cloudflare, which delivers the site, doesn't add its own analytics script to them.
-
-If you pick a colour scheme, your browser keeps that choice in its local storage, under the name `authdeck-colorway`, so the next visit opens in the same colours. It never leaves your browser, and clearing the site's data removes it.
-
-To suggest the right download, the page reads your browser's description of your system, and on a Mac the name of its graphics chip, to tell Apple silicon from Intel. This happens in your browser and is not sent anywhere. Clicking a checksum copies it to your clipboard.
-
-The site is served through Cloudflare. Like any web host, Cloudflare receives your IP address and the details of each request in order to deliver the site and protect it from attacks, and handles them under [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/). The computer that serves the site's files keeps no log of visits.
-
-If you email hello@authdeck.in, Cloudflare Email Routing forwards your message to the developer's inbox. Your address and message are used only to reply to you.
+AuthDeck is downloaded from https://authdeck.in/authdeck. The same website is Groundwork's, and what it keeps and does is in the privacy policy published there, at https://authdeck.in/privacy/.
 
 ## Changes
 
-If this policy changes, the new version will be posted at https://authdeck.in/privacy/ with a new effective date. If AuthDeck ever starts collecting any data, the policy will say so before the version that does it is released.
+If this policy changes, the new version will be posted at https://authdeck.in/privacy/ with a new effective date. If we ever start collecting any data, the policy will say so before the version that does it is released.
 
 ## Contact
 

@@ -1,6 +1,6 @@
 # Notes for App Review (App Store) and App access (Google Play)
 
-Paste the block below into App Store Connect › App Review Information › Notes, and into Play Console › App content › App access (choose "All or some functionality is restricted" and add it as the instructions). Replace the two placeholders first.
+Paste the block below into App Store Connect › App Review Information › Notes, and into Play Console › App content › App access (choose "All or some functionality is restricted" and add it as the instructions). Replace the placeholder first.
 
 ---
 
@@ -9,7 +9,7 @@ AuthDeck is a remote key deck for the user's own computer, with a built-in 2FA a
 Because the app needs a computer running the agent on the same Wi-Fi network, it may not be possible to pair it during review. A demo video showing the full flow is here: DEMO_VIDEO_URL
 
 To try it yourself:
-1. On a Mac, Windows or Linux computer, download and open AuthDeck Agent from AGENT_DOWNLOAD_URL. On macOS, allow it under System Settings › Privacy & Security if asked, and allow incoming network connections. The agent window shows a QR code and a six-digit PIN.
+1. On a Mac, Windows or Linux computer, download and open AuthDeck Agent from https://authdeck.in/authdeck. On macOS, allow it under System Settings › Privacy & Security if asked, and allow incoming network connections. The agent window shows a QR code and a six-digit PIN.
 2. Put the iPhone or iPad on the same Wi-Fi network as the computer.
 3. Open AuthDeck and allow local network access when iOS asks.
 4. Tap Scan QR code and scan the code in the agent window (allow camera access), or pick the computer from the list and type the PIN.
@@ -38,7 +38,7 @@ Permissions:
 - Face ID or fingerprint is used only for the optional app lock.
 - Photos and files are read only when you pick them to send. On Android, notifications show the progress of a transfer; without them it still runs.
 - Local network access is used only to reach the agent.
-- The app collects no data.
+- We collect no data from the app.
 
 ---
 
@@ -60,7 +60,6 @@ Show, in one continuous take with both screens visible (phone and computer side 
 
 Four to five minutes is enough.
 
-## Placeholders
+## Placeholder
 
-- `AGENT_DOWNLOAD_URL`: a public download page for AuthDeck Agent. The repo is private, so its release assets won't download for reviewers.
 - `DEMO_VIDEO_URL`: the video above.

@@ -62,9 +62,9 @@ Works with Groundwork, the work tracker:
 - Allow your Groundwork in AuthDeck Agent, and its Deck page shows your keys and presses them, with a PIN you type once. It never sees what is behind a key, and never a code.
 - Put keys such as New item or My work on your phone.
 
-Privacy: AuthDeck collects nothing, and has no account and no server. Your keys, settings, codes and env values stay on your devices, and everything the app sends goes only to the computer you paired, over an encrypted connection. Env set files stay in your own project, or in a Groundwork project you connect; you decide where they go. A website sees keys of yours only after you allow it. The camera is used only to scan QR codes.
+Privacy: we collect nothing, and there is no account and no server of ours. Your keys, settings, codes and env values stay on your devices, and what you send from the app goes only to the computer you paired, over an encrypted connection. Env set files stay in your own project, or in a Groundwork project you connect; you decide where they go. A website sees keys of yours only after you allow it. The camera is used only to scan QR codes.
 
-AuthDeck needs AuthDeck Agent running on a computer on the same network. Download it free from https://authdeck.in.
+AuthDeck needs AuthDeck Agent running on a computer on the same network. Download it free from https://authdeck.in/authdeck.
 
 ## What's new (App Store 4000 max, Google Play 500 max)
 
@@ -95,7 +95,7 @@ Your keys, settings and codes stay as they are. Update AuthDeck Agent on your co
 
 | Field | Value |
 | --- | --- |
-| Website and support URL | https://authdeck.in (also where AuthDeck Agent is downloaded) |
+| Website and support URL | https://authdeck.in/authdeck (also where AuthDeck Agent is downloaded) |
 | Privacy policy URL | https://authdeck.in/privacy/ |
 | Contact email | hello@authdeck.in |
 
