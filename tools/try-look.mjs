@@ -291,7 +291,8 @@ class Tour {
 
   /** Opens the build with the made-up file transfers. */
   async openFiles(query) {
-    await this.page.goto(`http://127.0.0.1:${FILES_PORT}/blank.txt`).catch(() => undefined);
+    // From a page without the app: while it runs, it could write its state again after the clearing.
+    await this.page.goto(`http://127.0.0.1:${FILES_PORT}/blank.txt`);
     await this.page.evaluate(() => localStorage.clear());
     await this.page.goto(`http://127.0.0.1:${FILES_PORT}/${query}`);
     await this.page.waitForFunction(() => document.querySelector('#root')?.textContent, null, { timeout: PATIENCE });
@@ -1132,7 +1133,8 @@ async function main() {
     try {
       await part(t);
     } catch (e) {
-      t.problem(`stopped here: ${e.message.split('\n').slice(0, 4).map((line) => line.trim()).join(' ')}`);
+      const seen = await t.page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(-300)).catch(() => 'nothing');
+      t.problem(`stopped here: ${e.message.split('\n').slice(0, 4).map((line) => line.trim()).join(' ')} On the screen: ${seen}`);
     }
     await context.close();
     const mine = t.count;
