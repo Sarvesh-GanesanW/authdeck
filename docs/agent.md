@@ -206,7 +206,8 @@ What it never gets:
   neither send a file nor take one. Keys that show a code or type a secret aren't handed over by the
   phone or the computer deck at all;
 - keys that type or paste into whatever is in front, since that would be the website itself. They
-  are left out of its deck, unless they bring their own app to the front first.
+  are left out of its deck, unless they bring their own app to the front first and that app is no
+  browser.
 
 A page can press every key you see there, as often as the agent allows, so think about what your keys
 do before you allow a website. If a key deletes something, let it ask first.

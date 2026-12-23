@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { validateAction } from '../actions/validate';
 import { badRequest } from '../errors';
 import { printableName } from '../pairing';
-import type { Action, DeckKeyView, DeckRun, SharedIcon, SharedKey, SharedPage, StepAction } from '../protocol';
+import type { Action, DeckKeyView, DeckRun, HotkeyAction, SharedIcon, SharedKey, SharedPage, StepAction } from '../protocol';
 import { clip } from '../resultLimits';
 
 /** As many as a deck may have in the app. */
@@ -59,19 +59,27 @@ export function runsCommand(action: Action): boolean {
 }
 
 const PASTE_MODIFIERS = new Set(['mod', 'ctrl', 'meta']);
+/** Ids of browsers, on all three systems: with one of them in front, the website itself may be in front. */
+const BROWSER_ID = /chrom|msedge|microsoft edge|edgemac|firefox|librewolf|brave|opera|vivaldi|safari|browser/i;
+
+/** A letter, digit or sign alone (or with Shift) is typed; with any other modifier it is a shortcut. */
+function typesOrPastes({ key, modifiers }: HotkeyAction): boolean {
+  if (key === 'v' && modifiers.some((m) => PASTE_MODIFIERS.has(m))) return true;
+  return key.length === 1 && modifiers.every((m) => m === 'shift');
+}
 
 /**
  * Whether a press from a website would put text into the website itself. The browser is in front
  * then, so text a key types, or the clipboard a key pastes, would land in the page, and an attacked
- * page could read it. Such a key is not kept and not shown, unless it brings its own app forward first.
+ * page could read it. Such a key is not kept and not shown, unless it brings its own app forward first,
+ * and that app is no browser.
  */
 export function wouldTypeIntoPage(action: Action): boolean {
   let ownAppInFront = false;
   for (const step of stepsOf(action)) {
     if (step.type === 'hotkey') {
-      if (step.focusAppId) ownAppInFront = true;
-      const pastes = step.key === 'v' && step.modifiers.some((m) => PASTE_MODIFIERS.has(m));
-      if (pastes && !ownAppInFront) return true;
+      if (step.focusAppId) ownAppInFront = !BROWSER_ID.test(step.focusAppId);
+      if (typesOrPastes(step) && !ownAppInFront) return true;
     } else if (step.type === 'text') {
       if (!ownAppInFront) return true;
     } else {

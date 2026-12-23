@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { wouldTypeIntoPage } from '../src/deck/pages';
+import { COMPUTER_DECK_ORIGIN, type Action } from '../src/protocol';
 import { ALL_METHODS, browserName, doorFor, isLoopbackAddress, websiteAddress, websiteMayCall } from '../src/websites';
 import { HELLO_PATH, WEBSITE_METHODS } from '../src/protocol';
 import { LinkedDevice, RawSocket, connectDevice, newDeviceKey, pairByPin, pairByQr, type Reply } from './helpers/link';
@@ -261,6 +263,18 @@ describe('what an attacked website can do', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(s.home, 'deck.json'), 'utf8'), /hidden-text-password|123123/);
   });
 
+  it('never gets a key that types or pastes into the page in front', () => {
+    const editor = 'win:lnk:C:\\apps\\editor.lnk';
+    const press = (key: string, modifiers: string[] = [], focusAppId?: string) => ({ type: 'hotkey', key, modifiers, ...(focusAppId ? { focusAppId } : {}) }) as Action;
+    const text = (value: string): Action => ({ type: 'text', text: value });
+    const steps = (...actions: Action[]) => ({ type: 'macro', steps: actions.map((action) => ({ action, delayMs: 0 })) }) as Action;
+    const launch: Action = { type: 'launch', appId: editor, appName: 'Editor' };
+    const hidden = [text('x'), text(''), press('v', ['mod']), press('v', ['ctrl', 'shift']), press('v', ['meta']), press('a'), press('7', ['shift']), press('/'), steps(press('s', ['mod'], editor), launch, text('x')), steps(launch, press('v', ['mod']))];
+    for (const browser of ['win:lnk:C:\\apps\\Google Chrome.lnk', 'com.apple.Safari', 'org.mozilla.firefox', 'company.thebrowser.Browser', 'win:lnk:C:\\apps\\Microsoft Edge.lnk']) hidden.push(press('v', ['mod'], browser), steps(press('l', ['mod'], browser), text('x')));
+    for (const action of hidden) assert.equal(wouldTypeIntoPage(action), true, JSON.stringify(action));
+    for (const action of [press('s', ['mod']), press('v', ['alt']), press('enter'), press('space'), press('f5'), press('v', ['mod'], editor), press('a', [], editor), steps(press('l', ['mod'], editor), text('x')), launch]) assert.equal(wouldTypeIntoPage(action), false, JSON.stringify(action));
+  });
+
   it('presses the stored key, whatever else it sends', async () => {
     const s = await start();
     const { session } = await s.browser();
@@ -408,6 +422,53 @@ describe('ask here first', () => {
     await (await s.phone()).request('deck.share', { pages });
     assert.equal((await session.request('deck.press', { key: await keyId(session, 'Marked'), ask: false, asks: false })).error?.code, 'refused');
     assert.deepEqual(s.control.view().commandKeys.map((k) => [k.label, k.command, k.asks, k.askedByDevice]), [['Marked', 'x', true, true]]);
+  });
+});
+
+describe('the computer deck beside websites', () => {
+  const origin = { ws: { origin: COMPUTER_DECK_ORIGIN } };
+  const pairDeck = async (s: WebsiteServer, deviceId = 'deck') => {
+    const device = newDeviceKey();
+    // Its window opens pairing for it, as for a phone (desktop/src/main/deck/pairingTicket.ts).
+    const { pairSecret } = s.pairing.openWindow();
+    const session = await pairByQr(s.port, s.linkKey.public, pairSecret, device, { deviceId, deviceName: 'Workbench', form: 'computer' }, origin);
+    return { session, device };
+  };
+
+  it('shares its keys as a phone does: a website sees them beside those of the phone, and presses them', async () => {
+    const s = await start();
+    const { session } = await s.browser();
+    const deck = await pairDeck(s);
+    assert.equal((await deck.session.request('focus.get', {})).ok, true, 'the deck is a whole device');
+    assert.ok(deck.session.agent.features?.includes('file-transfer'));
+    const page = { id: 'here', name: 'On this computer', slots: [key('k1', 'Build', { type: 'command', command: 'hidden-build', mode: 'background' }), key('k2', 'Greeting', { type: 'text', text: 'hidden-greeting' }), key('k3', 'Find', { type: 'hotkey', modifiers: ['mod', 'shift'], key: 'f' })] };
+    assert.deepEqual((await deck.session.request('deck.share', { pages: [page] })).result, { wanted: true });
+    await (await s.phone()).request('deck.share', { pages: PAGES });
+    const { pages } = (await session.request('deck.list', {})).result;
+    assert.deepEqual(pages.map((p: { name: string; from: string }) => [p.name, p.from]), [['On this computer', 'Workbench'], ['Every kind', 'phone']]);
+    assert.deepEqual(pages[0].slots.map((k: { label: string } | null) => k?.label ?? null), ['Build', null, 'Find']);
+    assert.doesNotMatch(JSON.stringify(pages), /hidden/);
+    assert.equal((await session.request('deck.press', { key: await keyId(session, 'Build') })).ok, true);
+    assert.deepEqual(s.ran.map((r) => r.action), [page.slots[0]!.action]);
+    // Gone with the deck: unpaired, its keys go from every website.
+    s.pairing.revoke('deck');
+    s.control.setAskFirst('none', false);
+    assert.deepEqual((await session.request('deck.list', {})).result.pages.map((p: { name: string }) => p.name), ['Every kind']);
+  });
+
+  it('never pairs in a window for a website, never asks for less, and its key is worth nothing to a website', async () => {
+    const s = await start();
+    s.control.add(SITE);
+    const { pin, pairSecret } = s.control.showPin(SITE);
+    const request = { deviceId: 'deck', deviceName: 'Workbench', form: 'computer' as const };
+    assert.equal((await refusal(pairByPin(s.port, pin, newDeviceKey(), request, origin))).code, 'locked');
+    assert.equal((await refusal(pairByQr(s.port, s.linkKey.public, pairSecret, newDeviceKey(), request, origin))).code, 'unauthorized');
+    assert.equal(s.config().pairingFor, SITE, 'the website still waits for its PIN');
+    const { session, device } = await pairDeck(s);
+    session.close();
+    assert.equal((await refusal(connectDevice(s.port, device, s.linkKey.public, { ws: { origin: SITE } }))).code, 'unauthorized');
+    const { key: browserKey } = await s.browser();
+    assert.equal((await refusal(connectDevice(s.port, browserKey, s.linkKey.public, origin))).code, 'unauthorized', 'nor a browser\'s key to the deck');
   });
 });
 

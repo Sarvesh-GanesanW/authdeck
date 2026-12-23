@@ -12,7 +12,7 @@ import type { AgentEvent } from '../../src/events';
 import type { FocusTracker } from '../../src/focus';
 import type { IconService } from '../../src/icons/service';
 import type { LinkKeyPair } from '../../src/link/keys';
-import { allowedWebsites } from '../../src/pairing';
+import { allowedWebsites, type Pairing } from '../../src/pairing';
 import { DECK_FEATURE, ENV_FEATURE, FILE_TRANSFER_FEATURE, PROTOCOL_VERSION, SITE_KEYS_FEATURE, WORK_FEATURE, type FileEvents, type SharedKey, type SharedPage } from '../../src/protocol';
 import { AgentServer } from '../../src/server';
 import type { FileLinkPort } from '../../src/transfer/service';
@@ -29,6 +29,7 @@ export const tempDir = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `
 
 export interface WebsiteServer {
   server: AgentServer;
+  pairing: Pairing;
   port: number;
   home: string;
   linkKey: LinkKeyPair;
@@ -163,7 +164,7 @@ export async function startWebsiteServer(options: { ask?: AskHere; apps?: Instal
     return { session: await connectDevice(port, key, linkKey.public, { ws }), key };
   };
   const sendFileEvent: WebsiteServer['sendFileEvent'] = (deviceId, data) => files!.sendTo(deviceId, { event: 'file.offered', data });
-  return { server, sendFileEvent, port, home, linkKey, control, config: store.config, events, logLines, ran, touched, answer, siteKeys, calls, site, phone, browser, advance: (ms) => (now += ms) };
+  return { server, pairing: store.pairing, sendFileEvent, port, home, linkKey, control, config: store.config, events, logLines, ran, touched, answer, siteKeys, calls, site, phone, browser, advance: (ms) => (now += ms) };
 }
 
 export const key = (id: string, label: string, action: SharedKey['action'], extra: Partial<SharedKey> = {}): SharedKey => ({ id, label, icon: { kind: 'glyph', name: 'play' }, color: 'mod', action, ...extra });
