@@ -9,6 +9,7 @@ import { after, describe, it } from 'node:test';
 
 import { formatDotenv, formatDotenvLine, NO_EQUALS_NAME, parseDotenv, unportableDotenvValue } from '../../src/envcli/dotenv';
 import type { EnvPlainValue } from '../../src/envcore/types';
+import { unixOnly } from '../helpers/platform';
 
 function values(text: string): Record<string, string> {
   const read = parseDotenv(text);
@@ -135,7 +136,7 @@ describe('formatDotenv round trip', () => {
   });
 });
 
-describe('a shell sourcing the written file', () => {
+describe('a shell sourcing the written file', unixOnly('a POSIX shell'), () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dotenv-shell-')));
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const marker = path.join(dir, 'ran');

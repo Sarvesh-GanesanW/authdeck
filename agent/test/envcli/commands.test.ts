@@ -46,7 +46,8 @@ describe('authdeck env pull', () => {
     assert.equal(params.startedIn, 'Terminal · zsh');
     assert.equal(params.invocation, 'authdeck env pull');
     assert.deepEqual(params.project, { repoRoot: repo.root, remote: 'https://maya:secret@github.com/acme/acme-api.git', path: path.join(repo.root, '.authdeck/acme-api.env') });
-    assert.equal(fs.statSync(path.join(repo.root, '.env')).mode & 0o777, 0o600);
+    // Windows has no file modes.
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(repo.root, '.env')).mode & 0o777, 0o600);
     assert.match(repo.read('.env'), /^# Written by authdeck env pull from acme-api/);
     assert.match(repo.read('.env'), /DATABASE_URL=postgres:\/\/u:p@db\/app\nPEM='-----BEGIN-----\nabc\n-----END-----'\n$/);
     assert.equal(outcome.stderr, '');
@@ -91,7 +92,7 @@ describe('authdeck env pull', () => {
   it('refuses a target whose folder is a link out of the repo, before asking anyone', async () => {
     repo.addSet('acme-api');
     const elsewhere = makeFolder();
-    fs.symlinkSync(elsewhere, path.join(repo.root, 'out'));
+    fs.symlinkSync(elsewhere, path.join(repo.root, 'out'), 'junction');
     try {
       const outcome = await env(['pull', '--file', 'out/.env']);
       assert.equal(outcome.code, 64);
@@ -122,7 +123,8 @@ describe('authdeck env pull', () => {
     const outcome = await env(['pull', '.env.dev', '--force']);
     assert.equal(outcome.code, 0, outcome.stderr);
     assert.doesNotMatch(repo.read('.env.dev'), /OLD/);
-    assert.equal(fs.statSync(path.join(repo.root, '.env.dev')).mode & 0o777, 0o600);
+    // Windows has no file modes.
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(repo.root, '.env.dev')).mode & 0o777, 0o600);
     assert.match(outcome.stdout, /✔ acme-api allowed until 11:58 by Pixel 8\. Wrote \.env\.dev/);
     assert.deepEqual(fs.readdirSync(repo.root).filter((f) => f.endsWith('.tmp')), []);
   });

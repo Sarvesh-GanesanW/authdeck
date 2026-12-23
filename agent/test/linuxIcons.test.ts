@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { LinuxIconResolver, iconBaseName, parseKdeIconTheme, parseSizeDir, pickBestIcon } from '../src/icons/linux';
 import { grayPng } from './helpers/png';
+import { unixOnly } from './helpers/platform';
 
 function makeTree(files: Record<string, string | Uint8Array>): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-icons-'));
@@ -39,7 +40,7 @@ describe('Linux icon lookup', () => {
     assert.equal(pickBestIcon([]), null);
   });
 
-  it('finds icons in the current theme, its parents, then hicolor and pixmaps', async () => {
+  it('finds icons in the current theme, its parents, then hicolor and pixmaps', unixOnly('XDG paths without a drive letter'), async () => {
     const root = makeTree({
       'share/icons/Papirus/index.theme': '[Icon Theme]\nName=Papirus\nInherits=breeze,hicolor\n',
       'share/icons/Papirus/64x64/apps/firefox.svg': '<svg/>',
@@ -74,7 +75,7 @@ describe('Linux icon lookup', () => {
     assert.equal(await resolver.resolve(path.join(root, 'missing.png')), null);
   });
 
-  it('reads only regular files: a link to /dev/zero or a FIFO is no icon, and nothing hangs', async () => {
+  it('reads only regular files: a link to /dev/zero or a FIFO is no icon, and nothing hangs', unixOnly('mkfifo and /dev/zero'), async () => {
     const root = makeTree({ 'share/icons/hicolor/48x48/apps/real.png': png(48, 48) });
     const apps = path.join(root, 'share/icons/hicolor/48x48/apps');
     fs.symlinkSync('/dev/zero', path.join(apps, 'zero.png'));

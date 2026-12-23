@@ -203,7 +203,10 @@ describe('the Windows input helper', () => {
       await assert.rejects(helper.request({ op: 'ping' } as never), /could not start/);
       fs.rmSync(blocked);
       // The second try gets past the script write: it now fails (or works) on PowerShell itself.
-      await assert.rejects(helper.request({ op: 'ping' } as never), (err: Error) => !/could not start: .*(ENOTDIR|EEXIST)/.test(err.message));
+      await helper.request({ op: 'ping' } as never).then(
+        () => {},
+        (err: Error) => assert.doesNotMatch(err.message, /could not start: .*(ENOTDIR|EEXIST)/),
+      );
     } finally {
       helper.stop();
       fs.rmSync(dir, { recursive: true, force: true });

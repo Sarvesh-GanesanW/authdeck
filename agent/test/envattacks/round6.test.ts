@@ -8,12 +8,13 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { formatDotenv, parseDotenv } from '../../src/envcli/dotenv';
+import { unixOnly } from '../helpers/platform';
 
 describe('ENV-25: a value written by `authdeck env pull` runs as a command when the .env is sourced by a shell', () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'envattacks-r6-')));
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it("a member's value with a quote and $(...) stays data under `set -a; . ./.env`", () => {
+  it("a member's value with a quote and $(...) stays data under `set -a; . ./.env`", unixOnly('a POSIX shell'), () => {
     // Mallory, a member, sets an ordinary name to this. It has a ' so pull writes it double-quoted,
     // escaping only \ and ": the $( ) is left for the shell.
     const marker = path.join(dir, 'ran');

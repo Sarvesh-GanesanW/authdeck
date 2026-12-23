@@ -3,6 +3,7 @@
  * request, the first answer winning, Allow once, deny, no answer (exit 75), and Ctrl-C.
  */
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { after, afterEach, beforeEach, describe, it } from 'node:test';
 
 import { ENV_EXIT_FOR } from '../../src/envSocketContract';
@@ -159,9 +160,9 @@ describe('env release over the socket', () => {
   });
 
   it('refuses a release request whose paths are not a set file in a git working tree', async () => {
-    const outside = callSocket(agent.socketPath, 'release', releaseParams(repo, set.text, oneTimeKey().xPublic, { project: { repoRoot: repo.root, remote: null, path: `${repo.root}/.authdeck/../secrets.env` } }));
+    const outside = callSocket(agent.socketPath, 'release', releaseParams(repo, set.text, oneTimeKey().xPublic, { project: { repoRoot: repo.root, remote: null, path: [repo.root, '.authdeck', '..', 'secrets.env'].join(path.sep) } }));
     assert.equal((await outside.reply).error.code, 'failed');
-    const noRepo = callSocket(agent.socketPath, 'release', releaseParams(repo, set.text, oneTimeKey().xPublic, { project: { repoRoot: `${repo.root}/.authdeck`, remote: null, path: `${repo.root}/.authdeck/.authdeck/acme-api.env` } }));
+    const noRepo = callSocket(agent.socketPath, 'release', releaseParams(repo, set.text, oneTimeKey().xPublic, { project: { repoRoot: path.join(repo.root, '.authdeck'), remote: null, path: path.join(repo.root, '.authdeck', '.authdeck', 'acme-api.env') } }));
     assert.equal((await noRepo.reply).error.code, 'no-repo');
   });
 });

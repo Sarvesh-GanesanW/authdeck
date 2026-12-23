@@ -14,6 +14,7 @@ import { AgentError } from '../src/errors';
 import { APP_START_WAIT_MS, describePlan, type OsStep, type Plan } from '../src/plan';
 import type { Platform } from '../src/protocol';
 import { buildContext, linuxCode, macSafari, winCalculator, winCode } from './helpers/context';
+import { unixOnly } from './helpers/platform';
 
 const realHome = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-runner-'));
 fs.mkdirSync(path.join(realHome, 'project'));
@@ -69,7 +70,7 @@ describe('ActionRunner', () => {
     assert.deepEqual(t.plans.map(waitOf), [0, 0, 0, undefined, APP_START_WAIT_MS]);
   });
 
-  it('runs background commands in action.cwd, else params.cwd, else home, with the default timeout', async () => {
+  it('runs background commands in action.cwd, else params.cwd, else home, with the default timeout', unixOnly('real folders with POSIX paths'), async () => {
     const t = setup('macos', [], macActions);
     const result = await t.runner.run({ action: { type: 'command', command: 'make', mode: 'background' }, cwd: '~/project' });
     assert.equal(result.exitCode, 2);
@@ -80,7 +81,7 @@ describe('ActionRunner', () => {
     assert.deepEqual(t.background.map((b) => [b.cwd, b.timeoutSec]), [[path.join(realHome, 'project'), 120], [realHome, 9], [realHome, 120]]);
   });
 
-  it('says which folder is missing', async () => {
+  it('says which folder is missing', unixOnly('real folders with POSIX paths'), async () => {
     const t = setup('macos', [], macActions);
     const err = await errorOf(t.runner.run({ action: { type: 'command', command: 'ls', mode: 'terminal', cwd: '~/gone' } }));
     assert.equal(err.code, 'not_found');
@@ -98,7 +99,7 @@ describe('ActionRunner', () => {
     assert.equal(focusErr.code, 'not_found');
   });
 
-  it('opens a file with an app on Linux by Exec', async () => {
+  it('opens a file with an app on Linux by Exec', unixOnly('real folders with POSIX paths'), async () => {
     const t = setup('linux', [linuxCode], linuxActions, ['xdg-open']);
     await t.runner.run({ action: { type: 'open', path: '~/project', withAppId: linuxCode.entry.id } });
     assert.deepEqual(describePlan(t.plans[0]!), [`detach: /usr/share/code/code --unity-launch ${path.join(realHome, 'project')}`]);

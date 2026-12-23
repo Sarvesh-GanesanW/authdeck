@@ -8,8 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { EnvPlainValue } from '../../../src/envcore/types';
-import { envSocketPath, type EnvReleaseParams, type EnvSocketMessage, type EnvSocketRequest } from '../../../src/envSocketContract';
+import type { EnvReleaseParams, EnvSocketMessage, EnvSocketRequest } from '../../../src/envSocketContract';
 import { fakeCore, fakeSeal } from './fakeCore';
+import { testSocketPath } from '../../helpers/socket';
 
 export interface FakeConnection {
   request: EnvSocketRequest;
@@ -32,10 +33,10 @@ export class FakeAgent {
     private readonly server: net.Server,
   ) {}
 
-  /** Listens at envSocketPath(home) for a fresh temp AuthDeck folder. */
+  /** Listens on the test's own socket, for a fresh temp AuthDeck folder. */
   static async start(): Promise<FakeAgent> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'adenv-'));
-    const socketPath = envSocketPath(home, process.platform, os.userInfo().username);
+    const socketPath = testSocketPath(home);
     let agent: FakeAgent;
     const server = net.createServer((socket) => agent.accept(socket));
     agent = new FakeAgent(home, socketPath, server);
