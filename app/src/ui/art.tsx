@@ -6,6 +6,7 @@ import { memo, type ReactNode } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 
+import { LOGO } from '../theme/colorways';
 import {
   FLAG,
   FLAG_POLE,
@@ -98,14 +99,10 @@ export const Art = memo(function Art({ name = 'empty', size = 196 }: { name?: Po
   );
 });
 
-/** The logo's colours on light and on dark paper, back card first. */
-const MARK_LIGHT = ['#4F8C71', '#0F4A38'];
-const MARK_DARK = ['#9CC3AE', '#F6F7F3'];
-
 /** The AuthDeck logo. */
 export const AuthDeckMark = memo(function AuthDeckMark({ width }: { width: number }) {
   const cw = useColorway();
-  const colours = cw.dark ? MARK_DARK : MARK_LIGHT;
+  const colours = cw.dark ? LOGO.onDark : LOGO.onLight;
   return (
     <Drawing width={width} height={Math.round((width * MARK_BOX.h) / MARK_BOX.w)} box={`${MARK_BOX.x} ${MARK_BOX.y} ${MARK_BOX.w} ${MARK_BOX.h}`}>
       {MARK_PATHS.map((d, i) => (

@@ -7,7 +7,7 @@ import { useStore } from '../state/store';
 export function useColorway(): Colorway {
   const setting = useStore((s) => s.settings.colorway);
   const scheme = useColorScheme();
-  if (setting === 'system') return scheme === 'light' ? COLORWAYS.paper : COLORWAYS.graphite;
+  if (setting === 'system') return scheme === 'dark' ? COLORWAYS.graphite : COLORWAYS.paper;
   return COLORWAYS[setting];
 }
 

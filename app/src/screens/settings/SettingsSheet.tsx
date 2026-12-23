@@ -67,7 +67,7 @@ export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose:
           />
           <SwitchRow
             label="Show shortcuts on keys"
-            detail="Prints the keys or command on the front edge of each key."
+            detail="Prints the keys or command under the name on each key."
             value={settings.sublegends}
             onChange={(v) => setSettings({ sublegends: v })}
           />

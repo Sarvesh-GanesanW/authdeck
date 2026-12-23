@@ -220,3 +220,8 @@ const tide: Colorway = {
 
 export const COLORWAYS: Record<ColorwayId, Colorway> = { graphite, paper, tide };
 export const COLORWAY_LIST: Colorway[] = [paper, graphite, tide];
+
+/** The logo's colours on light and on dark paper, back card first. */
+export const LOGO = { onLight: ['#4F8C71', '#0F4A38'], onDark: ['#9CC3AE', '#F6F7F3'] };
+/** The frame over the camera's picture, which is the same in every colour scheme. */
+export const ON_CAMERA = '#FFFFFF';

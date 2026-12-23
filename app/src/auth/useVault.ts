@@ -10,10 +10,12 @@ import { Platform } from 'react-native';
 import type { CodeView, VaultActions, VaultApi } from './contract';
 import { engineActions } from './engine/engine';
 import { useEngineVault } from './engine/store';
-import { mockActions, useMockVault } from './mock';
+import { applyWebScenario, mockActions, useMockVault } from './mock';
 
 /** True when useVault serves the sample vault instead of the real one. */
 export const isMockVault = Platform.OS === 'web';
+// Only there: on a device nothing in an address may choose what the vault shows or turns on.
+if (isMockVault) applyWebScenario();
 
 const useSnapshot = isMockVault ? useMockVault : useEngineVault;
 const actions: VaultActions = isMockVault ? mockActions : engineActions;

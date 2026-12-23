@@ -106,7 +106,7 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
   ) : (
     <>
       <EnvRow
-        icon={request.form === 'tablet' ? 'tablet' : 'phone'}
+        icon={request.form === 'tablet' ? 'tablet' : 'smartphone'}
         title={request.label}
         lines={[{ text: ownDevice ? 'Your other device, would join as a member' : 'Would join as a member' }]}
       />

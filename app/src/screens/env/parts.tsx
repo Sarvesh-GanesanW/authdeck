@@ -177,7 +177,7 @@ export function ChangeList({ changes, source, values }: { changes: EnvChangeView
 export function MemberRow({ member, onRemove }: { member: EnvMemberView; onRemove?: () => void }) {
   return (
     <EnvRow
-      icon={member.form === 'tablet' ? 'tablet' : 'phone'}
+      icon={member.form === 'tablet' ? 'tablet' : 'smartphone'}
       title={member.label}
       lines={[{ text: memberDetail(member) }]}
       accessibilityLabel={`${member.label}, ${memberDetail(member)}, ${member.role}`}
