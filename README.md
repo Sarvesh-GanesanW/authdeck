@@ -184,7 +184,7 @@ The app and the agent share one message format. `agent/src/protocol.ts` and `app
 app/       the Expo app for Android, iOS and the browser
 agent/     the agent: pairing, the WebSocket server and every action for macOS, Windows and Linux
 desktop/   AuthDeck Agent, the Electron app that wraps the agent with a window and a tray icon
-docs/      the agent, authenticator, env set, computer deck and file transfer guides, and the screenshots
+docs/      the guides for the agent, the authenticator, env sets, the computer deck and file transfer, how to make a release, and the screenshots
 site/      the website, its build and how it's published (site/README.md)
 scripts/   repo checks
 tools/     go through the screens of the app and of AuthDeck Agent in a browser, measure them and take the pictures here
