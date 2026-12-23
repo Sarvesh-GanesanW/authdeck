@@ -162,7 +162,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
         scheduleOnRN(closeFromSwipe);
       } else {
         drag.value = withSpring(0, { ...springs.smooth, velocity: e.velocityY });
-        }
+      }
     },
   });
 

@@ -228,7 +228,7 @@ export function audit({ first, back, cut = [], press = 44 } = {}) {
   for (const svg of document.querySelectorAll('svg')) {
     const r = svg.getBoundingClientRect();
     if (r.width <= 50 || !svg.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-    const over = Math.max(...[...svg.querySelectorAll('path,circle,rect')].map((e) => e.getBoundingClientRect()).map((e) => Math.max(r.left - e.left, r.top - e.top, e.right - r.right, e.bottom - r.bottom)));
+    const over = Math.max(...[...svg.querySelectorAll(':is(path,circle,rect):not(defs *,pattern *)')].map((e) => e.getBoundingClientRect()).map((e) => Math.max(r.left - e.left, r.top - e.top, e.right - r.right, e.bottom - r.bottom)));
     if (over > 0.5) problems.add(`a drawing ${Math.round(r.width)} wide is cut off, ${over.toFixed(1)} too much`);
     if (clip(svg, r).lost) problems.add(`a drawing ${Math.round(r.width)} wide runs out of what it lies in`);
   }

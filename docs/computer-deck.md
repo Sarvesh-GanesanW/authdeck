@@ -341,7 +341,7 @@ AuthDeck Agent (Electron main process)
 | --- | --- | --- |
 | Open Deck (tray menu) | `desktop/src/main/tray.ts` | `DeckRouting.openFromMenu` (`desktop/src/main/deckRouting.ts`): with `deck/unpaired` there and the deck not paired, shows the agent window's device list and makes no deck window; otherwise arms a ticket if the deck isn't paired (`DeckPairingRequests.openedFromMenu`) and creates or shows the deck window |
 | Open a deck here (agent window) | `desktop/src/renderer/renderer.ts` | IPC `authdeck:open-deck`, then `DeckRouting.openFromAgentWindow`: arms a ticket if the deck isn't paired and clears `deck/unpaired` |
-| Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: writes `deck/unpaired` first, then revokes; the revoke closes the deck (next row) |
+| Unpair the deck (agent window) | the deck's device row | `confirmUnpair`: revokes first, then writes `deck/unpaired`, so a revoke that fails leaves no mark; the revoke closes the deck (next row) |
 | The deck stops being paired (Unpair, a phone's device list, Reset deck) | main process | the agent's `device.revoked` event for a device saved as `computer`, in `DeckRouting.agentChanged`: destroys the deck window, clears the pairing view request, shows and focuses the agent window |
 | Deck row with a computer icon | agent window | `devices[].form === 'computer'` in the agent's config |
 | Pairing when the deck opens | deck pairing view | `deck:agent.pairingTicket` (refused with `not-armed` unless a person asked), a new link key, `pairByLink`, falling back to `pairByPin`, then `deck:agent.pairingDone` |

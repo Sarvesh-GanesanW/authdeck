@@ -143,7 +143,8 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
   const goTo = useCallback(
     (i: number) => {
-      const to = clampIndex(i, deckRef.current.pages.length);
+      // Counted in the store: a page that was added a moment ago is not in this render yet.
+      const to = clampIndex(i, (entryFor(useStore.getState().decks, agentId) ?? deckRef.current).pages.length);
       // The slide starts first, so the re-render the new index causes runs while it moves.
       target.value = to;
       pos.value = withSpring(to, springs.smooth);

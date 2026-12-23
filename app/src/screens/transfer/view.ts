@@ -106,3 +106,13 @@ export function incomingSentence(offers: readonly IncomingOffer[]): string {
 export function sharedSummary(count: number, bytes: number): string {
   return `${count === 1 ? '1 file' : `${count} files`}, ${sizeWords(bytes)}.`;
 }
+
+/** The end of a long name that always stays in sight: the last letters and the ending that says what it is. */
+const NAME_END = 12;
+
+/** A long file name as its start, which may be cut, and its end. The two are drawn side by side, where a space at the seam would be lost. */
+export function nameParts(name: string): [start: string, end: string] {
+  const letters = [...name];
+  if (letters.length <= NAME_END * 2) return [name, ''];
+  return [letters.slice(0, -NAME_END).join('').replace(/ $/, '\u00a0'), letters.slice(-NAME_END).join('').replace(/^ /, '\u00a0')];
+}
