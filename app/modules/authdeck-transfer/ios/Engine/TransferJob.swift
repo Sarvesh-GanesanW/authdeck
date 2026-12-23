@@ -68,7 +68,7 @@ final class ProgressTally {
     }
   }
 
-  func forget(_ length: Int64) { lock.withLock { doneBytes -= length } }
+  func forget(_ length: Int64) { lock.withLock { doneBytes = max(0, doneBytes - length) } }
 }
 
 /// What a job needs from the world, passed in so tests can control it.
@@ -126,7 +126,7 @@ final class TransferJob {
       case .download: return try download(agent)
       }
     } catch let stopped as JobStopped {
-      return .stopped(stopped.reason)
+      return .stopped(control.stopReason ?? stopped.reason)
     } catch let failure as TransferFailure {
       // A pause that raced a failure is still a pause: the failure came from the cancelled requests.
       if let reason = control.stopReason { return .stopped(reason) }
@@ -146,8 +146,8 @@ final class TransferJob {
     let fd = source.fd
     let status = try agent.status()
     try checkStatusMatches(status, record)
-    let agentDone = doneChunks(inStatus: status)
     let layout = record.layout
+    let agentDone = doneChunks(inStatus: status).filter { layout.contains($0.key) }
     // Our hashes stand only for chunks the agent still has; the rest are sent again.
     try entry.update { $0.chunkSha256 = $0.chunkSha256.filter { agentDone[$0.key] != nil } }
     let tally = ProgressTally(doneBytes: layout.bytes(in: agentDone.keys), onChange: environment.onProgress)
@@ -164,7 +164,11 @@ final class TransferJob {
         let reply = try agent.finish(["sha256": manifest])
         return .done(size: record.size, savedURL: nil, savedName: reply["savedAs"] as? String)
       } catch let resend as ResendChunks {
-        pending = resend.indices.filter { (0..<layout.count).contains($0) }
+        var seen = Set<Int>()
+        pending = resend.indices.filter { layout.contains($0) && seen.insert($0).inserted }
+        guard !pending.isEmpty else {
+          throw TransferFailure(.chunkMismatch, "The computer asked to resend invalid chunks. Try again.")
+        }
         try entry.update { stored in pending.forEach { stored.chunkSha256[$0] = nil } }
         tally.forget(layout.bytes(in: pending))
       }
@@ -208,12 +212,12 @@ final class TransferJob {
     let length = layout.length(of: index)
     let sha256 = try agent.withRetries(onRetry: { tally.restart(index) }) { token -> String in
       tally.restart(index)
-      let pump = ChunkPump(fd: fd, offset: layout.offset(of: index), length: length) { tally.add($0, to: index) }
-      // Closing our end on any outcome makes a pump that is still writing stop instead of blocking.
-      defer { pump.input.close() }
-      var request = agent.request("/chunks/\(index)", method: "PUT", token: token)
+      var request = try agent.request("/chunks/\(index)", method: "PUT", token: token)
       request.setValue(String(length), forHTTPHeaderField: "Content-Length")
       request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+      let pump = ChunkPump(fd: fd, offset: layout.offset(of: index), length: length) { tally.add($0, to: index) }
+      // Stop and join the pump thread on every exit before retrying or closing `fd`.
+      defer { pump.stop() }
       request.httpBodyStream = pump.input
       let reply = try agent.perform(request)
       let ours = try pump.sha256()
@@ -284,7 +288,7 @@ final class TransferJob {
     let sha256 = try agent.withRetries(onRetry: { tally.restart(index) }) { token -> String in
       tally.restart(index)
       let sink = RangeSink(fd: fd, offset: layout.offset(of: index), expected: length) { tally.add($0, to: index) }
-      var request = agent.request("/data", method: "GET", token: token)
+      var request = try agent.request("/data", method: "GET", token: token)
       request.setValue(layout.rangeHeader(for: index), forHTTPHeaderField: "Range")
       _ = try agent.perform(request, sink: sink)
       guard sink.received == length else { throw NetworkFailure("Chunk \(index) ended after \(sink.received) of \(length) bytes.") }
@@ -318,7 +322,11 @@ final class TransferJob {
               return true
             }
             if isFirst {
-              self.control.abort()
+              if let stopped = error as? JobStopped {
+                self.control.stop(stopped.reason)
+              } else {
+                self.control.abort()
+              }
               self.sessionLock.withLock { self.session }?.cancelAll()
             }
           }

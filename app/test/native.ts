@@ -18,6 +18,9 @@ const NATIVE_PACKAGES = new Set([
   'expo-haptics',
   // Deck backups pick and share files; their tests only read and write the JSON.
   'expo-document-picker',
+  'expo-file-system/legacy',
+  'expo-image-picker',
+  'expo-intent-launcher',
   'expo-sharing',
 ]);
 const STUB_URL = pathToFileURL(path.join(__dirname, 'stubs', 'native.cjs')).href;

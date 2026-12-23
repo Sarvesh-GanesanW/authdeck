@@ -41,7 +41,19 @@ struct AgentRefusal: Error, CustomStringConvertible {
   var description: String { "the agent refused (\(status) \(code))" }
 
   /// Chunk indices the agent listed with a 409 (`chunks_missing`, `chunk_mismatch`).
-  var chunkIndices: [Int] { (body["chunks"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue } }
+  var chunkIndices: [Int] { (body["chunks"] as? [Any] ?? []).compactMap(jsonExactInt) }
+}
+
+/// Extracts an exact integer from a JSON value, rejecting booleans, fractions, and overflowing numbers.
+func jsonExactInt(_ value: Any?) -> Int? {
+  guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+  if !CFNumberIsFloatType(number) {
+    return Int(exactly: number.int64Value)
+  }
+  let double = number.doubleValue
+  guard double.isFinite, double.rounded() == double,
+        double >= -9_007_199_254_740_992, double <= 9_007_199_254_740_992 else { return nil }
+  return Int(double)
 }
 
 /// The request never got an HTTP answer: no route, dropped connection, timeout, short body.

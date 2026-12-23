@@ -25,7 +25,7 @@ describe('file replies and events from the computer', () => {
   it('accepts well-formed replies, the no-room refusal included', () => {
     assert.ok(isMethodResult('file.offer', { ...ticket, name: 'a.txt', size: 3, chunkSize: 16 * 1024 * 1024 }));
     assert.ok(isMethodResult('file.offer', { port: 47475, spkiSha256: PIN, refused: 'insufficient_space', needed: 10, free: 2 }));
-    assert.ok(isMethodResult('file.pull', { ...ticket, name: 'a.txt', size: 3, chunkSize: 1024 }));
+    assert.ok(isMethodResult('file.pull', { ...ticket, name: 'a.txt', size: 3, chunkSize: 1024 * 1024 }));
     assert.ok(isMethodResult('file.token', ticket));
     assert.ok(isMethodResult('file.cancel', { port: 47475, spkiSha256: PIN }));
   });
@@ -35,10 +35,10 @@ describe('file replies and events from the computer', () => {
     assert.ok(!isMethodResult('file.token', { ...ticket, transferId: 'x'.repeat(32) }));
     assert.ok(!isMethodResult('file.token', { ...ticket, token: 'bearer' }));
     assert.ok(!isMethodResult('file.token', { ...ticket, port: 70000 }));
-    assert.ok(!isMethodResult('file.offer', { ...ticket, name: '', size: 3, chunkSize: 1 }));
+    assert.ok(!isMethodResult('file.offer', { ...ticket, name: '', size: 3, chunkSize: 1024 * 1024 }));
     assert.ok(!isMethodResult('file.offer', { ...ticket, name: 'a', size: 3, chunkSize: 65 * 1024 * 1024 }));
     assert.ok(!isMethodResult('file.offer', { port: 47475, spkiSha256: PIN, refused: 'other', needed: 1, free: 0 }));
-    assert.ok(!isMethodResult('file.pull', { ...ticket, name: 'a', size: -1, chunkSize: 1 }));
+    assert.ok(!isMethodResult('file.pull', { ...ticket, name: 'a', size: -1, chunkSize: 1024 * 1024 }));
   });
 
   it('reads file.offered as a file event, and a damaged one as malformed', () => {

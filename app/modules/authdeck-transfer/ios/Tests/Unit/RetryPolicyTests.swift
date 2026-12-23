@@ -125,4 +125,42 @@ final class RetryPolicyTests: XCTestCase {
     XCTAssertTrue(networkFailure(URLError(.timedOut)).isConnectivity)
     XCTAssertFalse(networkFailure(URLError(.networkConnectionLost)).isConnectivity)
   }
+
+  func testOversized2xxReplyFailsWithoutRetrying() {
+    XCTAssertEqual(action(for: AgentRefusal(status: 200, code: replyTooLarge, body: [:])), .fail(.internal))
+  }
+
+  func testDoneChunksAndRefusalChunkIndicesIgnoreBooleansAndFractions() {
+    let status: [String: Any] = [
+      "chunks": [
+        ["index": 0, "sha256": "aa"],
+        ["index": true, "sha256": "bb"],
+        ["index": 1.5, "sha256": "cc"],
+        ["index": 2, "sha256": "dd"],
+      ],
+    ]
+    XCTAssertEqual(doneChunks(inStatus: status), [0: "aa", 2: "dd"])
+
+    let refusal = AgentRefusal(status: 409, code: "chunks_missing", body: ["chunks": [0, true, 1.5, 3, "x"]])
+    XCTAssertEqual(refusal.chunkIndices, [0, 3])
+  }
+
+  func testRequestWithMalformedHostThrowsBadInputInsteadOfCrashing() throws {
+    let endpoint = AgentEndpoint(host: "bad host", port: 47789, pin: try XCTUnwrap(SpkiPin(hex: String(repeating: "ab", count: 32))),
+                                 transferId: String(repeating: "a", count: 32), connections: 1)
+    let agent = AgentSession(endpoint: endpoint, control: JobControl(token: "ft1_x") {}, policy: RetryPolicy(), isNetworkAvailable: { true })
+    defer { agent.close() }
+    XCTAssertThrowsError(try agent.request("", method: "GET", token: "ft1_x")) {
+      XCTAssertEqual(($0 as? TransferFailure)?.code, .badInput)
+    }
+  }
+
+  func testPerformAfterCancelAllRejectsImmediately() throws {
+    let agent = try session()
+    defer { agent.close() }
+    agent.cancelAll()
+    let started = Date()
+    XCTAssertThrowsError(try agent.perform(try agent.request("", method: "GET", token: "ft1_x")))
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+  }
 }

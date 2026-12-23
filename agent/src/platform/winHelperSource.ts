@@ -237,7 +237,9 @@ public static class AuthDeckNative {
 
   /** The first app window below the deck's window that another process owns; null when none. */
   public static string WindowBelow(string window, uint deckPid) {
-    IntPtr next = GetWindow(ParseWindow(window), GW_HWNDNEXT);
+    IntPtr start = ParseWindow(window);
+    if (start == IntPtr.Zero) return null;
+    IntPtr next = GetWindow(start, GW_HWNDNEXT);
     for (int walked = 0; next != IntPtr.Zero && walked < MAX_WINDOWS_WALKED; walked++, next = GetWindow(next, GW_HWNDNEXT)) {
       if (!IsAppWindow(next)) continue;
       uint pid;

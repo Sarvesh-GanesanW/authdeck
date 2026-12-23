@@ -9,6 +9,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type {
+  AgentEndpoint,
   AuthdeckTransferNative,
   DoneEvent,
   FailedEvent,
@@ -50,6 +51,10 @@ export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
 export const AUTO_SAVE_MAX_WINDOW_BYTES = 8 * GIB;
 export const AUTO_SAVE_WINDOW_MS = 10 * 60 * 1000;
+/** Maximum pending incoming offers kept in the Incoming sheet at once. */
+export const MAX_INCOMING_OFFERS = 64;
+/** Maximum time to wait for native to unwind a cancelled transfer before retrying `forget()`. */
+export const FORGET_SETTLE_TIMEOUT_MS = 5_000;
 
 /** The link calls the controller makes; the app passes the active computer's session. */
 export interface FileLink {
@@ -193,12 +198,29 @@ function patched(row: TransferRow, patch: Partial<TransferRow>): TransferRow {
 /** The computer answered that a transfer or offer no longer exists there. */
 const isGone = (err: unknown): boolean => (err as LinkFailure | null)?.code === 'not_found';
 
+/** The link dropped or timed out before the computer answered, so the offer may arrive again on reconnect. */
+const isTransientLinkError = (err: unknown): boolean => {
+  const code = (err as LinkFailure | null)?.code;
+  return code === 'offline' || code === 'timeout';
+};
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 /** The native module rejected with this TransferError code. */
 const nativeCode = (err: unknown): string | undefined => (err as { code?: unknown } | null)?.code as string | undefined;
+
+/** Native rejected `forget()` because the cancelled transfer is still unwinding on its worker thread. */
+const isStillStopping = (err: unknown): boolean => {
+  const code = nativeCode(err);
+  return code === 'not_allowed' || code === 'bad_input';
+};
+
+interface TerminalWaiter {
+  untilSettled(timeoutMs: number): Promise<void>;
+  dispose(): void;
+}
 
 const isOpenDownload = (row: TransferRow): boolean => row.direction === 'download' && !isFinished(row);
 
@@ -267,6 +289,17 @@ export class TransferController {
   private autoSaved: { agentId: string; at: number; size: number }[] = [];
   /** Bumped each time a computer is forgotten, so a pull or offer under way for it stops. */
   private readonly forgets = new Map<string, number>();
+  /** Transfers whose `native.startUpload`/`startDownload` call is currently in flight (slot held by `opening`). */
+  private readonly startingNative = new Set<string>();
+  /** Transfers cancelled locally because the computer answered `not_found`, so async `onCancelled` keeps `'failed'`. */
+  private readonly goneCancelled = new Set<string>();
+  /** Transfers whose cancel was initiated locally (app Cancel, forgetComputer, isGone) so `onCancelled` doesn't send `file.cancel`. */
+  private readonly locallyCancelled = new Set<string>();
+  /** Waiters notified when native emits `onDone`, `onFailed`, or `onCancelled` for a transfer. */
+  private readonly terminalWaiters = new Map<string, Set<() => void>>();
+  /** Serialized write queue for `storage.save`, coalescing concurrent updates to the latest `this.saved`. */
+  private persistChain: Promise<void> = Promise.resolve();
+  private persistQueued: Promise<void> | null = null;
 
   constructor(private readonly deps: TransferDeps) {}
 
@@ -278,10 +311,25 @@ export class TransferController {
 
   private async load(): Promise<void> {
     this.listen();
-    this.saved = { ...EMPTY_SAVED, ...(await this.deps.storage.load()) };
+    const fromDisk = { ...EMPTY_SAVED, ...(await this.deps.storage.load()) };
+    this.saved = {
+      owners: { ...fromDisk.owners, ...this.saved.owners },
+      pausedByPerson: [...new Set([...fromDisk.pausedByPerson, ...this.saved.pausedByPerson])],
+      autoSave: [...new Set([...fromDisk.autoSave, ...this.saved.autoSave])],
+      cancels: [
+        ...fromDisk.cancels,
+        ...this.saved.cancels.filter((c) => !fromDisk.cancels.some((d) => d.agentId === c.agentId && d.transferId === c.transferId)),
+      ],
+    };
     this.update({ autoSave: this.saved.autoSave });
     const records = await this.deps.native.listTransfers();
-    this.update({ rows: records.sort((a, b) => b.updatedAt - a.updatedAt).map((record) => this.rowFrom(record)) });
+    const existing = this.view().rows;
+    const existingIds = new Set(existing.map((row) => row.transferId));
+    const loaded = records
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .filter((record) => !existingIds.has(record.transferId))
+      .map((record) => this.rowFrom(record));
+    this.update({ rows: [...existing, ...loaded] });
     await this.takeShared();
     await this.computerChanged();
   }
@@ -291,6 +339,10 @@ export class TransferController {
     this.unsubscribers = [];
     this.systemRetryTimers.forEach((timer) => clearTimeout(timer));
     this.systemRetryTimers.clear();
+    for (const waiters of this.terminalWaiters.values()) waiters.forEach((resolve) => resolve());
+    this.terminalWaiters.clear();
+    this.goneCancelled.clear();
+    this.locallyCancelled.clear();
     this.starting = null;
   }
 
@@ -353,21 +405,34 @@ export class TransferController {
         return;
       }
       const name = cleanFileName(reply.name);
-      await this.deps.native.startUpload({
-        host: computer.host,
-        port: reply.port,
-        spkiSha256: reply.spkiSha256,
-        transferId: reply.transferId,
-        token: reply.token,
-        chunkSize: reply.chunkSize,
-        connections: TRANSFER_CONNECTIONS,
-        sourceUri: file.uri,
-        name,
-        size: reply.size,
-      });
-      if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId)) return;
+      // Record owner and row before starting native so fast native events are never dropped.
       this.own(reply.transferId, { agentId: computer.agentId, sourceUri: file.uri });
       this.putRow({ transferId: reply.transferId, agentId: computer.agentId, direction: 'upload', name, size: reply.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+      this.startingNative.add(reply.transferId);
+      try {
+        await this.deps.native.startUpload({
+          host: computer.host,
+          port: reply.port,
+          spkiSha256: reply.spkiSha256,
+          transferId: reply.transferId,
+          token: reply.token,
+          chunkSize: reply.chunkSize,
+          connections: TRANSFER_CONNECTIONS,
+          sourceUri: file.uri,
+          name,
+          size: reply.size,
+        });
+      } catch (err) {
+        await this.dropLocalTransfer(reply.transferId);
+        if (this.forgetsOf(computer.agentId) === forgetsBefore) {
+          await this.cancelOpened(reply.transferId);
+          throw err;
+        }
+        return;
+      } finally {
+        this.startingNative.delete(reply.transferId);
+      }
+      if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId)) return;
     } catch (err) {
       this.deps.say({ tone: 'fail', title: `Couldn't send ${file.name}`, detail: errorText(err) });
     } finally {
@@ -418,7 +483,14 @@ export class TransferController {
   }
 
   dismissShared(): void {
+    const uris = this.view().shared.map((item) => item.uri);
     this.update({ shared: [] });
+    if (uris.length === 0) return;
+    try {
+      void this.deps.native.dismissShared?.(uris)?.catch(() => undefined);
+    } catch {
+      // Best-effort cleanup of staged shared-inbox files.
+    }
   }
 
   private addShared(items: SharedItem[]): void {
@@ -434,14 +506,17 @@ export class TransferController {
    * auto-save on it is queued without asking, unless it is too big for that (AUTO_SAVE_MAX_*).
    */
   async offered(offer: { offerId: string; name: string; size: number }): Promise<void> {
+    await this.start();
     const computer = this.deps.computer();
     if (!computer || this.offers.has(offer.offerId)) return;
-    this.offers.add(offer.offerId);
     const incoming: IncomingOffer = { offerId: offer.offerId, name: cleanFileName(offer.name), size: offer.size, agentId: computer.agentId, computerName: computer.name };
     if (!this.autoSaveTakes(incoming)) {
+      if (this.view().incoming.length >= MAX_INCOMING_OFFERS) return;
+      this.offers.add(offer.offerId);
       this.update({ incoming: [...this.view().incoming, incoming] });
       return;
     }
+    this.offers.add(offer.offerId);
     this.autoSaved.push({ agentId: incoming.agentId, at: this.now(), size: incoming.size });
     this.markQueued(incoming.offerId);
     this.update({ queued: [...this.view().queued, incoming] });
@@ -542,7 +617,9 @@ export class TransferController {
    * pulls and offers under way. Paused, waiting and failed transfers leave their slot free.
    */
   private runningTransfers(): number {
-    const moving = this.view().rows.filter((row) => row.state === 'running' || this.resuming.has(row.transferId));
+    const moving = this.view().rows.filter(
+      (row) => !this.startingNative.has(row.transferId) && (row.state === 'running' || this.resuming.has(row.transferId)),
+    );
     return this.opening + moving.length;
   }
 
@@ -568,6 +645,7 @@ export class TransferController {
     try {
       ticket = await this.deps.link.request('file.pull', { offerId: offer.offerId });
     } catch (err) {
+      if (isTransientLinkError(err)) this.offers.delete(offer.offerId);
       this.deps.say({ tone: 'fail', title: `Couldn't save ${offer.name}`, detail: isGone(err) ? goneWords('download', offer.computerName).message : errorText(err) });
       return;
     }
@@ -576,6 +654,10 @@ export class TransferController {
       await this.refuseSwappedPull(offer, ticket);
       return;
     }
+    // Record owner and row before starting native so fast native events are never dropped.
+    this.own(ticket.transferId, { agentId: computer.agentId });
+    this.putRow({ transferId: ticket.transferId, agentId: computer.agentId, direction: 'download', name: offer.name, size: offer.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+    this.startingNative.add(ticket.transferId);
     try {
       await this.deps.native.startDownload({
         host: computer.host,
@@ -589,12 +671,13 @@ export class TransferController {
         size: offer.size,
       });
     } catch (err) {
-      await this.downloadDidNotStart(offer, ticket, err);
+      await this.dropLocalTransfer(ticket.transferId);
+      if (this.forgetsOf(computer.agentId) === forgetsBefore) await this.downloadDidNotStart(offer, ticket, err);
       return;
+    } finally {
+      this.startingNative.delete(ticket.transferId);
     }
     if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, ticket.transferId)) return;
-    this.own(ticket.transferId, { agentId: computer.agentId });
-    this.putRow({ transferId: ticket.transferId, agentId: computer.agentId, direction: 'download', name: offer.name, size: offer.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
   }
 
   /**
@@ -664,10 +747,22 @@ export class TransferController {
   async cancel(transferId: string): Promise<void> {
     const row = this.row(transferId);
     this.unqueueResume(transferId);
-    await this.deps.native.cancel(transferId);
+    this.clearSystemRetryTimer(transferId);
+    this.locallyCancelled.add(transferId);
+    try {
+      await this.deps.native.cancel(transferId);
+    } catch (err) {
+      this.locallyCancelled.delete(transferId);
+      throw err;
+    }
     if (!row?.agentId) return;
+    await this.cancelOnComputer(row.agentId, transferId);
+  }
+
+  /** Tells the computer to drop a cancelled transfer now, or remembers to tell it on reconnect. */
+  private async cancelOnComputer(agentId: string, transferId: string): Promise<void> {
     const computer = this.deps.computer();
-    if (computer?.agentId === row.agentId) {
+    if (computer?.agentId === agentId) {
       try {
         await this.deps.link.request('file.cancel', { transferId });
         return;
@@ -675,7 +770,8 @@ export class TransferController {
         if (isGone(err)) return;
       }
     }
-    await this.persist({ ...this.saved, cancels: [...this.saved.cancels, { agentId: row.agentId, transferId }] });
+    if (this.saved.cancels.some((c) => c.agentId === agentId && c.transferId === transferId)) return;
+    await this.persist({ ...this.saved, cancels: [...this.saved.cancels, { agentId, transferId }] });
   }
 
   /** Try again on a failed transfer: resume where it stopped, or send an upload afresh if the computer forgot it. */
@@ -701,10 +797,11 @@ export class TransferController {
   /** Drops a finished, failed or cancelled transfer from the list. */
   async remove(transferId: string): Promise<void> {
     this.unqueueResume(transferId);
-    await this.deps.native.forget(transferId);
-    const { [transferId]: _dropped, ...owners } = this.saved.owners;
-    await this.persist({ ...this.saved, owners, pausedByPerson: this.saved.pausedByPerson.filter((id) => id !== transferId) });
-    this.update({ rows: this.view().rows.filter((row) => row.transferId !== transferId) });
+    this.clearSystemRetryTimer(transferId);
+    await this.forgetSettled(transferId);
+    this.goneCancelled.delete(transferId);
+    this.locallyCancelled.delete(transferId);
+    await this.dropLocalTransfer(transferId);
   }
 
   async clearFinished(): Promise<void> {
@@ -721,10 +818,13 @@ export class TransferController {
     this.forgets.set(agentId, this.forgetsOf(agentId) + 1);
     const notStopped: string[] = [];
     for (const row of this.view().rows.filter((r) => r.agentId === agentId)) {
+      if (this.startingNative.has(row.transferId)) continue;
+      this.clearSystemRetryTimer(row.transferId);
+      this.locallyCancelled.add(row.transferId);
       try {
-        if (!isFinished(row)) await this.deps.native.cancel(row.transferId);
-        await this.deps.native.forget(row.transferId);
+        await this.cancelAndForget(row.transferId, !isFinished(row));
       } catch {
+        this.locallyCancelled.delete(row.transferId);
         notStopped.push(row.transferId);
       }
     }
@@ -738,6 +838,7 @@ export class TransferController {
   /** Drops what the phone keeps for a forgotten computer, except the rows native would not stop. */
   private async dropComputer(agentId: string, keep: readonly string[]): Promise<void> {
     const dropped = new Set(this.view().rows.filter((r) => r.agentId === agentId && !keep.includes(r.transferId)).map((r) => r.transferId));
+    for (const transferId of dropped) this.goneCancelled.delete(transferId);
     const owners = Object.fromEntries(Object.entries(this.saved.owners).filter(([transferId]) => !dropped.has(transferId)));
     await this.persist({
       owners,
@@ -749,7 +850,12 @@ export class TransferController {
     this.resumeQueue = this.resumeQueue.filter((entry) => !dropped.has(entry.transferId));
     const { rows, incoming, queued, queuedSends } = this.view();
     for (const batch of this.sendBatches.filter((b) => b.computer.agentId === agentId)) this.sendBatches.splice(this.sendBatches.indexOf(batch), 1);
-    [...queued, ...incoming].filter((o) => o.agentId === agentId).forEach((o) => this.queuedAt.delete(o.offerId));
+    [...queued, ...incoming]
+      .filter((o) => o.agentId === agentId)
+      .forEach((o) => {
+        this.queuedAt.delete(o.offerId);
+        this.offers.delete(o.offerId);
+      });
     queuedSends.filter((q) => q.agentId === agentId).forEach((q) => this.queuedAt.delete(q.sendId));
     this.update({
       rows: rows.filter((row) => !dropped.has(row.transferId)),
@@ -768,7 +874,7 @@ export class TransferController {
       native.addListener('onProgress', (e: ProgressEvent) => this.progressed(e)),
       native.addListener('onDone', (e: DoneEvent) => this.slotFreed(() => this.finished(e))),
       native.addListener('onFailed', (e: FailedEvent) => this.slotFreed(() => this.failed(e.transferId, e.code))),
-      native.addListener('onCancelled', (e: TransferIdEvent) => this.slotFreed(() => this.patchRow(e.transferId, { state: 'cancelled', bytesPerSecond: 0 }))),
+      native.addListener('onCancelled', (e: TransferIdEvent) => this.slotFreed(() => this.cancelled(e.transferId))),
       native.addListener('onPaused', (e: PausedEvent) => this.slotFreed(() => this.paused(e))),
       native.addListener('onNeedsToken', (e: TransferIdEvent) => void this.needsToken(e.transferId)),
       native.addListener('onShared', (e: { items: SharedItem[] }) => this.addShared(e.items)),
@@ -776,15 +882,47 @@ export class TransferController {
     this.unsubscribers.push(...subs.map((sub) => () => sub.remove()));
   }
 
-  /** A transfer ended or stopped: record it, then a queued download may take its slot. */
+  /** Ignore late worker-thread progress events once a transfer is no longer running. */
   private progressed(e: ProgressEvent): void {
+    const row = this.row(e.transferId);
+    if (!row || row.state !== 'running') return;
     this.systemRetries.delete(e.transferId);
-    this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond, state: 'running' });
+    this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond });
   }
 
   private paused(e: PausedEvent): void {
+    if (!this.row(e.transferId)) return;
     this.patchRow(e.transferId, { state: 'paused', bytesPerSecond: 0, pauseReason: e.reason });
-    if (e.reason !== 'person') this.retryAfterSystemPause(e.transferId);
+    if (e.reason === 'person') {
+      this.clearSystemRetryTimer(e.transferId);
+      // A pause tapped on the Android notification arrives here without pause() having run.
+      if (!this.saved.pausedByPerson.includes(e.transferId)) {
+        void this.persist({ ...this.saved, pausedByPerson: [...this.saved.pausedByPerson, e.transferId] }).catch(() => undefined);
+      }
+      return;
+    }
+    this.retryAfterSystemPause(e.transferId);
+  }
+
+  private cancelled(transferId: string): void {
+    const wasGone = this.goneCancelled.delete(transferId);
+    const wasLocal = this.locallyCancelled.delete(transferId);
+    this.unqueueResume(transferId);
+    this.clearSystemRetryTimer(transferId);
+    if (!wasGone) this.patchRow(transferId, { state: 'cancelled', bytesPerSecond: 0 });
+    const agentId = this.row(transferId)?.agentId ?? this.saved.owners[transferId]?.agentId ?? null;
+    // A stop tapped on the Android notification cancels native directly; tell the computer too.
+    if (!wasLocal && !wasGone && agentId) {
+      void this.cancelOnComputer(agentId, transferId).catch(() => undefined);
+    }
+    this.notifyTerminal(transferId);
+  }
+
+  private clearSystemRetryTimer(transferId: string): void {
+    const timer = this.systemRetryTimers.get(transferId);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.systemRetryTimers.delete(transferId);
   }
 
   /** Resumes a transfer the system paused after the next wait in SYSTEM_PAUSE_RETRY_MS; none once they run out. */
@@ -819,15 +957,24 @@ export class TransferController {
   }
 
   private finished(e: DoneEvent): void {
+    this.clearSystemRetryTimer(e.transferId);
+    this.goneCancelled.delete(e.transferId);
+    this.locallyCancelled.delete(e.transferId);
     this.patchRow(e.transferId, { state: 'done', bytesDone: e.size, size: e.size, bytesPerSecond: 0, savedUri: e.savedUri, savedName: e.savedName });
+    this.notifyTerminal(e.transferId);
   }
 
   private failed(transferId: string, code: TransferErrorCode): void {
+    this.clearSystemRetryTimer(transferId);
+    this.goneCancelled.delete(transferId);
+    this.locallyCancelled.delete(transferId);
     const row = this.row(transferId);
-    if (!row) return;
-    const failure = this.failureFor(code, row);
-    this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure });
-    if (isNoRoomHere(code, row)) this.deps.say({ tone: 'fail', ...noRoomOnPhone(row.name, this.roomNeeded(row)) });
+    if (row) {
+      const failure = this.failureFor(code, row);
+      this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure });
+      if (isNoRoomHere(code, row)) this.deps.say({ tone: 'fail', ...noRoomOnPhone(row.name, this.roomNeeded(row)) });
+    }
+    this.notifyTerminal(transferId);
   }
 
   private failureFor(code: TransferErrorCode, row: TransferRow): FailureWords {
@@ -857,16 +1004,23 @@ export class TransferController {
    */
   private async refreshAndResume(transferId: string, how: ResumeHow): Promise<'ok' | 'gone' | 'later'> {
     if (this.resuming.has(transferId)) return 'later';
+    const computer = this.deps.computer();
+    if (!computer) return 'later';
     this.resuming.add(transferId);
     try {
       const ticket: FileTicket = await this.deps.link.request('file.token', { transferId });
-      if (how === 'provide') await this.deps.native.provideToken(transferId, ticket.token);
-      else await this.deps.native.resume(transferId, ticket.token);
+      const endpoint: AgentEndpoint = { host: computer.host, port: ticket.port, spkiSha256: ticket.spkiSha256 };
+      if (how === 'provide') await this.deps.native.provideToken(transferId, ticket.token, endpoint);
+      else await this.deps.native.resume(transferId, ticket.token, endpoint);
+      this.goneCancelled.delete(transferId);
+      this.locallyCancelled.delete(transferId);
       // Running from here, so the slot stays taken until native says otherwise.
       this.patchRow(transferId, { state: 'running', failure: undefined });
       return 'ok';
     } catch (err) {
       if (isGone(err)) {
+        this.goneCancelled.add(transferId);
+        this.locallyCancelled.add(transferId);
         await this.deps.native.cancel(transferId).catch(() => undefined);
         const row = this.row(transferId);
         if (row) this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure: goneWords(row.direction, this.nameFor(row)) });
@@ -939,14 +1093,108 @@ export class TransferController {
   }
 
   private own(transferId: string, owner: SavedTransfers['owners'][string]): void {
-    void this.persist({ ...this.saved, owners: { ...this.saved.owners, [transferId]: owner } });
+    void this.persist({ ...this.saved, owners: { ...this.saved.owners, [transferId]: owner } }).catch(() => undefined);
+  }
+
+  /** Removes a transfer's local row and saved ownership/pause entries. */
+  private async dropLocalTransfer(transferId: string): Promise<void> {
+    const { [transferId]: _dropped, ...owners } = this.saved.owners;
+    const hadSaved = transferId in this.saved.owners || this.saved.pausedByPerson.includes(transferId);
+    if (hadSaved) {
+      await this.persist({ ...this.saved, owners, pausedByPerson: this.saved.pausedByPerson.filter((id) => id !== transferId) });
+    }
+    this.update({ rows: this.view().rows.filter((row) => row.transferId !== transferId) });
+  }
+
+  private notifyTerminal(transferId: string): void {
+    const waiters = this.terminalWaiters.get(transferId);
+    if (!waiters) return;
+    this.terminalWaiters.delete(transferId);
+    waiters.forEach((resolve) => resolve());
+  }
+
+  private waitForTerminal(transferId: string): TerminalWaiter {
+    let settled = false;
+    let wake: (() => void) | null = null;
+    const onTerminal = () => {
+      settled = true;
+      wake?.();
+      wake = null;
+    };
+    const set = this.terminalWaiters.get(transferId) ?? new Set();
+    set.add(onTerminal);
+    this.terminalWaiters.set(transferId, set);
+    return {
+      untilSettled(timeoutMs: number): Promise<void> {
+        if (settled) return Promise.resolve();
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            wake = null;
+            resolve();
+          }, timeoutMs);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      },
+      dispose: () => {
+        wake?.();
+        wake = null;
+        const current = this.terminalWaiters.get(transferId);
+        if (!current) return;
+        current.delete(onTerminal);
+        if (current.size === 0) this.terminalWaiters.delete(transferId);
+      },
+    };
+  }
+
+  /** Forgets a transfer in native, waiting for its terminal event once if native is still unwinding. */
+  private async forgetSettled(transferId: string, waiter?: TerminalWaiter): Promise<void> {
+    const ownWaiter = waiter ? null : this.waitForTerminal(transferId);
+    const active = waiter ?? ownWaiter!;
+    try {
+      await this.deps.native.forget(transferId);
+    } catch (err) {
+      if (!isStillStopping(err)) throw err;
+      await active.untilSettled(FORGET_SETTLE_TIMEOUT_MS);
+      await this.deps.native.forget(transferId);
+    } finally {
+      ownWaiter?.dispose();
+    }
+  }
+
+  /** Stops (if needed) and forgets a transfer in native, waiting for async cancellation unwind if needed. */
+  private async cancelAndForget(transferId: string, cancelFirst: boolean): Promise<void> {
+    if (!cancelFirst) {
+      await this.forgetSettled(transferId);
+      return;
+    }
+    const waiter = this.waitForTerminal(transferId);
+    try {
+      try {
+        await this.deps.native.cancel(transferId);
+      } catch (err) {
+        // On iOS, cancel() rejects with `not_allowed` if the transfer just reached `done`; forget() will still succeed.
+        if (nativeCode(err) !== 'not_allowed') throw err;
+      }
+      await this.forgetSettled(transferId, waiter);
+    } finally {
+      waiter.dispose();
+    }
   }
 
   /** The computer was forgotten while a transfer to it started: stop that transfer on the phone. */
   private async stoppedAsForgotten(agentId: string, forgetsBefore: number, transferId: string): Promise<boolean> {
     if (this.forgetsOf(agentId) === forgetsBefore) return false;
-    await this.deps.native.cancel(transferId);
-    await this.deps.native.forget(transferId);
+    this.locallyCancelled.add(transferId);
+    try {
+      await this.cancelAndForget(transferId, true);
+      await this.dropLocalTransfer(transferId);
+    } catch {
+      this.locallyCancelled.delete(transferId);
+      this.deps.say({ tone: 'fail', title: "Couldn't stop a transfer", detail: 'Cancel it in Transfers.' });
+    }
     return true;
   }
 
@@ -958,9 +1206,17 @@ export class TransferController {
     return this.deps.now?.() ?? Date.now();
   }
 
-  private async persist(next: SavedTransfers): Promise<void> {
+  /** Serializes storage writes and coalesces concurrent updates to always commit the latest state. */
+  private persist(next: SavedTransfers): Promise<void> {
     this.saved = next;
-    await this.deps.storage.save(next);
+    if (this.persistQueued) return this.persistQueued;
+    const run = this.persistChain.then(async () => {
+      this.persistQueued = null;
+      await this.deps.storage.save(this.saved);
+    });
+    this.persistQueued = run;
+    this.persistChain = run.catch(() => undefined);
+    return run;
   }
 
   /** The active computer when it is connected (and, given an id, is that one); else says why not. */

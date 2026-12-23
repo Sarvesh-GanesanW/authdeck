@@ -38,4 +38,24 @@ final class ChunkLayoutTests: XCTestCase {
     XCTAssertEqual(layout.pending(excluding: [0, 3]), [1, 2, 4])
     XCTAssertEqual(layout.bytes(in: [0, 4]), 32)
   }
+
+  func testOutOfRangeAndDuplicateIndicesDoNotOverflowOrDoubleCount() {
+    let layout = ChunkLayout(size: Int64(40 * mib), chunkSize: 16 * mib)
+    XCTAssertEqual(layout.count, 3)
+    XCTAssertEqual(layout.offset(of: -1), 0)
+    XCTAssertEqual(layout.offset(of: Int.min), 0)
+    XCTAssertEqual(layout.offset(of: 3), 0)
+    XCTAssertEqual(layout.offset(of: Int.max), 0)
+    XCTAssertEqual(layout.length(of: -5), 0)
+    XCTAssertEqual(layout.length(of: 999_999_999_999), 0)
+    XCTAssertEqual(layout.bytes(in: [-1, 0, 0, 2, 2, 3, Int.max, Int.min]), Int64(24 * mib))
+  }
+
+  func testOneTiBLayoutComputesWithoutOverflow() {
+    let oneTiB: Int64 = 1 << 40
+    let layout = ChunkLayout(size: oneTiB, chunkSize: 16 * mib)
+    XCTAssertEqual(layout.count, 65_536)
+    XCTAssertEqual(layout.offset(of: 65_535), oneTiB - Int64(16 * mib))
+    XCTAssertEqual(layout.length(of: 65_535), 16 * mib)
+  }
 }

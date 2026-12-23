@@ -58,7 +58,7 @@ public final class AuthdeckTransferModule: Module {
     }
 
     OnDestroy {
-      Engine.manager?.setEmitter { _, _ in }
+      Engine.manager?.clearEmitter(for: ObjectIdentifier(self))
       CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque())
     }
 
@@ -89,16 +89,16 @@ public final class AuthdeckTransferModule: Module {
       self.settle(promise) { try $0.startDownload(start.request) }
     }
 
-    AsyncFunction("provideToken") { (transferId: String, token: String, promise: Promise) in
-      self.settle(promise) { try $0.provideToken(try validTransferId(transferId), token: token) }
+    AsyncFunction("provideToken") { (transferId: String, token: String, endpoint: [String: Any]?, promise: Promise) in
+      self.settle(promise) { try $0.provideToken(try validTransferId(transferId), token: token, endpoint: endpoint) }
     }
 
     AsyncFunction("pause") { (transferId: String, promise: Promise) in
       self.settle(promise) { try $0.pause(try validTransferId(transferId)) }
     }
 
-    AsyncFunction("resume") { (transferId: String, token: String?, promise: Promise) in
-      self.settle(promise) { try $0.resume(try validTransferId(transferId), token: token) }
+    AsyncFunction("resume") { (transferId: String, token: String?, endpoint: [String: Any]?, promise: Promise) in
+      self.settle(promise) { try $0.resume(try validTransferId(transferId), token: token, endpoint: endpoint) }
     }
 
     AsyncFunction("cancel") { (transferId: String, promise: Promise) in
@@ -120,11 +120,15 @@ public final class AuthdeckTransferModule: Module {
         promise.reject(TransferErrorCode.internal.rawValue, "Reading the files shared to AuthDeck failed (\((error as NSError).code)).")
       }
     }
+
+    AsyncFunction("dismissShared") { (uris: [String], promise: Promise) in
+      self.settle(promise) { $0.dismissShared(uris) }
+    }
   }
 
   /// Routes the engine's events to this module instance (weakly: a JS reload replaces it).
   private func attachEmitter() {
-    Engine.manager?.setEmitter { [weak self] event, body in self?.sendEvent(event.rawValue, body) }
+    Engine.manager?.setEmitter(owner: ObjectIdentifier(self)) { [weak self] event, body in self?.sendEvent(event.rawValue, body) }
   }
 
   /// Runs one call against the engine and settles its promise: a value, or the contract's code.

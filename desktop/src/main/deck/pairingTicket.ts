@@ -6,6 +6,9 @@ import { DeckError } from './errors.ts';
 export const DECK_AGENT_HOST = '127.0.0.1';
 /** How long a ticket's pairing (and an unused arming) lasts; the deck pairs in well under a second. */
 export const DECK_TICKET_MS = 60_000;
+/** Short retry delay and retry cap if closing the pairing window throws transiently. */
+const CLOSE_RETRY_MS = 1_000;
+const MAX_CLOSE_RETRIES = 10;
 
 /** The part of the running agent pairing needs. */
 export interface TicketAgent {
@@ -86,6 +89,7 @@ export class DeckPairingTickets {
     }
     this.done();
     const window = agent.openPairing();
+    this.cancelTimer?.();
     this.openedSecret = window.pairSecret;
     this.cancelTimer = this.setTimer(() => this.done(), DECK_TICKET_MS);
     return {
@@ -104,12 +108,30 @@ export class DeckPairingTickets {
 
   /** The deck paired or gave up, or the ticket ran out: closes the window it opened, if still open. */
   done(): void {
+    this.closeOpened(MAX_CLOSE_RETRIES);
+  }
+
+  private closeOpened(retriesRemaining: number): void {
     this.cancelTimer?.();
     this.cancelTimer = null;
     const secret = this.openedSecret;
-    this.openedSecret = null;
+    if (secret === null) return;
     const agent = this.deps.agent();
-    if (secret === null || !agent) return;
-    if (agent.pairingWindow()?.pairSecret === secret) agent.closePairing();
+    if (!agent) {
+      this.openedSecret = null;
+      return;
+    }
+    try {
+      if (agent.pairingWindow()?.pairSecret === secret) agent.closePairing();
+      this.openedSecret = null;
+    } catch {
+      // Closing failed transiently: preserve `openedSecret` and retry shortly instead of crashing
+      // the timer callback or leaving the 10-minute pairing window open.
+      if (retriesRemaining > 0) {
+        this.cancelTimer = this.setTimer(() => this.closeOpened(retriesRemaining - 1), CLOSE_RETRY_MS);
+      } else {
+        this.openedSecret = null;
+      }
+    }
   }
 }

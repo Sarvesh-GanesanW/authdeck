@@ -144,6 +144,8 @@ export interface DeckFileStore {
 }
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
+/** Windows reserves these device names in any case, with or without an extension. */
+const WINDOWS_RESERVED_SEGMENT = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i;
 export const MAX_DECK_PATH_DEPTH = 4;
 /** One write's limit: a vault log may reach its quota, but never in one write. */
 export const MAX_DECK_WRITE_BYTES = 8 * 1024 * 1024;
@@ -156,6 +158,9 @@ export function deckFilePathProblem(path: unknown, { allowRoot = false }: { allo
   if (segments.length > MAX_DECK_PATH_DEPTH) return 'The path is too deep.';
   // SAFE_SEGMENT can't start with a dot, so '.' and '..' never pass.
   if (!segments.every((segment) => SAFE_SEGMENT.test(segment))) return 'The path has a part that is empty, starts with a dot or has other characters.';
+  if (segments.some((segment) => segment.endsWith('.') || WINDOWS_RESERVED_SEGMENT.test(segment))) {
+    return 'The path has a part that ends with a dot or uses a reserved name.';
+  }
   return null;
 }
 

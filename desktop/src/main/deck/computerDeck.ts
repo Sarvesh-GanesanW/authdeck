@@ -8,7 +8,7 @@ import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
-import { agentForUnpairing, checkAgentRunningForDeckPage, DeckPageResetGate, RESET_DECK_CONFIRMATION, resetDeck, resetFromDeckPage, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
+import { agentForUnpairing, checkAgentRunningForDeckPage, DeckResetCoordinator, RESET_DECK_CONFIRMATION, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
 import { clearDeckBrowserStorage } from './deckSession.ts';
 import { DeckLock, type TouchId } from './deckLock.ts';
 import { DeckRecordFile } from './deckRecord.ts';
@@ -19,10 +19,10 @@ import { type DeckMenuOpening, DeckPairingRequests, DeckUnpairedMark, PAIR_DECK_
 import { DECK_AGENT_HOST, DeckPairingTickets } from './pairingTicket.ts';
 import { notificationOptions } from '../notificationText.ts';
 import { DeckPrivateFiles } from './privateFiles.ts';
-import { secretProtection } from './protection.ts';
+import { cachedProtection, secretProtection } from './protection.ts';
 import type { Sealer } from './sealedFile.ts';
 import { DeckSecretStore } from './secretStore.ts';
-import { sharedWhileOpen } from './sharedAnswer.ts';
+import { visibleDialogParent } from './windowLifecycle.ts';
 
 /**
  * The deck's folder in AUTHDECK_HOME: secrets.bin (sealed: secrets and app lock), files/
@@ -62,7 +62,8 @@ async function confirmResetDialog(parent: BrowserWindow | null): Promise<boolean
     cancelId: RESET_DECK_CONFIRMATION.cancelButton,
     noLink: true,
   };
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  const visible = visibleDialogParent(parent);
+  const { response } = visible ? await dialog.showMessageBox(visible, options) : await dialog.showMessageBox(options);
   return response === RESET_DECK_CONFIRMATION.resetButton;
 }
 
@@ -76,7 +77,8 @@ async function confirmPairAgainDialog(parent: BrowserWindow | null): Promise<boo
     cancelId: PAIR_DECK_CONFIRMATION.cancelButton,
     noLink: true,
   };
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  const visible = visibleDialogParent(parent);
+  const { response } = visible ? await dialog.showMessageBox(visible, options) : await dialog.showMessageBox(options);
   return response === PAIR_DECK_CONFIRMATION.pairButton;
 }
 
@@ -117,18 +119,16 @@ export const safeStorageSealer: Sealer = {
 };
 
 function electronSystem(platform: DeckPlatform): DeckSystem {
-  let protection: Promise<DeckSecretProtection> | null = null;
   // Kept until clicked or closed, so a notification isn't collected while it is on screen.
   const live = new Set<Notification>();
   return {
     sealer: safeStorageSealer,
     clipboard: { readText: () => clipboard.readText(), writeText: (text) => clipboard.writeText(text), clear: () => clipboard.clear() },
-    protection: () => {
-      protection ??= safeStorage.isAsyncEncryptionAvailable().then((available) =>
+    protection: cachedProtection(() =>
+      safeStorage.isAsyncEncryptionAvailable().then((available) =>
         secretProtection({ platform, available, linuxBackend: platform === 'linux' ? safeStorage.getSelectedStorageBackend() : '' }),
-      );
-      return protection;
-    },
+      ),
+    ),
     touchId: {
       canPrompt: () => platform === 'macos' && systemPreferences.canPromptTouchID(),
       prompt: (reason) => systemPreferences.promptTouchID(reason),
@@ -164,9 +164,8 @@ export class ComputerDeck {
   private lock!: DeckLock;
   private readonly tickets: DeckPairingTickets;
   private readonly pairingRequests: DeckPairingRequests;
-  private readonly resetGate = new DeckPageResetGate();
-  /** Reset deck from the deck page; a second ask while the dialog is open joins it. */
-  private readonly askToReset: () => Promise<boolean>;
+  /** Shared mutex and IPC reset gate across both agent-window and deck-page resets. */
+  private readonly resetCoordinator = new DeckResetCoordinator();
   private readonly clipboard: ClipboardSecrets;
   private readonly system: DeckSystem;
 
@@ -188,9 +187,8 @@ export class ComputerDeck {
       tickets: this.tickets,
       unpaired: new DeckUnpairedMark(path.join(this.dir, UNPAIRED_MARK_NAME)),
       isPaired: () => this.isPaired(),
-      confirmPairAgain: () => system.confirmPairAgain(this.window.browserWindow),
+      confirmPairAgain: () => system.confirmPairAgain(visibleDialogParent(this.window.browserWindow) ?? null),
     });
-    this.askToReset = sharedWhileOpen(() => this.resetFromDeckPage());
     this.window = new DeckWindow({
       platform: options.platform,
       preload: path.join(options.outDir, 'deckPreload.cjs'),
@@ -202,6 +200,10 @@ export class ComputerDeck {
       isQuitting: options.isQuitting,
       onShownOrHidden: options.onShownOrHidden,
       notify: system.notify,
+      onClosed: () => {
+        this.tickets.disarm();
+        this.tickets.done();
+      },
     });
   }
 
@@ -215,7 +217,7 @@ export class ComputerDeck {
     const lock = new DeckLock({ file: record.lock, touchId: this.system.touchId, cost: SCRYPT_COST });
     this.record = record;
     this.lock = lock;
-    this.secrets = new DeckSecretStore({ file: record.secrets, protection: this.system.protection, isLocked: () => lock.isLocked() });
+    this.secrets = new DeckSecretStore({ file: record.secrets, protection: this.system.protection, isLocked: () => lock.isLocked(), lock });
     this.files = new DeckPrivateFiles(path.join(this.dir, 'files'));
   }
 
@@ -224,7 +226,7 @@ export class ComputerDeck {
    * the deck's storage and browser storage and unpairs it. Resolves false when they cancelled.
    */
   reset(parent: BrowserWindow | null): Promise<boolean> {
-    return resetDeck(this.resetSteps(parent, () => this.window.destroy()));
+    return this.resetCoordinator.fromAgentWindow(this.resetSteps(visibleDialogParent(parent) ?? null, () => this.window.destroy()));
   }
 
   /**
@@ -232,14 +234,13 @@ export class ComputerDeck {
    * which closes once confirmed, as from the row; the agent window then shows.
    */
   private resetFromDeckPage(): Promise<boolean> {
-    const steps = this.resetSteps(this.window.browserWindow, () => this.window.destroy());
-    return resetFromDeckPage(
+    const steps = this.resetSteps(visibleDialogParent(this.window.browserWindow) ?? null, () => this.window.destroy());
+    return this.resetCoordinator.fromDeckPage(
       {
         ...steps,
         checkCanUnpair: () => checkAgentRunningForDeckPage(this.options.agentHost.running),
       },
       { showAgentWindow: this.options.showAgentWindow },
-      this.resetGate,
     );
   }
 
@@ -248,9 +249,13 @@ export class ComputerDeck {
     return {
       confirm: () => this.system.confirmReset(parent),
       checkCanUnpair: () => void agentForUnpairing(agentHost.running),
-      closeWindow,
+      closeWindow: () => {
+        this.tickets.disarm();
+        this.tickets.done();
+        closeWindow();
+      },
       retireStorage: async () => {
-        await Promise.all([this.record.retire(), this.files.retire()]);
+        await Promise.all([this.record.retire(), this.files.retire(), this.clipboard.clearPending().catch(() => undefined)]);
       },
       deckDir: this.dir,
       clearBrowserStorage: () => this.system.clearBrowserStorage(),
@@ -282,7 +287,7 @@ export class ComputerDeck {
   registerIpc(ipcMain: Pick<IpcMain, 'handle'>): void {
     registerDeckIpc(ipcMain, {
       isFromDeck: (event) => this.window.isFromDeck(event),
-      resetGate: this.resetGate,
+      resetGate: this.resetCoordinator.gate,
       agent: {
         address: () => this.address(),
         pairingTicket: () => this.tickets.ticket(),
@@ -319,7 +324,7 @@ export class ComputerDeck {
         writeSecret: (text, clearAfterMs) => this.clipboard.writeSecret(text, clearAfterMs),
       },
       deck: {
-        askToReset: () => this.askToReset(),
+        askToReset: () => this.resetFromDeckPage(),
       },
     });
   }

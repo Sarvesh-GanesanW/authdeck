@@ -7,8 +7,48 @@ let sharedItemsNotification = "dev.authdeck.app.shared"
 
 private let inboxFolderName = "ShareInbox"
 private let manifestName = "manifest.json"
-/// A batch with no manifest this long is one the extension never finished: it is dropped.
-private let abandonedBatchAge: TimeInterval = 24 * 60 * 60
+/// A batch with no manifest (or an unreferenced staged batch) older than this is swept.
+let abandonedBatchAge: TimeInterval = 24 * 60 * 60
+
+/// Ensures `folder` exists and is excluded from iCloud/device backups.
+func prepareSharedDestination(_ folder: URL) throws {
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  var values = URLResourceValues()
+  values.isExcludedFromBackup = true
+  var mutableFolder = folder
+  try mutableFolder.setResourceValues(values)
+}
+
+/// Removes staged batches (or unreferenced files within them) in `folder` that are older than
+/// `maxAge` and not referenced by any path in `keepingPaths`.
+func sweepSharedFolder(in folder: URL, keepingPaths: Set<String>, olderThan maxAge: TimeInterval = abandonedBatchAge, now: Date = Date()) {
+  let fileManager = FileManager.default
+  guard fileManager.fileExists(atPath: folder.path) else { return }
+  let kept = Set(keepingPaths.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path })
+  let entries = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey],
+                                                      options: [.skipsHiddenFiles])) ?? []
+  for entry in entries {
+    let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey])
+    let timestamp = values?.contentModificationDate ?? values?.creationDate ?? now
+    guard now.timeIntervalSince(timestamp) > maxAge else { continue }
+    let resolvedEntry = entry.resolvingSymlinksInPath().standardizedFileURL
+    if values?.isDirectory == true {
+      let children = (try? fileManager.contentsOfDirectory(at: resolvedEntry, includingPropertiesForKeys: nil)) ?? []
+      var hasKeptChild = false
+      for child in children {
+        let resolvedChild = child.resolvingSymlinksInPath().standardizedFileURL
+        if kept.contains(resolvedChild.path) {
+          hasKeptChild = true
+        } else {
+          try? fileManager.removeItem(at: resolvedChild)
+        }
+      }
+      if !hasKeptChild { try? fileManager.removeItem(at: resolvedEntry) }
+    } else if !kept.contains(resolvedEntry.path) {
+      try? fileManager.removeItem(at: resolvedEntry)
+    }
+  }
+}
 
 /// `SharedItem` from index.ts.
 struct SharedItem: Equatable {
@@ -51,14 +91,16 @@ final class SharedInbox {
   /// Application Support/AuthDeckShared: where taken batches live until their uploads end.
   static func standardDestination() throws -> URL {
     let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    return support.appendingPathComponent("AuthDeckShared", isDirectory: true)
+    let folder = support.appendingPathComponent("AuthDeckShared", isDirectory: true)
+    try prepareSharedDestination(folder)
+    return folder
   }
 
   /// Every finished batch, oldest first, moved out of the inbox. Items whose file is missing or
   /// whose name would leave the batch folder are skipped.
   func take() throws -> [SharedItem] {
     guard let inbox, fileManager.fileExists(atPath: inbox.path) else { return [] }
-    try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+    try prepareSharedDestination(destination)
     let batches = try fileManager.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])
       .sorted { creationDate($0) < creationDate($1) }
     var items: [SharedItem] = []

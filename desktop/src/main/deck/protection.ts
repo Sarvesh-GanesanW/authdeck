@@ -26,3 +26,30 @@ export function secretProtection(facts: KeyStoreFacts): DeckSecretProtection {
       return 'none';
   }
 }
+
+/**
+ * Caches a working secret protection once known and coalesces concurrent checks. Rejections and
+ * `'none'` are never cached, so unlocking GNOME Keyring or KWallet after sign-in works without
+ * restarting AuthDeck Agent.
+ */
+export function cachedProtection(probe: () => Promise<DeckSecretProtection>): () => Promise<DeckSecretProtection> {
+  let pending: Promise<DeckSecretProtection> | null = null;
+  let resolved: DeckSecretProtection | null = null;
+  return () => {
+    if (resolved !== null) return Promise.resolve(resolved);
+    if (pending !== null) return pending;
+    const current = probe().then(
+      (result) => {
+        if (pending === current) pending = null;
+        if (result !== 'none') resolved = result;
+        return result;
+      },
+      (err: unknown) => {
+        if (pending === current) pending = null;
+        throw err;
+      },
+    );
+    pending = current;
+    return current;
+  };
+}

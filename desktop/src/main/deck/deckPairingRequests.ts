@@ -39,9 +39,11 @@ export const PAIR_DECK_CONFIRMATION = {
   cancelButton: 1,
 } as const;
 
-/** The part of DeckPairingTickets a person's request arms. */
+/** The part of DeckPairingTickets a person's request arms, disarms, or closes. */
 export interface ArmableTickets {
   arm(): void;
+  disarm(): void;
+  done(): void;
   armIfConfirmed(confirm: () => Promise<boolean>): Promise<boolean>;
 }
 
@@ -97,6 +99,8 @@ export class DeckPairingRequests {
 
   /** This computer unpaired the deck (its row in the agent window). */
   unpairedHere(): void {
+    this.deps.tickets.disarm();
+    this.deps.tickets.done();
     this.deps.unpaired.set();
   }
 }

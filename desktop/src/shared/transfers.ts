@@ -118,7 +118,7 @@ export class TransferBook {
         row.bytesDone = row.size;
         row.bytesPerSecond = 0;
         if (event.direction === 'upload' && event.savedPath) {
-          row.saved = { path: event.savedPath, folder: receiveDir };
+          row.saved = { path: event.savedPath, folder: event.receiveDir || receiveDir };
           row.name = baseName(event.savedPath);
           return { title: 'AuthDeck', body: `${deviceName} sent ${row.name}`, showRowId: row.rowId };
         }

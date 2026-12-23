@@ -3,5 +3,6 @@
   "compilerOptions": {
     "strict": true,
     "allowImportingTsExtensions": true
-  }
+  },
+  "exclude": ["modules/authdeck-transfer/android/src/androidTest"]
 }

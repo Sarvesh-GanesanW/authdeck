@@ -126,7 +126,7 @@ final class TransferIntegrationTests: XCTestCase {
     let agent = try session(for: offer)
     defer { agent.close() }
     // Followed, it would reach the status route with the token and succeed.
-    let refused = refusal { try agent.perform(agent.request("/redirect-probe", method: "GET", token: offer.token)) }
+    let refused = refusal { try agent.perform(try agent.request("/redirect-probe", method: "GET", token: offer.token)) }
     XCTAssertEqual(refused?.status, 302)
     XCTAssertEqual(refused.map(action(for:)), .fail(.internal))
   }
@@ -136,7 +136,7 @@ final class TransferIntegrationTests: XCTestCase {
     let offer = try settings.control("/control/upload-offer", ["name": "big-error.bin", "size": 1, "chunkSize": Self.chunkSize])
     let agent = try session(for: offer)
     defer { agent.close() }
-    let refused = refusal { try agent.perform(agent.request("/big-error-probe", method: "GET", token: offer.token)) }
+    let refused = refusal { try agent.perform(try agent.request("/big-error-probe", method: "GET", token: offer.token)) }
     XCTAssertEqual(refused?.status, 400)
     XCTAssertEqual(refused?.code, replyTooLarge)
     XCTAssertTrue(refused?.body.isEmpty ?? false, "the oversized body was kept")

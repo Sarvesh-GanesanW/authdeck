@@ -8,13 +8,53 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 
-import { DECK_NO_KEYRING } from '../../platform/computerDeck';
-import type { DeckBridge, DeckLockState } from '../../platform/deckBridge';
+import { DECK_LOCKED, DECK_NO_KEYRING, DECK_RESETTING } from '../../platform/computerDeck';
+import { type DeckBridge, type DeckLockState, DECK_STORAGE_DAMAGED_MESSAGE, deckBridgeErrorCode } from '../../platform/deckBridge';
+import { noteDeckStorageFailure } from '../../platform/deckStorageDamaged';
 import { deckBridge, device } from '../../platform/device';
 import type { SecretProtection } from '../../platform/adapters';
 import { deckPasscode } from './passcode';
 
 const NOTICE_SEEN_KEY = 'authdeck-deck-keys-notice-v1';
+const LOCK_STATE_FAILED = "AuthDeck couldn't check app lock on this computer. Close the deck and open it again from AuthDeck Agent, then try again.";
+
+function bridgeDetail(err: unknown): string {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const match = /\[deck:[a-z-]+\]\s*(.+)/s.exec(message);
+  return match?.[1]?.trim() ?? '';
+}
+
+/**
+ * Turns a direct `bridge.lock.*` rejection into a plain user message, noting damaged storage so
+ * the reset screen opens. Electron wraps IPC rejections as
+ * `"Error invoking remote method '...': Error: [deck:<code>] ..."`, which must never be shown.
+ */
+export function deckLockErrorMessage(err: unknown, fallback: string): string {
+  if (noteDeckStorageFailure(err)) return DECK_STORAGE_DAMAGED_MESSAGE;
+  switch (deckBridgeErrorCode(err)) {
+    case 'locked':
+      return DECK_LOCKED;
+    case 'no-keyring':
+      return DECK_NO_KEYRING;
+    case 'resetting':
+      return DECK_RESETTING;
+    case 'storage-failed':
+    case 'bad-value': {
+      const detail = bridgeDetail(err);
+      return detail || fallback;
+    }
+    default:
+      return fallback;
+  }
+}
+
+async function readLockState(bridge: DeckBridge): Promise<DeckLockState> {
+  try {
+    return await bridge.lock.state();
+  } catch (err) {
+    throw new Error(deckLockErrorMessage(err, LOCK_STATE_FAILED), { cause: err });
+  }
+}
 
 export type SetupStep = { kind: 'refuse'; message: string } | { kind: 'notice' } | { kind: 'passcode' } | { kind: 'go' };
 
@@ -64,13 +104,19 @@ async function noticeSeen(): Promise<boolean> {
  */
 export async function passDeckSetupGate(bridge: DeckBridge | null = deckBridge): Promise<boolean> {
   if (!bridge) return true;
+  let acceptedNotice = false;
   for (;;) {
-    const step = nextSetupStep({ protection: await device.secrets.protection(), noticeSeen: await noticeSeen(), lock: await bridge.lock.state() });
+    const step = nextSetupStep({
+      protection: await device.secrets.protection(),
+      noticeSeen: acceptedNotice || (await noticeSeen()),
+      lock: await readLockState(bridge),
+    });
     switch (step.kind) {
       case 'refuse':
         throw new Error(step.message);
       case 'notice':
         if (!(await keysNoticeSheet.show(true))) return false;
+        acceptedNotice = true;
         // Shown once: a failed write only means it shows again next time.
         await AsyncStorage.setItem(NOTICE_SEEN_KEY, '1').catch(() => undefined);
         break;

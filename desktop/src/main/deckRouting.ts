@@ -41,9 +41,9 @@ export interface DeckRoutingDeps {
  */
 export class DeckRouting {
   /**
-   * Ids of devices seen paired as the deck and not yet reported revoked. A revoked event names the
-   * device after it left the config, and an unpairing made outside this process (the CLI) may
-   * leave the config before its event comes, so ids are kept until their event.
+   * Ids of devices seen paired as the deck and not yet seen removed. Tracking across agentChanged
+   * calls catches both explicit `device.revoked` events and CLI revocations of a disconnected deck
+   * (where the device leaves the config without an active session to emit `device.revoked`).
    */
   private deckIds: ReadonlySet<string> = new Set();
 
@@ -53,12 +53,18 @@ export class DeckRouting {
     this.deps = deps;
   }
 
-  /** Call on every change the agent reports; closes the deck when `event` revoked it. */
+  /** Call on every change the agent reports; closes the deck when it is revoked or leaves the config. */
   agentChanged(event?: AgentEvent): void {
-    const known = new Set(this.deckIds);
-    for (const device of this.deps.devices().filter(isComputerDeck)) known.add(device.deviceId);
-    const deckLeft = event?.type === 'device.revoked' && known.delete(event.deviceId);
-    this.deckIds = known;
+    const current = new Set(this.deps.devices().filter(isComputerDeck).map((device) => device.deviceId));
+    let deckLeft = false;
+    for (const deviceId of this.deckIds) {
+      if (!current.has(deviceId)) deckLeft = true;
+    }
+    if (event?.type === 'device.revoked' && this.deckIds.has(event.deviceId)) {
+      deckLeft = true;
+      current.delete(event.deviceId);
+    }
+    this.deckIds = current;
     if (deckLeft) this.deckLeft();
   }
 

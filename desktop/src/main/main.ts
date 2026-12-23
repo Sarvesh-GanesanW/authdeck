@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell, systemPreferences, type IpcMainEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
@@ -21,23 +21,29 @@ import { Throttle } from './throttle';
 import { notificationOptions } from './notificationText';
 import { registerTransferIpc } from './transferIpc';
 import { AgentTray } from './tray';
+import { escapeMenuLabel } from './trayTransfers';
 
 const platform = currentPlatform();
 const isMac = platform === 'macos';
 const resources = path.join(__dirname, 'resources');
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 const WINDOW_BACKGROUND = { dark: '#22262E', light: '#D9D3C5' };
-/** Transfer progress redraws the window and tray at most this often. */
+/** Transfer progress redraws the window at most this often. */
 const PROGRESS_PUBLISH_MS = 250;
 /** A device menu item clicked as the menu closes still counts if it arrives within this. */
 const MENU_CLICK_GRACE_MS = 250;
+const MAX_IPC_ID_LENGTH = 256;
 
 let window: BrowserWindow | null = null;
+let windowReadyToShow = false;
+let pendingShow = false;
 let tray: AgentTray | null = null;
 let quitting = false;
 let pairingRequested = false;
 let needsAccessibility = false;
 let cliPath: CliPathState | null = null;
+// Kept until clicked, closed or failed, so GC cannot drop a live notification's click listener.
+const liveNotifications = new Set<Notification>();
 const cli = cliLayout(platform);
 const pairingSync = new PairingSync((message) => console.error(message));
 
@@ -53,7 +59,7 @@ const host = new AgentHost(
   },
   (notice) => showTransferNotice(notice),
 );
-const progressPublish = new Throttle(() => publishState(), PROGRESS_PUBLISH_MS);
+const progressPublish = new Throttle(() => publishState({ updateTray: false }), PROGRESS_PUBLISH_MS);
 
 // Before the app is ready, as Electron requires: the deck's page gets a real, secure origin.
 protocol.registerSchemesAsPrivileged([DECK_SCHEME_PRIVILEGES]);
@@ -118,18 +124,23 @@ function viewState(): ViewState {
   };
 }
 
-function publishState(): void {
+function publishState(options: { updateTray?: boolean } = {}): void {
   progressPublish.ranAnyway();
   const state = viewState();
   if (pairingRequested && state.devices.length === 0) pairingRequested = false;
   if (syncPairingWindow(state)) return;
   const webContents = window?.webContents;
   if (webContents && !webContents.isDestroyed()) webContents.send(IPC.state, state);
-  tray?.update(state);
+  if (options.updateTray !== false) tray?.update(state);
+}
+
+/** A visible, non-minimized, live window suitable as a modal sheet or menu parent. */
+function dialogParent(win: BrowserWindow | null): BrowserWindow | undefined {
+  return win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : undefined;
 }
 
 function windowOnScreen(): boolean {
-  return !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+  return dialogParent(window) !== undefined;
 }
 
 function pairingControl(agent: RunningAgent): PairingControl {
@@ -155,7 +166,17 @@ function windowBackground(): string {
   return nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light;
 }
 
+function revealWindow(target: BrowserWindow): void {
+  if (target.isDestroyed() || quitting) return;
+  if (isMac) void app.dock?.show();
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+}
+
 function createWindow(): BrowserWindow {
+  windowReadyToShow = false;
+  pendingShow = false;
   const created = new BrowserWindow({
     width: 760,
     height: 600,
@@ -176,6 +197,13 @@ function createWindow(): BrowserWindow {
   });
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   created.webContents.on('will-navigate', (event) => event.preventDefault());
+  created.once('ready-to-show', () => {
+    if (window !== created || created.isDestroyed()) return;
+    windowReadyToShow = true;
+    if (!pendingShow || quitting) return;
+    pendingShow = false;
+    revealWindow(created);
+  });
   created.on('focus', () => {
     checkAccessibility();
     host.refreshAddresses();
@@ -195,7 +223,11 @@ function createWindow(): BrowserWindow {
     syncDock();
   });
   created.on('closed', () => {
-    if (window === created) window = null;
+    if (window === created) {
+      window = null;
+      windowReadyToShow = false;
+      pendingShow = false;
+    }
   });
   void created.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   return created;
@@ -207,18 +239,12 @@ function showWindow(): void {
   if (!window || window.isDestroyed()) window = createWindow();
   const shown = window;
   if (isMac) void app.dock?.show();
-  if (shown.isMinimized()) shown.restore();
-  if (shown.webContents.isLoading()) {
-    shown.once('ready-to-show', () => {
-      if (shown.isDestroyed()) return;
-      if (shown.isMinimized()) shown.restore();
-      shown.show();
-      shown.focus();
-    });
-  } else {
-    shown.show();
-    shown.focus();
+  if (!windowReadyToShow) {
+    pendingShow = true;
+    return;
   }
+  pendingShow = false;
+  revealWindow(shown);
 }
 
 /** macOS: the Dock icon shows while the agent window or the deck is on screen. */
@@ -262,21 +288,26 @@ async function confirmUnpair(deviceId: string): Promise<void> {
     message: `Unpair ${device.deviceName}?`,
     detail: 'It disconnects now and needs the PIN to connect again.',
   };
-  const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+  const parent = dialogParent(window);
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
   if (response !== 0) return;
+  let revoked: boolean;
   try {
-    // First, so a deck unpaired here is never paired again by Open Deck alone, even after a restart.
-    // The revoke's event then closes the deck window (deckRouting).
-    if (isComputerDeck(device)) deck.unpairedHere();
-    agent.revokeDevice(deviceId);
+    // Revoke before writing the unpaired mark so a failed revoke never leaves a stale mark;
+    // the revoke's event closes the deck window synchronously (deckRouting).
+    revoked = agent.revokeDevice(deviceId);
   } catch (err) {
-    const failure = {
-      type: 'error' as const,
-      message: `Could not unpair ${device.deviceName}`,
-      detail: `${(err as Error).message}\n\nIt is still paired. Try again in a moment.`,
-    };
-    if (window) await dialog.showMessageBox(window, failure);
-    else await dialog.showMessageBox(failure);
+    await showError(`Could not unpair ${device.deviceName}`, `${(err as Error).message}\n\nIt is still paired. Try again in a moment.`);
+    publishState();
+    return;
+  }
+  if (revoked && isComputerDeck(device)) {
+    try {
+      // Marked right after revoke succeeds, so Open Deck won't pair it again, even after a restart.
+      deck.unpairedHere();
+    } catch (err) {
+      console.error(`Could not record deck unpairing: ${(err as Error).message}`);
+    }
   }
   publishState();
 }
@@ -284,11 +315,9 @@ async function confirmUnpair(deviceId: string): Promise<void> {
 /** Reset deck, from the deck's row: confirms, resets, and says so if it couldn't. */
 async function confirmResetDeck(): Promise<void> {
   try {
-    await deck.reset(window);
+    await deck.reset(dialogParent(window) ?? null);
   } catch (err) {
-    const failure = { type: 'error' as const, message: 'Could not reset the deck', detail: `${(err as Error).message}\n\nTry again in a moment.` };
-    if (window) await dialog.showMessageBox(window, failure);
-    else await dialog.showMessageBox(failure);
+    await showError('Could not reset the deck', `${(err as Error).message}\n\nTry again in a moment.`);
   }
   syncDock();
   publishState();
@@ -297,7 +326,7 @@ async function confirmResetDeck(): Promise<void> {
 function chooseCommandRunner(anchor: AnchorRect): void {
   const agent = host.running;
   const runner = commandRunner(platform, host.config());
-  if (!window || !agent || !runner) return;
+  if (!window || window.isDestroyed() || !agent || !runner) return;
   const items: MenuItemConstructorOptions[] = runner.choices.map((choice) => ({
     label: choice.label,
     type: 'radio',
@@ -323,7 +352,8 @@ async function readCliPath(): Promise<void> {
 
 async function showError(message: string, detail: string): Promise<void> {
   const options = { type: 'error' as const, message, detail };
-  if (window) await dialog.showMessageBox(window, options);
+  const parent = dialogParent(window);
+  if (parent) await dialog.showMessageBox(parent, options);
   else await dialog.showMessageBox(options);
 }
 
@@ -350,7 +380,7 @@ function cliPathMenu(state: CliPathState): MenuItemConstructorOptions[] {
   const labels = isMac ? CLI_MENU.macos : CLI_MENU.other;
   const install = (label: string): MenuItemConstructorOptions => ({ label, click: () => void changeCliPath(installCli, 'Could not put the authdeck command on your PATH') });
   const remove: MenuItemConstructorOptions = { label: labels.remove, click: () => void changeCliPath(removeCli, 'Could not remove the authdeck command') };
-  const note = (label: string): MenuItemConstructorOptions => ({ label, enabled: false });
+  const note = (label: string): MenuItemConstructorOptions => ({ label: escapeMenuLabel(label, isMac), enabled: false });
   switch (state.state) {
     case 'absent':
       return [install(labels.install)];
@@ -367,41 +397,99 @@ function cliPathMenu(state: CliPathState): MenuItemConstructorOptions[] {
 
 function openSettings(anchor: AnchorRect): void {
   const receiveDir = host.receiveDirView();
-  if (!window || !receiveDir) return;
-  const items = settingsMenuItems(receiveDir, isMac, { chooseReceiveDir: () => void sending.chooseReceiveDir() });
+  if (!window || window.isDestroyed() || !receiveDir) return;
+  const items = settingsMenuItems(receiveDir, isMac, {
+    chooseReceiveDir: () =>
+      void sending.chooseReceiveDir().catch((err: unknown) => {
+        console.error(`File transfer: chooseReceiveDir failed: ${(err as Error).message}`);
+      }),
+  });
   Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
 }
 
 function chooseCliPath(anchor: AnchorRect): void {
-  if (!window || !cliPath) return;
+  if (!window || window.isDestroyed() || !cliPath) return;
   Menu.buildFromTemplate(cliPathMenu(cliPath)).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
 }
 
+function isFromAgentWindow(event: Pick<IpcMainEvent, 'sender' | 'senderFrame'>): boolean {
+  return !!window && !window.isDestroyed() && event.sender === window.webContents && !!event.senderFrame && event.senderFrame === window.webContents.mainFrame;
+}
+
+function isNonEmptyId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_IPC_ID_LENGTH;
+}
+
+function isAnchorRect(value: unknown): value is AnchorRect {
+  if (typeof value !== 'object' || value === null) return false;
+  const { left, bottom } = value as { left?: unknown; bottom?: unknown };
+  return typeof left === 'number' && Number.isFinite(left) && typeof bottom === 'number' && Number.isFinite(bottom);
+}
+
 function registerIpc(): void {
-  ipcMain.on(IPC.ready, () => publishState());
-  ipcMain.on(IPC.openPairing, () => openPairingAgain());
-  ipcMain.on(IPC.copyAddress, () => {
+  const on = (channel: string, handle: (...args: unknown[]) => void) => {
+    ipcMain.on(channel, (event, ...args: unknown[]) => {
+      if (!isFromAgentWindow(event)) return;
+      handle(...args);
+    });
+  };
+  on(IPC.ready, () => publishState());
+  on(IPC.openPairing, () => openPairingAgain());
+  on(IPC.copyAddress, () => {
     const status = host.agentStatus();
-    if (status.state === 'running' && status.hosts[0]) clipboard.writeText(`${status.hosts[0]}:${status.port}`);
+    if (status.state === 'running' && status.hosts[0]) {
+      void clipboard.writeText(`${status.hosts[0]}:${status.port}`).catch((err: unknown) => {
+        console.error(`Could not copy address to clipboard: ${(err as Error).message}`);
+      });
+    }
   });
-  ipcMain.on(IPC.unpair, (_event, deviceId: string) => void confirmUnpair(deviceId));
-  ipcMain.on(IPC.setPairingRequested, (_event, requested: boolean) => {
+  on(IPC.unpair, (deviceId) => {
+    if (isNonEmptyId(deviceId)) {
+      void confirmUnpair(deviceId).catch((err: unknown) => {
+        console.error(`Could not unpair device: ${(err as Error).message}`);
+      });
+    }
+  });
+  on(IPC.setPairingRequested, (requested) => {
+    if (typeof requested !== 'boolean') return;
     pairingRequested = requested;
     publishState();
   });
-  ipcMain.on(IPC.setStartAtSignIn, (_event, enabled: boolean) => changeStartAtSignIn(enabled));
-  ipcMain.on(IPC.chooseCommandRunner, (_event, anchor: AnchorRect) => chooseCommandRunner(anchor));
-  ipcMain.on(IPC.openAccessibilitySettings, () => void shell.openExternal(ACCESSIBILITY_SETTINGS_URL));
-  ipcMain.on(IPC.retryStart, () => void startAgent());
-  ipcMain.on(IPC.openDeck, () => deckRouting.openFromAgentWindow());
-  ipcMain.on(IPC.resetDeck, () => void confirmResetDeck());
-  ipcMain.on(IPC.endGrant, (_event, grantId: string) => host.endGrant(grantId));
-  ipcMain.on(IPC.endAllGrants, () => host.endAllGrants('ended-on-computer'));
-  ipcMain.on(IPC.chooseCliPath, (_event, anchor: AnchorRect) => chooseCliPath(anchor));
-  ipcMain.on(IPC.openSettings, (_event, anchor: AnchorRect) => openSettings(anchor));
+  on(IPC.setStartAtSignIn, (enabled) => {
+    if (typeof enabled === 'boolean') changeStartAtSignIn(enabled);
+  });
+  on(IPC.chooseCommandRunner, (anchor) => {
+    if (isAnchorRect(anchor)) chooseCommandRunner(anchor);
+  });
+  on(IPC.openAccessibilitySettings, () => {
+    void shell.openExternal(ACCESSIBILITY_SETTINGS_URL).catch((err: unknown) => {
+      console.error(`Could not open Accessibility settings: ${(err as Error).message}`);
+    });
+  });
+  on(IPC.retryStart, () => {
+    void startAgent().catch((err: unknown) => {
+      console.error(`Could not start agent: ${(err as Error).message}`);
+    });
+  });
+  on(IPC.openDeck, () => deckRouting.openFromAgentWindow());
+  on(IPC.resetDeck, () => {
+    void confirmResetDeck().catch((err: unknown) => {
+      console.error(`Could not reset deck: ${(err as Error).message}`);
+    });
+  });
+  on(IPC.endGrant, (grantId) => {
+    if (isNonEmptyId(grantId)) host.endGrant(grantId);
+  });
+  on(IPC.endAllGrants, () => host.endAllGrants('ended-on-computer'));
+  on(IPC.chooseCliPath, (anchor) => {
+    if (isAnchorRect(anchor)) chooseCliPath(anchor);
+  });
+  on(IPC.openSettings, (anchor) => {
+    if (isAnchorRect(anchor)) openSettings(anchor);
+  });
   registerTransferIpc(ipcMain, {
     sending,
-    isFromAgentWindow: (event) => !!window && !window.isDestroyed() && event.sender === window.webContents,
+    isFromAgentWindow,
     isAbsolute: (file) => path.isAbsolute(file),
     log: (line) => console.error(line),
   });
@@ -411,12 +499,14 @@ function registerIpc(): void {
 const sendingUi: SendingUi = {
   async pickFiles() {
     const options = { title: isMac ? 'Send Files' : 'Send files', buttonLabel: 'Send', properties: ['openFile' as const, 'multiSelections' as const] };
-    const { canceled, filePaths } = windowOnScreen() && window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    const parent = dialogParent(window);
+    const { canceled, filePaths } = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
     return canceled ? [] : filePaths;
   },
   async pickFolder(current) {
     const options = { title: isMac ? 'Save Received Files To' : 'Save received files to', defaultPath: current, buttonLabel: 'Choose', properties: ['openDirectory' as const, 'createDirectory' as const] };
-    const { canceled, filePaths } = windowOnScreen() && window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    const parent = dialogParent(window);
+    const { canceled, filePaths } = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
     return canceled ? null : (filePaths[0] ?? null);
   },
   chooseReceiver: (receivers, fileCount) => chooseReceiverFromMenu(receivers, fileCount),
@@ -444,14 +534,18 @@ function chooseReceiverFromMenu(receivers: ReceiverView[], fileCount: number): P
     const items: MenuItemConstructorOptions[] = [
       { label: `Send ${files} to`, enabled: false },
       { type: 'separator' },
-      ...receivers.map((receiver): MenuItemConstructorOptions => ({
-        label: receiver.connected ? receiver.deviceName : `${receiver.deviceName} (${isMac ? 'Offline' : 'offline'})`,
-        click: () => resolve(receiver),
-      })),
+      ...receivers.map((receiver): MenuItemConstructorOptions => {
+        const name = escapeMenuLabel(receiver.deviceName, isMac);
+        return {
+          label: receiver.connected ? name : `${name} (${isMac ? 'Offline' : 'offline'})`,
+          click: () => resolve(receiver),
+        };
+      }),
     ];
     const menu = Menu.buildFromTemplate(items);
     const closed = () => setTimeout(() => resolve(null), MENU_CLICK_GRACE_MS);
-    if (window && windowOnScreen()) menu.popup({ window, callback: closed });
+    const parent = dialogParent(window);
+    if (parent) menu.popup({ window: parent, callback: closed });
     else menu.popup({ callback: closed });
   });
 }
@@ -460,9 +554,27 @@ function chooseReceiverFromMenu(receivers: ReceiverView[], fileCount: number): P
 function showTransferNotice(notice: TransferNotice): void {
   if (!Notification.isSupported()) return;
   const shown = new Notification(notificationOptions(notice));
+  liveNotifications.add(shown);
+  const release = () => {
+    liveNotifications.delete(shown);
+  };
   const rowId = notice.showRowId;
-  if (rowId) shown.on('click', () => void sending.showReceived(rowId));
-  shown.show();
+  shown.on('click', () => {
+    release();
+    if (rowId) {
+      void sending.showReceived(rowId).catch((err: unknown) => {
+        console.error(`File transfer: showReceived failed: ${(err as Error).message}`);
+      });
+    }
+  });
+  shown.on('close', release);
+  shown.on('failed', release);
+  try {
+    shown.show();
+  } catch (err) {
+    release();
+    console.error(`Could not show transfer notification: ${(err as Error).message}`);
+  }
 }
 
 function setApplicationMenu(): void {
@@ -501,7 +613,10 @@ if (!app.requestSingleInstanceLock()) {
       pair: showPairing,
       setStartAtSignIn: changeStartAtSignIn,
       endGrants: () => host.endAllGrants('ended-on-computer'),
-      sendFiles: (deviceId) => void sending.pickAndSend(deviceId),
+      sendFiles: (deviceId) =>
+        void sending.pickAndSend(deviceId).catch((err: unknown) => {
+          console.error(`File transfer: pickAndSend failed: ${(err as Error).message}`);
+        }),
       quit,
     });
     endGrantsOnLockAndSleep(powerMonitor, (reason) => host.endAllGrants(reason));

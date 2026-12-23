@@ -2,11 +2,12 @@ import { BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electr
 import { COMPUTER_DECK_ORIGIN } from '../../../../agent/src/protocol.ts';
 import type { DeckPlatform } from '../../shared/deckBridge.ts';
 import { DECK_IPC, isDeckSender } from '../../shared/deckIpc.ts';
-import { attentionNotice, bringForwardWithoutFocus } from './attention.ts';
+import { attentionNotice } from './attention.ts';
 import { computerNameArgument } from './computerNameArgument.ts';
 import { deckSession } from './deckSession.ts';
 import { DeckError } from './errors.ts';
 import { DECK_INDEX_URL } from './scheme.ts';
+import { WindowReadiness } from './windowLifecycle.ts';
 
 export interface DeckWindowDeps {
   platform: DeckPlatform;
@@ -22,6 +23,8 @@ export interface DeckWindowDeps {
   onShownOrHidden: () => void;
   /** Posts a system notification that calls onClick when clicked. */
   notify: (title: string, body: string, onClick: () => void) => void;
+  /** Called when the deck window is torn down for real (destroy or real close). */
+  onClosed?: () => void;
 }
 
 /** Same-origin navigation only (a reload of the deck); everything else is refused. */
@@ -36,6 +39,7 @@ function isDeckUrl(url: string): boolean {
  */
 export class DeckWindow {
   private window: BrowserWindow | null = null;
+  private readonly readiness = new WindowReadiness<BrowserWindow>();
 
   private readonly deps: DeckWindowDeps;
 
@@ -63,9 +67,7 @@ export class DeckWindow {
 
   show(): void {
     const window = this.ensure();
-    if (window.isMinimized()) window.restore();
-    if (window.webContents.isLoading()) window.once('ready-to-show', () => this.reveal(window));
-    else this.reveal(window);
+    this.readiness.show(window);
   }
 
   isVisible(): boolean {
@@ -80,8 +82,7 @@ export class DeckWindow {
   requestAttention(input: unknown): void {
     const notice = attentionNotice(input);
     const window = this.ensure();
-    if (window.webContents.isLoading()) window.once('ready-to-show', () => bringForwardWithoutFocus(window));
-    else bringForwardWithoutFocus(window);
+    this.readiness.requestAttention(window);
     this.deps.notify(notice.title, notice.body, () => this.show());
   }
 
@@ -106,14 +107,11 @@ export class DeckWindow {
 
   /** Closes for real: the app is quitting, or the deck stopped being paired. Opening makes a new window. */
   destroy(): void {
-    if (this.window && !this.window.isDestroyed()) this.window.destroy();
+    const current = this.window;
     this.window = null;
-  }
-
-  private reveal(window: BrowserWindow): void {
-    if (window.isDestroyed()) return;
-    window.show();
-    window.focus();
+    this.readiness.detach(null);
+    if (current && !current.isDestroyed()) current.destroy();
+    this.deps.onClosed?.();
   }
 
   private create(): BrowserWindow {
@@ -145,6 +143,7 @@ export class DeckWindow {
         additionalArguments: [computerNameArgument(deps.computerName())],
       },
     });
+    this.readiness.attach(created, (run) => created.once('ready-to-show', run));
     const contents = created.webContents;
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', (event) => {
@@ -171,7 +170,11 @@ export class DeckWindow {
       created.hide();
     });
     created.on('closed', () => {
-      if (this.window === created) this.window = null;
+      if (this.window === created) {
+        this.window = null;
+        this.readiness.detach(created);
+        deps.onClosed?.();
+      }
     });
     void created.loadURL(DECK_INDEX_URL);
     return created;

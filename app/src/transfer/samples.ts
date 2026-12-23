@@ -110,6 +110,7 @@ export function sampleTransfers(): SampleTransfers {
     forget: async (transferId) => say(`forget ${transferId}`),
     listTransfers: async () => drive.records.map((r) => ({ ...r })),
     takeSharedItems: async () => drive.shared.splice(0),
+    dismissShared: async (uris) => say(`dismiss ${uris.length}`),
     addListener: (event, listener) => {
       const all = listeners.get(event) ?? new Set<Listener>();
       listeners.set(event, all.add(listener as Listener));

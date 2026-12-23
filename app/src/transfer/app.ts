@@ -85,8 +85,11 @@ export function startTransfers(): () => void {
     if (message.event === 'file.offered') controller.offered(message.data).catch(report);
   });
   const offForget = connection.onForgetComputer((agentId) => controller.forgetComputer(agentId).catch(report));
+  let started = false;
+  let stopped = false;
   let computerKey = '';
   const followComputer = () => {
+    if (!started || stopped) return;
     const computer = connectedComputer();
     const key = computer ? `${computer.agentId}@${computer.host}` : '';
     if (key === computerKey) return;
@@ -96,13 +99,18 @@ export function startTransfers(): () => void {
   const offLive = useLive.subscribe(followComputer);
   // Android hands a share to the running app through onShared; one that started the app is read here.
   const appState = AppState.addEventListener('change', (state) => {
-    if (state === 'active') controller.takeShared().catch(report);
+    if (state === 'active' && started && !stopped) controller.takeShared().catch(report);
   });
   controller
     .start()
-    .then(followComputer)
+    .then(() => {
+      if (stopped) return;
+      started = true;
+      followComputer();
+    })
     .catch(report);
   return () => {
+    stopped = true;
     offEvents();
     offForget();
     offLive();

@@ -3,6 +3,7 @@
  * do: Cancel, Show in Finder, and Save received files to. Electron's dialogs, menus and shell come
  * in as `ui`, so tests run it with stubs and nothing shows on screen.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ReceiverView } from '../shared/state.ts';
@@ -33,14 +34,36 @@ export interface SendingFiles {
   isRegularFile(file: string): Promise<boolean>;
 }
 
+/**
+ * True when `folder` exists as a directory and this process can create files in it.
+ * On Windows, `fs.access(..., W_OK)` ignores NTFS ACLs on directories, so we probe by creating
+ * and removing a short random file inside `folder`.
+ */
+export async function isWritableFolder(folder: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  const stats = await fs.promises.stat(folder).catch(() => null);
+  if (!stats?.isDirectory()) return false;
+  if (platform !== 'win32') {
+    return fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false);
+  }
+  const probe = path.join(folder, `.authdeck-write-probe-${crypto.randomBytes(8).toString('hex')}`);
+  let handle: fs.promises.FileHandle | null = null;
+  try {
+    handle = await fs.promises.open(probe, 'wx');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => {});
+      await fs.promises.unlink(probe).catch(() => {});
+    }
+  }
+}
+
 /** SendingFiles on this computer's disk. */
 export const diskFiles: SendingFiles = {
   realpath: (file) => fs.promises.realpath(file),
-  isWritableFolder: async (folder) => {
-    const stats = await fs.promises.stat(folder).catch(() => null);
-    if (!stats?.isDirectory()) return false;
-    return fs.promises.access(folder, fs.constants.W_OK).then(() => true, () => false);
-  },
+  isWritableFolder: (folder) => isWritableFolder(folder),
   isRegularFile: async (file) => (await fs.promises.stat(file).catch(() => null))?.isFile() ?? false,
 };
 
@@ -174,7 +197,16 @@ export class FileSending {
     if (!path.isAbsolute(folder) || !(await this.deps.files.isWritableFolder(folder))) {
       return this.deps.ui.showError(`Can't save files in ${path.basename(folder) || folder}`, 'AuthDeck Agent can\'t create files there. Pick another folder.');
     }
-    agent.setReceiveDir(folder);
+    try {
+      agent.setReceiveDir(folder);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      await this.deps.ui.showError(
+        'Could not save the receive folder',
+        `${detail}\n\nReceived files will keep going to the previous folder. Try again in a moment.`,
+      );
+      return;
+    }
     this.deps.changed();
   }
 

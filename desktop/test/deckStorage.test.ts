@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { deckBridgeErrorCode, MAX_DECK_SECRET_BYTES, type DeckSecretProtection } from '../src/shared/deckBridge.ts';
+import { writeFileAtomic } from '../src/main/deck/atomicFile.ts';
 import { DeckPrivateFiles } from '../src/main/deck/privateFiles.ts';
-import { secretProtection } from '../src/main/deck/protection.ts';
+import { cachedProtection, secretProtection } from '../src/main/deck/protection.ts';
 import { DeckRecordFile } from '../src/main/deck/deckRecord.ts';
 import { DeckSecretStore } from '../src/main/deck/secretStore.ts';
 import { fakeSealer, tempHome } from './deckHelpers.ts';
@@ -111,6 +113,31 @@ describe('deck secrets', () => {
     await rejectsWith(store.set('authdeck_link_v1', 'x'), 'storage-damaged');
     assert.equal(fs.readFileSync(file, 'utf8'), 'not sealed by us');
   });
+
+  it('never leaks Object.prototype properties or drops writes for prototype-named keys', async () => {
+    const { store, file } = secretStore();
+    for (const key of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      assert.equal(await store.get(key), null, `absent ${key} returns null`);
+    }
+    await store.set('__proto__', 'proto-value');
+    await store.set('toString', 'to-string-value');
+    await store.set('constructor', 'ctor-value');
+    assert.equal(await store.get('__proto__'), 'proto-value');
+    assert.equal(await store.get('toString'), 'to-string-value');
+    assert.equal(await store.get('constructor'), 'ctor-value');
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+    const reopened = new DeckSecretStore({ file: recordSecrets(file), protection: async () => 'keychain', isLocked: async () => false });
+    assert.equal(await reopened.get('__proto__'), 'proto-value');
+    assert.equal(await reopened.get('toString'), 'to-string-value');
+    assert.equal(await reopened.get('constructor'), 'ctor-value');
+
+    await reopened.delete('__proto__');
+    await reopened.delete('toString');
+    assert.equal(await reopened.get('__proto__'), null);
+    assert.equal(await reopened.get('toString'), null);
+    assert.equal(await reopened.get('constructor'), 'ctor-value');
+  });
 });
 
 describe('deck key store protection', () => {
@@ -122,6 +149,42 @@ describe('deck key store protection', () => {
     assert.equal(secretProtection({ platform: 'linux', available: true, linuxBackend: 'basic_text' }), 'none');
     assert.equal(secretProtection({ platform: 'linux', available: true, linuxBackend: 'unknown' }), 'none');
     assert.equal(secretProtection({ platform: 'macos', available: false, linuxBackend: '' }), 'none');
+  });
+
+  it('does not cache none or rejected probes, and caches a working backend once found', async () => {
+    const answers: Array<Promise<DeckSecretProtection>> = [
+      Promise.reject(new Error('dbus unavailable')),
+      Promise.resolve('none'),
+      Promise.resolve('secret-service'),
+      Promise.resolve('kwallet'),
+    ];
+    let probes = 0;
+    const probe = cachedProtection(() => {
+      probes += 1;
+      return answers.shift()!;
+    });
+
+    await assert.rejects(probe(), /dbus unavailable/);
+    assert.equal(await probe(), 'none');
+    assert.equal(await probe(), 'secret-service');
+    assert.equal(await probe(), 'secret-service', 'cached once a working keyring is available');
+    assert.equal(probes, 3);
+  });
+
+  it('coalesces concurrent protection probes', async () => {
+    let probes = 0;
+    let release!: (value: DeckSecretProtection) => void;
+    const probe = cachedProtection(() => {
+      probes += 1;
+      return new Promise<DeckSecretProtection>((resolve) => {
+        release = resolve;
+      });
+    });
+    const first = probe();
+    const second = probe();
+    release('keychain');
+    assert.deepEqual(await Promise.all([first, second]), ['keychain', 'keychain']);
+    assert.equal(probes, 1);
   });
 });
 
@@ -172,5 +235,54 @@ describe('deck private files', () => {
     const files = new DeckPrivateFiles(path.join(tempHome(), 'files'));
     await rejectsWith(files.writeText('a.json', 'x'.repeat(8 * 1024 * 1024 + 1)), 'too-large');
     await rejectsWith(files.writeText('a.json', 42), 'bad-path');
+  });
+
+  it('refuses Windows reserved device names and trailing dots', async () => {
+    const files = new DeckPrivateFiles(path.join(tempHome(), 'files'));
+    for (const bad of ['CON', 'con.json', 'PRN', 'AUX.txt', 'NUL', 'COM1', 'com9.log', 'LPT1', 'lpt9.json', 'dir/CON', 'a.', 'dir./file.json']) {
+      await rejectsWith(files.readText(bad), 'bad-path');
+      await rejectsWith(files.writeText(bad, 'x', undefined), 'bad-path');
+      await rejectsWith(files.remove(bad), 'bad-path');
+      await rejectsWith(files.removeFolder(bad), 'bad-path');
+    }
+  });
+});
+
+describe('writeFileAtomic', () => {
+  it('removes its temp file when writeFile or sync fails', async () => {
+    for (const failStep of ['writeFile', 'sync'] as const) {
+      const dir = path.join(tempHome(), 'atomic');
+      fs.mkdirSync(dir, { recursive: true });
+      const target = path.join(dir, 'secrets.bin');
+      const realOpen = fsp.open.bind(fsp);
+      let closed = false;
+      const openMock = mock.method(fsp, 'open', async (...args: Parameters<typeof fsp.open>) => {
+        const handle = await realOpen(...args);
+        if (String(args[0]).endsWith('.tmp')) {
+          const realClose = handle.close.bind(handle);
+          handle.close = async () => {
+            closed = true;
+            return realClose();
+          };
+          if (failStep === 'writeFile') {
+            handle.writeFile = async () => {
+              throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+            };
+          } else {
+            handle.sync = async () => {
+              throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+            };
+          }
+        }
+        return handle;
+      });
+      try {
+        await assert.rejects(writeFileAtomic(target, 'payload'), failStep === 'writeFile' ? /ENOSPC/ : /EIO/);
+        assert.equal(closed, true, 'file handle closed before cleanup');
+        assert.deepEqual(fs.readdirSync(dir), [], `no temp file left behind when ${failStep} fails`);
+      } finally {
+        openMock.mock.restore();
+      }
+    }
   });
 });

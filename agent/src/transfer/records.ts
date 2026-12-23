@@ -8,7 +8,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { sanitizeName } from './names';
 
+/** No single file over 1 TiB: a typo in a size, not a real file. */
+export const MAX_FILE_SIZE = 2 ** 40;
 export const MIN_CHUNK_SIZE = 1024 * 1024;
 export const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
 export const PARTIAL_DIR = '.authdeck-partial';
@@ -245,11 +248,19 @@ const isIdentity = (value: unknown): value is FileIdentity => {
   return typeof id === 'object' && id !== null && isDecimal(id.dev) && isDecimal(id.ino);
 };
 
+function isSafeName(name: string): boolean {
+  try {
+    return sanitizeName(name) === name;
+  } catch {
+    return false;
+  }
+}
+
 /** A record file as this agent wrote it; anything else (damaged, or from a newer agent) is skipped. */
 function isRecord(value: unknown): value is TransferRecord {
   const r = value as { [K in keyof UploadRecord | keyof DownloadRecord]?: unknown } | null;
   if (typeof r !== 'object' || r === null || typeof r.id !== 'string' || !TRANSFER_ID.test(r.id)) return false;
-  if (!isText(r.deviceId) || !isText(r.name) || !isCount(r.size) || !isValidChunkSize(r.chunkSize) || !isCount(r.createdAt) || !isCount(r.activeAt)) return false;
+  if (!isText(r.deviceId) || !isText(r.name) || !isSafeName(r.name) || !isCount(r.size) || r.size > MAX_FILE_SIZE || !isValidChunkSize(r.chunkSize) || !isCount(r.createdAt) || !isCount(r.activeAt)) return false;
   if (r.startedAt !== null && !isCount(r.startedAt)) return false;
   if (!Array.isArray(r.chunkSha256) || r.chunkSha256.length !== chunkCount(r.size, r.chunkSize)) return false;
   if (!r.chunkSha256.every((sha: unknown) => sha === null || (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)))) return false;
@@ -303,7 +314,12 @@ export class TransferStore {
 
   async add(record: TransferRecord): Promise<void> {
     this.records.set(record.id, record);
-    await this.save(record);
+    try {
+      await this.save(record);
+    } catch (err) {
+      if (this.records.get(record.id) === record) this.records.delete(record.id);
+      throw err;
+    }
   }
 
   save(record: TransferRecord): Promise<void> {
@@ -329,7 +345,12 @@ export class TransferStore {
     if (this.records.get(record.id) !== record) return;
     const file = this.recordFile(record.id);
     const staging = `${file}.${crypto.randomUUID()}.tmp`;
-    await fsp.writeFile(staging, JSON.stringify(record), { mode: 0o600 });
-    await fsp.rename(staging, file);
+    try {
+      await fsp.writeFile(staging, JSON.stringify(record), { mode: 0o600 });
+      await fsp.rename(staging, file);
+    } catch (err) {
+      await fsp.rm(staging, { force: true }).catch(() => {});
+      throw err;
+    }
   }
 }

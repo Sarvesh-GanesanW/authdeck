@@ -51,6 +51,11 @@ const DEFAULT_REASON = 'unlock AuthDeck';
 const FIRST_PASSCODE_REASON = 'set a passcode for AuthDeck';
 const MAX_REASON_LENGTH = 200;
 
+/** Internal abort signal so a relock inside file.update cancels a passcode write without writing. */
+class RelockedAbortError extends Error {
+  override name = 'RelockedAbortError';
+}
+
 /**
  * App lock, enforced here rather than in the deck's screens: while it is on and no unlock passed,
  * isLocked() is true and the secret store withholds LOCKED secrets. The unlock lives in memory
@@ -63,6 +68,9 @@ export class DeckLock {
   private unlocked = false;
   /** Bumped by every relock; an unlock counts only in the generation its call came in. */
   private generation = 0;
+  /** Last known persisted app-lock state, plus whether setEnabled(true) is currently committing. */
+  private lockEnabled = false;
+  private enabling = false;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
@@ -71,6 +79,19 @@ export class DeckLock {
   constructor(deps: DeckLockDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
+  }
+
+  /** Current relock generation, incremented on every relock() or relockFromSystem(). */
+  get lockGeneration(): number {
+    return this.generation;
+  }
+
+  /**
+   * Synchronous check for an already-loaded lock: true when app lock is enabled (or turning on)
+   * and either currently locked or relocked since `generation`.
+   */
+  isLockedSince(generation: number): boolean {
+    return (this.lockEnabled || this.enabling) && (!this.unlocked || this.generation !== generation);
   }
 
   async isLocked(): Promise<boolean> {
@@ -116,6 +137,7 @@ export class DeckLock {
         if (!checked.ok) return checked;
       } else {
         if (record.enabled && !this.unlocked) throw new DeckError('locked', 'Unlock the deck before you set a passcode.');
+        if (generation !== this.generation) return { ok: false, failure: 'cancelled' };
         // Where Touch ID guards the deck, a first passcode would become a second way in: the owner confirms it.
         if (this.deps.touchId.canPrompt()) {
           try {
@@ -123,35 +145,61 @@ export class DeckLock {
           } catch {
             return { ok: false, failure: 'cancelled' };
           }
+          if (generation !== this.generation) return { ok: false, failure: 'cancelled' };
         }
       }
       const passcode = await hashPasscode(next, this.deps.cost);
-      await this.write((latest) => {
-        latest.passcode = passcode;
-        latest.failures = 0;
-        latest.blockedUntil = null;
-      });
+      if (generation !== this.generation) return { ok: false, failure: 'cancelled' };
+      const ensureSameGeneration = () => {
+        if (generation !== this.generation) throw new RelockedAbortError();
+      };
+      try {
+        await this.write((latest) => {
+          ensureSameGeneration();
+          latest.passcode = passcode;
+          latest.failures = 0;
+          latest.blockedUntil = null;
+        }, ensureSameGeneration);
+      } catch (err) {
+        if (err instanceof RelockedAbortError) return { ok: false, failure: 'cancelled' };
+        throw err;
+      }
       return { ok: true };
     });
   }
 
   setEnabled(enabled: unknown): Promise<DeckLockResult> {
     const generation = this.generation;
+    const unlockedAtCall = this.unlocked;
     return this.serialized(async () => {
       if (typeof enabled !== 'boolean') throw new DeckError('bad-name', 'App lock is either on or off.');
       const record = await this.record();
       if (record.enabled === enabled) return { ok: true };
+      const ensureCanDisable = () => {
+        if (!unlockedAtCall || generation !== this.generation || !this.unlocked) {
+          throw new DeckError('locked', 'Unlock the deck before you turn app lock off.');
+        }
+      };
       if (!enabled) {
-        if (!this.unlocked) throw new DeckError('locked', 'Unlock the deck before you turn app lock off.');
+        ensureCanDisable();
       } else {
         if (record.passcode === null && !this.deps.touchId.canPrompt()) return { ok: false, failure: 'unavailable' };
         // Everything was readable a moment ago; turning the lock on starts it unlocked, unless a
         // relock came after the call did, which wins.
         if (generation === this.generation) this.unlocked = true;
       }
-      await this.write((latest) => {
-        latest.enabled = enabled;
-      });
+      if (enabled) this.enabling = true;
+      try {
+        await this.write(
+          (latest) => {
+            if (!enabled) ensureCanDisable();
+            latest.enabled = enabled;
+          },
+          !enabled ? ensureCanDisable : undefined,
+        );
+      } finally {
+        if (enabled) this.enabling = false;
+      }
       return { ok: true };
     });
   }
@@ -207,16 +255,26 @@ export class DeckLock {
 
   private async record(): Promise<LockRecord> {
     try {
-      return await this.deps.file.read();
+      const record = await this.deps.file.read();
+      this.lockEnabled = record.enabled;
+      return record;
     } catch (err) {
       throw storageFailed('read the deck\'s lock settings', err);
     }
   }
 
-  private async write<R>(change: (record: LockRecord) => R): Promise<R> {
+  private async write<R>(change: (record: LockRecord) => R, beforeCommit?: () => void): Promise<R> {
     try {
-      return await this.deps.file.update(change);
+      let enabled = this.lockEnabled;
+      const result = await this.deps.file.update((record) => {
+        const out = change(record);
+        enabled = record.enabled;
+        return out;
+      }, beforeCommit);
+      this.lockEnabled = enabled;
+      return result;
     } catch (err) {
+      if (err instanceof RelockedAbortError) throw err;
       throw storageFailed('save the deck\'s lock settings', err);
     }
   }

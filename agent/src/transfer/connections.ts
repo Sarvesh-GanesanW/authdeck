@@ -39,6 +39,7 @@ export class ConnectionLimits {
 
   /** A new connection: true when it may stay. May close older unproven connections to make room. */
   admit(key: string, address: string, close: () => void): boolean {
+    if (!address || this.connections.has(key)) return false;
     const fromAddress = this.unprovenByAddress().get(address) ?? [];
     if (fromAddress.length >= MAX_UNPROVEN_PER_ADDRESS) this.evictOldest(fromAddress);
     if (this.connections.size >= MAX_SOCKETS) {
@@ -50,7 +51,8 @@ export class ConnectionLimits {
     return true;
   }
 
-  release(key: string): void {
+  release(key: string, close?: () => void): void {
+    if (close !== undefined && this.connections.get(key)?.close !== close) return;
     this.connections.delete(key);
   }
 

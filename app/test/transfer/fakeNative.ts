@@ -2,18 +2,19 @@
  * A stand-in for the native transfer module (modules/authdeck-transfer): records every call, keeps
  * the records `listTransfers` returns, and lets a test fire the module's events.
  */
-import type { AuthdeckTransferNative, DownloadStart, SharedItem, TransferRecord, UploadStart } from '../../modules/authdeck-transfer';
+import type { AgentEndpoint, AuthdeckTransferNative, DownloadStart, SharedItem, TransferRecord, UploadStart } from '../../modules/authdeck-transfer';
 
 type Listener = (event: never) => void;
 
 export type NativeCall =
   | { method: 'startUpload'; start: UploadStart }
   | { method: 'startDownload'; start: DownloadStart }
-  | { method: 'provideToken'; transferId: string; token: string }
-  | { method: 'resume'; transferId: string; token?: string }
+  | { method: 'provideToken'; transferId: string; token: string; endpoint?: AgentEndpoint }
+  | { method: 'resume'; transferId: string; token?: string; endpoint?: AgentEndpoint }
   | { method: 'pause'; transferId: string }
   | { method: 'cancel'; transferId: string }
-  | { method: 'forget'; transferId: string };
+  | { method: 'forget'; transferId: string }
+  | { method: 'dismissShared'; uris: string[] };
 
 export class FakeTransferModule implements AuthdeckTransferNative {
   readonly calls: NativeCall[] = [];
@@ -27,14 +28,14 @@ export class FakeTransferModule implements AuthdeckTransferNative {
   async startDownload(start: DownloadStart): Promise<void> {
     this.calls.push({ method: 'startDownload', start });
   }
-  async provideToken(transferId: string, token: string): Promise<void> {
-    this.calls.push({ method: 'provideToken', transferId, token });
+  async provideToken(transferId: string, token: string, endpoint?: AgentEndpoint): Promise<void> {
+    this.calls.push({ method: 'provideToken', transferId, token, endpoint });
   }
   async pause(transferId: string): Promise<void> {
     this.calls.push({ method: 'pause', transferId });
   }
-  async resume(transferId: string, token?: string): Promise<void> {
-    this.calls.push({ method: 'resume', transferId, token });
+  async resume(transferId: string, token?: string, endpoint?: AgentEndpoint): Promise<void> {
+    this.calls.push({ method: 'resume', transferId, token, endpoint });
   }
   async cancel(transferId: string): Promise<void> {
     this.calls.push({ method: 'cancel', transferId });
@@ -49,6 +50,9 @@ export class FakeTransferModule implements AuthdeckTransferNative {
     const items = this.sharedWaiting;
     this.sharedWaiting = [];
     return items;
+  }
+  async dismissShared(uris: string[]): Promise<void> {
+    this.calls.push({ method: 'dismissShared', uris });
   }
   addListener(event: string, listener: Listener) {
     const set = this.listeners.get(event) ?? new Set();

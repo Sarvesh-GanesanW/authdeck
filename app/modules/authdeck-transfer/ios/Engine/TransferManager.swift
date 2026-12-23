@@ -28,12 +28,28 @@ let transferLog = Logger(subsystem: "dev.authdeck.transfer", category: "transfer
 /// Short form of a transfer id for logs; the full id is not secret, but logs stay terse.
 func logId(_ transferId: String) -> String { String(transferId.prefix(8)) }
 
+/// Pending restart requested while a non-cancelled job is unwinding.
+private enum PendingResume {
+  /// Explicit caller request (`resume`, `provideToken`, `restart`).
+  case explicit
+  /// Foreground / network recovery for these pause reasons.
+  case afterInterruption(Set<StopReason>)
+}
+
 /// One transfer the manager knows about.
 private final class Managed {
   let entry: TransferEntry
   var job: TransferJob?
   /// The last token, kept while no job runs, so a pause and resume needs no new one.
   var token: String?
+  /// True once `cancel` was initiated while `job` is unwinding.
+  var isCancelling = false
+  /// True once `forget` was called on a cancelling transfer whose job is still unwinding.
+  var pendingForget = false
+  /// Set when a resume/token/restart/interruption-recovery arrives while a non-cancelled job stops.
+  var pendingResume: PendingResume?
+  /// Fresh token supplied while a stopping/restarting job is unwinding.
+  var pendingToken: String?
   var meter = ProgressMeter()
   let meterLock = NSLock()
 
@@ -55,6 +71,7 @@ final class TransferManager {
   private let freeBytes: (URL) -> Int64?
   private let emitterLock = NSLock()
   private var emitter: Emit
+  private var emitterOwner: ObjectIdentifier?
   private let queue = DispatchQueue(label: "authdeck-transfer.manager")
   private var transfers: [String: Managed] = [:]
 
@@ -73,6 +90,9 @@ final class TransferManager {
     emitter = emit
     background.onExpired = { [weak self] id in self?.pauseForBackgroundLimit(id) }
     restore()
+    if let sharedFolder {
+      sweepSharedFolder(in: sharedFolder, keepingPaths: activeSharedPaths())
+    }
   }
 
   // JS API ----------------------------------------------------------------------------------------
@@ -99,18 +119,33 @@ final class TransferManager {
     }
   }
 
-  func provideToken(_ transferId: String, token: String) throws {
+  func provideToken(_ transferId: String, token: String, endpoint: [String: Any]? = nil) throws {
     let token = try validToken(token)
+    let validEnd = try endpoint.map(validEndpoint)
     try queue.sync {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
       guard !state.isFinal else { throw finished(state) }
-      managed.token = token
+      guard !isCancelling(managed) else { throw finished(.cancelled) }
+      let endpointChanged = try applyEndpoint(validEnd, to: managed)
       if let job = managed.job {
-        job.control.provide(token)
-        try setState(managed, .running)
-      } else if state == .waitingToken {
-        try startJob(managed, token: token)
+        if job.control.isHalted {
+          managed.pendingToken = token
+          managed.pendingResume = .explicit
+        } else if endpointChanged {
+          managed.pendingToken = token
+          managed.pendingResume = .explicit
+          job.stop(.person)
+        } else {
+          managed.token = token
+          job.control.provide(token)
+          try setState(managed, .running)
+        }
+      } else {
+        managed.token = token
+        if state == .waitingToken {
+          try startJob(managed, token: token)
+        }
       }
     }
   }
@@ -120,6 +155,8 @@ final class TransferManager {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
       guard !state.isFinal else { throw finished(state) }
+      guard !isCancelling(managed) else { throw finished(.cancelled) }
+      managed.pendingResume = nil
       if let job = managed.job { return job.stop(.person) }
       guard state != .paused else { return }
       try managed.entry.update {
@@ -130,17 +167,30 @@ final class TransferManager {
     }
   }
 
-  func resume(_ transferId: String, token: String?) throws {
+  func resume(_ transferId: String, token: String?, endpoint: [String: Any]? = nil) throws {
     let token = try token.map(validToken)
+    let validEnd = try endpoint.map(validEndpoint)
     try queue.sync {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
       guard !state.isFinal else { throw finished(state) }
-      if let token { managed.token = token }
+      guard !isCancelling(managed) else { throw finished(.cancelled) }
+      let endpointChanged = try applyEndpoint(validEnd, to: managed)
       if let job = managed.job {
-        if let token { job.control.provide(token) }
+        if job.control.isHalted {
+          if let token { managed.pendingToken = token }
+          managed.pendingResume = .explicit
+        } else if endpointChanged {
+          if let token { managed.pendingToken = token }
+          managed.pendingResume = .explicit
+          job.stop(.person)
+        } else if let token {
+          managed.token = token
+          job.control.provide(token)
+        }
         return
       }
+      if let token { managed.token = token }
       try startJob(managed, token: managed.token)
     }
   }
@@ -149,9 +199,14 @@ final class TransferManager {
     try queue.sync {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
-      if state == .cancelled { return }
+      if state == .cancelled || isCancelling(managed) { return }
       guard state != .done else { throw finished(state) }
-      if let job = managed.job { return job.stop(.cancel) }
+      managed.pendingResume = nil
+      if let job = managed.job {
+        managed.isCancelling = true
+        job.stop(.cancel)
+        return
+      }
       markCancelled(managed)
     }
   }
@@ -160,18 +215,42 @@ final class TransferManager {
     try queue.sync {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
+      if managed.job != nil {
+        guard isCancelling(managed) else {
+          throw TransferFailure(.notAllowed, "The transfer is still \(state.rawValue); cancel it before forgetting it.")
+        }
+        managed.pendingForget = true
+        return
+      }
       guard state.isFinal else {
         throw TransferFailure(.notAllowed, "The transfer is still \(state.rawValue); cancel it before forgetting it.")
       }
-      deleteSharedCopy(managed.entry.snapshot)
-      managed.entry.removeFromDisk()
-      transfers[transferId] = nil
+      finalizeForget(managed)
     }
   }
 
   func list() -> [[String: Any]] {
     queue.sync {
-      transfers.values.map(\.entry.snapshot).sorted { $0.updatedAt > $1.updatedAt }.map(\.jsRecord)
+      transfers.values
+        .filter { !$0.pendingForget }
+        .map(\.entry.snapshot)
+        .sorted { $0.updatedAt > $1.updatedAt }
+        .map(\.jsRecord)
+    }
+  }
+
+  /// Deletes staged shared-inbox files the person dismissed without sending, strictly inside
+  /// `sharedFolder` and skipping any file referenced by an active upload.
+  func dismissShared(_ uris: [String]) {
+    queue.sync {
+      guard let sharedFolder else { return }
+      let active = activeSharedPaths()
+      for uri in uris {
+        guard let url = URL(string: uri), url.isFileURL else { continue }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard !active.contains(resolved.path) else { continue }
+        removeSharedFile(at: resolved, in: sharedFolder)
+      }
     }
   }
 
@@ -180,7 +259,13 @@ final class TransferManager {
   /// The app came to the front: transfers the background limit or the network paused carry on.
   func resumeAfterInterruption(_ reasons: Set<StopReason>) {
     queue.async {
-      for managed in self.transfers.values where managed.job == nil {
+      for managed in self.transfers.values where !managed.pendingForget && !self.isCancelling(managed) {
+        if let job = managed.job {
+          guard job.control.isHalted, job.control.stopReason != .cancel else { continue }
+          if let stopReason = job.control.stopReason, !reasons.contains(stopReason) { continue }
+          self.recordInterruptionResume(managed, reasons: reasons)
+          continue
+        }
         let record = managed.entry.snapshot
         guard record.state == .paused, let reason = record.pausedReason, reasons.contains(reason) else { continue }
         transferLog.info("resuming \(logId(record.transferId), privacy: .public) after \(reason.rawValue, privacy: .public)")
@@ -197,15 +282,30 @@ final class TransferManager {
   /// when it was first sent (the app was just started).
   func announceWaiting() {
     queue.async {
-      for managed in self.transfers.values where managed.entry.snapshot.state == .waitingToken {
+      for managed in self.transfers.values
+      where !managed.pendingForget && !self.isCancelling(managed) && managed.entry.snapshot.state == .waitingToken {
         self.emit(.onNeedsToken, ["transferId": managed.entry.transferId])
       }
     }
   }
 
-  /// Where events go. The manager outlives a JS reload, so the module swaps this when it is
-  /// created and destroyed; transfers keep running in between.
-  func setEmitter(_ emit: @escaping Emit) { emitterLock.withLock { emitter = emit } }
+  /// Where events go. The manager outlives a JS reload, so each module instance tags itself with
+  /// `owner` and calls `clearEmitter(for:)` on destroy, preventing an old instance tearing down
+  /// after a reload from wiping the new instance's emitter.
+  func setEmitter(owner: ObjectIdentifier? = nil, _ emit: @escaping Emit) {
+    emitterLock.withLock {
+      emitterOwner = owner
+      emitter = emit
+    }
+  }
+
+  func clearEmitter(for owner: ObjectIdentifier) {
+    emitterLock.withLock {
+      guard emitterOwner == owner else { return }
+      emitterOwner = nil
+      emitter = { _, _ in }
+    }
+  }
 
   private func emit(_ event: TransferEvent, _ body: [String: Any]) {
     let current = emitterLock.withLock { emitter }
@@ -232,14 +332,56 @@ final class TransferManager {
   }
 
   private func known(_ transferId: String) throws -> Managed {
-    guard let managed = transfers[transferId] else {
+    guard let managed = transfers[transferId], !managed.pendingForget else {
       throw TransferFailure(.unknownTransfer, "No transfer with that id on this phone; it may have been forgotten.")
     }
     return managed
   }
 
+  private func isCancelling(_ managed: Managed) -> Bool {
+    managed.isCancelling || managed.job?.control.stopReason == .cancel
+  }
+
   private func finished(_ state: TransferState) -> TransferFailure {
     TransferFailure(.notAllowed, "The transfer is already \(state.rawValue); start a new one.")
+  }
+
+  private func applyEndpoint(_ endpoint: ValidEndpoint?, to managed: Managed) throws -> Bool {
+    guard let endpoint else { return false }
+    let current = managed.entry.snapshot
+    let changed = current.host != endpoint.host || current.port != endpoint.port || current.spkiSha256 != endpoint.pin.hex
+    guard changed else { return false }
+    try managed.entry.update {
+      $0.host = endpoint.host
+      $0.port = endpoint.port
+      $0.spkiSha256 = endpoint.pin.hex
+    }
+    return true
+  }
+
+  private func recordInterruptionResume(_ managed: Managed, reasons: Set<StopReason>) {
+    switch managed.pendingResume {
+    case .explicit: break
+    case .afterInterruption(let existing): managed.pendingResume = .afterInterruption(existing.union(reasons))
+    case nil: managed.pendingResume = .afterInterruption(reasons)
+    }
+  }
+
+  private func shouldAutoResume(_ pending: PendingResume?, for reason: StopReason) -> Bool {
+    switch pending {
+    case .explicit: return true
+    case .afterInterruption(let reasons): return reasons.contains(reason)
+    case nil: return false
+    }
+  }
+
+  private func activeSharedPaths() -> Set<String> {
+    Set(transfers.values.compactMap { managed -> String? in
+      let record = managed.entry.snapshot
+      guard record.direction == .upload, record.state != .done, record.state != .cancelled,
+            let path = record.sourcePath else { return nil }
+      return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    })
   }
 
   private func newRecord(_ valid: ValidTransferRequest, direction: TransferDirection) -> StoredTransfer {
@@ -267,6 +409,7 @@ final class TransferManager {
   private func begin(_ stored: StoredTransfer, token: String) throws {
     try admit(stored)
     let managed = Managed(entry: TransferEntry(stored, store: store))
+    managed.token = token
     try managed.entry.update { _ in }
     transfers[stored.transferId] = managed
     try startJob(managed, token: token)
@@ -274,16 +417,35 @@ final class TransferManager {
 
   /// A start for an id this phone already knows: new endpoint and token, then carry on.
   private func restart(_ managed: Managed, with valid: ValidTransferRequest) throws {
-    let state = managed.entry.snapshot.state
-    guard !state.isFinal || state == .failed else { throw finished(state) }
-    managed.token = valid.token
-    if let job = managed.job { return job.control.provide(valid.token) }
-    try managed.entry.update {
-      $0.host = valid.host
-      $0.port = valid.port
-      $0.spkiSha256 = valid.pin.hex
-      $0.connections = valid.connections
+    guard !managed.pendingForget, !isCancelling(managed) else { throw finished(.cancelled) }
+    let current = managed.entry.snapshot
+    guard !current.state.isFinal || current.state == .failed else { throw finished(current.state) }
+    let configChanged = current.host != valid.host || current.port != valid.port
+      || current.spkiSha256 != valid.pin.hex || current.connections != valid.connections
+    if configChanged {
+      try managed.entry.update {
+        $0.host = valid.host
+        $0.port = valid.port
+        $0.spkiSha256 = valid.pin.hex
+        $0.connections = valid.connections
+      }
     }
+    if let job = managed.job {
+      if job.control.isHalted {
+        managed.pendingToken = valid.token
+        managed.pendingResume = .explicit
+      } else if configChanged {
+        managed.pendingToken = valid.token
+        managed.pendingResume = .explicit
+        job.stop(.person)
+      } else {
+        managed.token = valid.token
+        job.control.provide(valid.token)
+        try setState(managed, .running)
+      }
+      return
+    }
+    managed.token = valid.token
     try startJob(managed, token: valid.token)
   }
 
@@ -319,13 +481,18 @@ final class TransferManager {
       $0.error = nil
       $0.errorMessage = nil
     }
-    let control = JobControl(token: token) { [weak self] in self?.tokenNeeded(transferId) }
+    weak var weakControl: JobControl?
+    let control = JobControl(token: token) { [weak self] in
+      guard let control = weakControl else { return }
+      self?.tokenNeeded(transferId, control: control)
+    }
+    weakControl = control
     var environment = JobEnvironment(documentsFolder: documentsFolder)
     environment.policy = policy
     environment.isNetworkAvailable = isNetworkAvailable
-    environment.onProgress = { [weak self, weak managed] bytes in
-      guard let managed else { return }
-      self?.progress(managed, bytes: bytes)
+    environment.onProgress = { [weak self, weak managed, weak control] bytes in
+      guard let managed, let control else { return }
+      self?.progress(managed, control: control, bytes: bytes)
     }
     let job = TransferJob(entry: managed.entry, control: control, partFile: store.partFile(transferId), environment: environment)
     managed.job = job
@@ -342,9 +509,13 @@ final class TransferManager {
     thread.start()
   }
 
-  private func tokenNeeded(_ transferId: String) {
+  private func tokenNeeded(_ transferId: String, control: JobControl) {
     queue.async {
-      guard let managed = self.transfers[transferId], managed.job != nil else { return }
+      guard let managed = self.transfers[transferId],
+            managed.job?.control === control,
+            !control.isHalted,
+            !managed.pendingForget,
+            !self.isCancelling(managed) else { return }
       transferLog.info("token refused for \(logId(transferId), privacy: .public); waiting for a new one")
       managed.token = nil
       self.saveBestEffort(managed.entry) { $0.state = .waitingToken }
@@ -365,17 +536,20 @@ final class TransferManager {
     try managed.entry.update { $0.state = state }
   }
 
-  private func progress(_ managed: Managed, bytes: Int64) {
-    let size = managed.entry.snapshot.size
+  private func progress(_ managed: Managed, control: JobControl, bytes: Int64) {
+    guard !control.isHalted else { return }
+    let record = managed.entry.snapshot
+    guard record.state == .running else { return }
     let speed = managed.meterLock.withLock { managed.meter.record(bytes: bytes, at: ProcessInfo.processInfo.systemUptime) }
-    guard let speed else { return }
-    background.progressed(managed.entry.transferId, bytesDone: bytes)
-    emit(.onProgress, ["transferId": managed.entry.transferId, "bytesDone": bytes, "bytesTotal": size, "bytesPerSecond": speed.rounded()])
+    guard let speed, !control.isHalted else { return }
+    background.progressed(record.transferId, bytesDone: bytes)
+    emit(.onProgress, ["transferId": record.transferId, "bytesDone": bytes, "bytesTotal": record.size, "bytesPerSecond": speed.rounded()])
   }
 
   private func pauseForBackgroundLimit(_ transferId: String) {
     queue.async {
-      guard let job = self.transfers[transferId]?.job else { return }
+      guard let managed = self.transfers[transferId], let job = managed.job, !self.isCancelling(managed) else { return }
+      managed.pendingResume = nil
       transferLog.info("background time ended for \(logId(transferId), privacy: .public)")
       job.stop(.backgroundLimit)
     }
@@ -384,10 +558,29 @@ final class TransferManager {
   private func jobEnded(_ managed: Managed, job: TransferJob, outcome: JobOutcome) {
     guard managed.job === job else { return }
     managed.job = nil
-    if let token = job.control.token { managed.token = token }
+    let freshToken = managed.pendingToken
+    managed.pendingToken = nil
+    managed.token = freshToken ?? job.control.token
     let transferId = managed.entry.transferId
+    let wasCancelling = managed.isCancelling || job.control.stopReason == .cancel
+    let pendingResume = managed.pendingResume
+    let pendingForget = managed.pendingForget
+    managed.isCancelling = false
+    managed.pendingResume = nil
+    managed.pendingForget = false
     background.ended(transferId)
-    switch outcome {
+
+    let effectiveOutcome: JobOutcome
+    if wasCancelling {
+      switch outcome {
+      case .done: effectiveOutcome = outcome
+      case .failed, .stopped: effectiveOutcome = .stopped(.cancel)
+      }
+    } else {
+      effectiveOutcome = outcome
+    }
+
+    switch effectiveOutcome {
     case .done(let size, let savedURL, let savedName):
       transferLog.info("done \(logId(transferId), privacy: .public)")
       saveBestEffort(managed.entry) {
@@ -401,7 +594,20 @@ final class TransferManager {
       if let savedName { event["savedName"] = savedName }
       emit(.onProgress, ["transferId": transferId, "bytesDone": size, "bytesTotal": size, "bytesPerSecond": 0])
       emit(.onDone, event)
+      if pendingForget { finalizeForget(managed) }
     case .failed(let failure):
+      if !pendingForget, case .explicit = pendingResume {
+        transferLog.info("restarting \(logId(transferId), privacy: .public) after explicit resume during failure")
+        do {
+          try startJob(managed, token: managed.token)
+          return
+        } catch let startFailure as TransferFailure {
+          failWithoutStarting(managed, startFailure)
+          return
+        } catch {
+          transferLog.error("restart of \(logId(transferId), privacy: .public) failed to save its state")
+        }
+      }
       transferLog.error("failed \(logId(transferId), privacy: .public): \(failure.code.rawValue, privacy: .public)")
       saveBestEffort(managed.entry) {
         $0.state = .failed
@@ -409,9 +615,23 @@ final class TransferManager {
         $0.errorMessage = failure.message
       }
       emit(.onFailed, ["transferId": transferId, "code": failure.code.rawValue, "message": failure.message])
+      if pendingForget { finalizeForget(managed) }
     case .stopped(.cancel):
       markCancelled(managed)
+      if pendingForget { finalizeForget(managed) }
     case .stopped(let reason):
+      if !pendingForget, shouldAutoResume(pendingResume, for: reason) {
+        transferLog.info("auto-resuming \(logId(transferId), privacy: .public) after \(reason.rawValue, privacy: .public)")
+        do {
+          try startJob(managed, token: managed.token)
+          return
+        } catch let failure as TransferFailure {
+          failWithoutStarting(managed, failure)
+          return
+        } catch {
+          transferLog.error("resume of \(logId(transferId), privacy: .public) failed to save its state")
+        }
+      }
       transferLog.info("paused \(logId(transferId), privacy: .public): \(reason.rawValue, privacy: .public)")
       saveBestEffort(managed.entry) {
         $0.state = .paused
@@ -419,6 +639,12 @@ final class TransferManager {
       }
       emit(.onPaused, ["transferId": transferId, "reason": reason.rawValue])
     }
+  }
+
+  private func finalizeForget(_ managed: Managed) {
+    deleteSharedCopy(managed.entry.snapshot)
+    managed.entry.removeFromDisk()
+    transfers[managed.entry.transferId] = nil
   }
 
   /// Deletes everything native holds for the transfer; the record stays in memory as `cancelled`
@@ -439,15 +665,20 @@ final class TransferManager {
   /// A file shared into AuthDeck is AuthDeck's own copy, kept only for its upload: once the upload
   /// is done, cancelled or forgotten, the copy (and its batch folder, when empty) goes.
   private func deleteSharedCopy(_ record: StoredTransfer) {
-    guard record.direction == .upload, let sharedFolder, let path = record.sourcePath,
-          let batch = sharedBatchFolder(containing: URL(fileURLWithPath: path), in: sharedFolder) else { return }
+    guard record.direction == .upload, let sharedFolder, let path = record.sourcePath else { return }
+    removeSharedFile(at: URL(fileURLWithPath: path), in: sharedFolder)
+  }
+
+  private func removeSharedFile(at file: URL, in sharedFolder: URL) {
+    let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+    guard let batch = sharedBatchFolder(containing: resolved, in: sharedFolder) else { return }
     let fileManager = FileManager.default
     do {
-      if fileManager.fileExists(atPath: path) { try fileManager.removeItem(atPath: path) }
+      if fileManager.fileExists(atPath: resolved.path) { try fileManager.removeItem(at: resolved) }
       guard fileManager.fileExists(atPath: batch.path) else { return }
       if try fileManager.contentsOfDirectory(atPath: batch.path).isEmpty { try fileManager.removeItem(at: batch) }
     } catch {
-      transferLog.error("deleting the shared copy for \(logId(record.transferId), privacy: .public) failed: \((error as NSError).code)")
+      transferLog.error("deleting shared file failed: \((error as NSError).code)")
     }
   }
 }
@@ -456,7 +687,8 @@ final class TransferManager {
 /// elsewhere, so nothing outside the shared folder is ever deleted.
 func sharedBatchFolder(containing file: URL, in sharedFolder: URL) -> URL? {
   let shared = sharedFolder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
-  let parts = file.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+  let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+  let parts = resolved.pathComponents
   guard parts.count == shared.count + 2, Array(parts.prefix(shared.count)) == shared else { return nil }
-  return file.deletingLastPathComponent()
+  return resolved.deletingLastPathComponent()
 }

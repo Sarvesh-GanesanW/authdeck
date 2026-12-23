@@ -45,10 +45,10 @@ export type AgentEvent =
   /** At most about 4 a second per transfer, and once more when it ends. */
   | ({ type: 'transfer.progress'; bytesDone: number; bytesTotal: number; bytesPerSecond: number } & TransferLabel)
   /**
-   * A transfer is over. `savedPath` is where a finished upload was saved (in the receive folder).
+   * A transfer is over. `savedPath` is where a finished upload was saved (in `receiveDir`).
    * `expired`: never started within 10 minutes, or idle for a week.
    */
-  | ({ type: 'transfer.ended'; outcome: 'done' | 'cancelled' | 'expired'; savedPath?: string } & TransferLabel)
+  | ({ type: 'transfer.ended'; outcome: 'done' | 'cancelled' | 'expired'; savedPath?: string; receiveDir?: string } & TransferLabel)
   /** The computer put a file up for a device (the window, the tray or `authdeck send`). */
   | ({ type: 'transfer.offered' } & OfferLabel)
   /**

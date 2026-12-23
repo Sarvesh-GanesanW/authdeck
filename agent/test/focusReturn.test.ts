@@ -203,6 +203,45 @@ describe('focus return on Windows', () => {
     const stuck = winDesktop({ frontAfterRaise: '100' });
     assert.match((await errorOf(createFocusReturn(deps({ platform: 'windows', winHelper: stuck.helper })).returnFocus())).message, /didn't come back/);
   });
+
+  it('aborts cleanly without calling windowBelow when focus leaves the deck or HWND is 0 before previous()', async () => {
+    for (const secondFront of [
+      { window: '200', pid: 77 },
+      { window: '0', pid: 0 },
+      { window: '0', pid: DECK_PID },
+    ]) {
+      const requests: WinHelperRequest[] = [];
+      let calls = 0;
+      const helper = {
+        request: async (request: WinHelperRequest): Promise<WinHelperResponse> => {
+          requests.push(request);
+          if (request.op === 'frontWindow') {
+            calls += 1;
+            return calls === 1 ? { id: '1', ok: true, window: '100', pid: DECK_PID } : { id: '2', ok: true, ...secondFront };
+          }
+          throw new Error(`should not have called ${request.op}`);
+        },
+      };
+      await createFocusReturn(deps({ platform: 'windows', winHelper: helper })).returnFocus();
+      assert.deepEqual(
+        requests.map((r) => r.op),
+        ['frontWindow', 'frontWindow'],
+      );
+    }
+  });
+
+  it('does not treat HWND 0 as deckInFront even if pid matched', async () => {
+    const requests: WinHelperRequest[] = [];
+    const helper = {
+      request: async (request: WinHelperRequest): Promise<WinHelperResponse> => {
+        requests.push(request);
+        if (request.op === 'frontWindow') return { id: '1', ok: true, window: '0', pid: DECK_PID };
+        throw new Error(`unexpected ${request.op}`);
+      },
+    };
+    await createFocusReturn(deps({ platform: 'windows', winHelper: helper })).returnFocus();
+    assert.ok(requests.every((r) => r.op === 'frontWindow'));
+  });
 });
 
 const STACKING = '_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1a00003, 0x2200007, 0x3c00004, 0x4400001\n';
@@ -264,6 +303,40 @@ describe('focus return on Linux X11', () => {
     assert.equal(err.code, 'missing_tool');
     assert.match(err.message, /^xprop is not installed/);
   });
+
+  it('tolerates transient empty active window, missing _NET_WM_PID, and BadWindow in xprop', async () => {
+    const fail = (stderr: string): ProcessOutcome => ({ exitCode: 1, stdout: '', stderr, combined: stderr, timedOut: false });
+    let activeCalls = 0;
+    let active = String(0x4400001);
+    const runner = fakeRunner((line) => {
+      if (line === 'xdotool getactivewindow') {
+        activeCalls += 1;
+        if (activeCalls === 1) return fail('XGetWindowProperty[_NET_ACTIVE_WINDOW] failed (code=1)');
+        if (activeCalls === 2) return ok('999999\n'); // window with no _NET_WM_PID
+        return ok(`${active}\n`);
+      }
+      if (line === 'xdotool getwindowpid 999999') return fail('window 999999 has no pid associated with it.');
+      if (line === `xdotool getwindowpid ${0x4400001}`) return ok(`${DECK_PID}\n`);
+      if (line === 'xprop -root _NET_CLIENT_LIST_STACKING') return ok(STACKING);
+      if (line.startsWith('xprop -id 0x4400001')) return ok(xprops(DECK_PID));
+      if (line.startsWith('xprop -id 0x3c00004')) return fail('X Error of failed request:  BadWindow (invalid Window parameter)');
+      if (line.startsWith('xprop -id 0x2200007')) return ok(xprops(77));
+      if (line.startsWith('xdotool windowactivate --sync')) {
+        active = String(0x2200007);
+        return ok('');
+      }
+      return new Error(`unexpected command: ${line}`);
+    });
+    await createFocusReturn(deps({ platform: 'linux', env: { XDG_SESSION_TYPE: 'x11' }, runCommand: runner })).returnFocus();
+    assert.ok(runner.lines.includes(`xdotool windowactivate --sync ${0x2200007}`));
+  });
+
+  it('still fails with unsupported on X11 display connection errors', async () => {
+    const fail = (stderr: string): ProcessOutcome => ({ exitCode: 1, stdout: '', stderr, combined: stderr, timedOut: false });
+    const runner = fakeRunner(() => fail("Error: Can't open display: (null)"));
+    const err = await errorOf(createFocusReturn(deps({ platform: 'linux', env: { XDG_SESSION_TYPE: 'x11' }, runCommand: runner })).returnFocus());
+    assert.equal(err.code, 'unsupported');
+  });
 });
 
 describe('focus return on Wayland', () => {
@@ -291,5 +364,6 @@ describe('Windows helper contract for focus return', () => {
       assert.ok(script.includes(`'${op}' {`), `the helper loop handles ${op}`);
       assert.ok(script.includes(signature!), `C# defines ${signature}`);
     }
+    assert.ok(script.includes('if (start == IntPtr.Zero) return null;'), 'WindowBelow guards against IntPtr.Zero');
   });
 });

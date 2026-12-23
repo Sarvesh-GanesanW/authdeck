@@ -38,23 +38,36 @@ export class ClipboardSecrets {
     const problem = deckClipboardSecretProblem(text, clearAfterMs);
     if (problem !== null) throw new DeckError('bad-value', problem);
     await this.serialized(async () => {
-      this.pending?.cancel();
-      this.pending = null;
+      // Write first: if writing fails, keep the previous pending clear intact so the earlier code
+      // is still wiped on schedule.
       await this.clipboard.writeText(text as string);
-      const cancel = this.setTimer(() => void this.clearPending(), clearAfterMs as number);
-      this.pending = { text: text as string, cancel };
+      this.pending?.cancel();
+      const entry: { text: string; cancel: () => void } = { text: text as string, cancel: () => undefined };
+      entry.cancel = this.setTimer(() => {
+        void this.clearEntry(entry).catch(() => undefined);
+      }, clearAfterMs as number);
+      this.pending = entry;
     });
   }
 
   /** The timer ran out, or the app is quitting: clears the code if it is still what the clipboard holds. */
   clearPending(): Promise<void> {
+    return this.serialized(() => this.clearActive());
+  }
+
+  private clearEntry(entry: { text: string; cancel: () => void }): Promise<void> {
     return this.serialized(async () => {
-      const pending = this.pending;
-      if (!pending) return;
-      pending.cancel();
-      this.pending = null;
-      if ((await this.clipboard.readText()) === pending.text) this.clipboard.clear();
+      if (this.pending !== entry) return;
+      await this.clearActive();
     });
+  }
+
+  private async clearActive(): Promise<void> {
+    const pending = this.pending;
+    if (!pending) return;
+    pending.cancel();
+    this.pending = null;
+    if ((await this.clipboard.readText()) === pending.text) this.clipboard.clear();
   }
 
   private serialized(job: () => Promise<void>): Promise<void> {
