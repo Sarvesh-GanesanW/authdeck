@@ -50,7 +50,7 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
 
 ### Steps
 
-1. `npm run release:android` writes `dist/AuthDeck-0.6.0-android.aab` (for Play) and `.apk` (for sideloading).
+1. `npm run release:android` writes `dist/AuthDeck-0.6.0-android.aab` (for Play), and two packages for the website: `AuthDeck-0.6.0-android-arm64.apk` for most devices and `AuthDeck-0.6.0-android.apk` for every device.
 2. Play Console › Create app: name AuthDeck, App, Free, accept the declarations.
 3. Fill in the **App content** section:
    - Privacy policy: https://authdeck.in/privacy/
@@ -82,10 +82,11 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
 
 `app.json` sets `ios.config.usesNonExemptEncryption: false` (written to Info.plist as `ITSAppUsesNonExemptEncryption`), so App Store Connect won't ask about encryption on each build.
 
-**Check this before submitting 0.3.0.** Since 0.3.0 the app runs its own encryption, not just what iOS provides:
+**Check this before the first upload.** Since 0.3.0 the app runs its own encryption, not just what iOS provides:
 - the connection to the agent: Noise with X25519 and ChaCha20-Poly1305, and CPace for PIN pairing
 - the 2FA vault: AES-256-GCM, Ed25519 signatures, HKDF
 - env sets (0.4.0): the same algorithms (AES-256-GCM values, Ed25519 signatures, keys sealed with ristretto255 and HKDF), to protect and share the user's own `.env` secrets
+- file transfer (0.5.0): TLS 1.3 to the user's own computer, from the system's own libraries on iOS and from OkHttp on Android
 
 These are standard, published algorithms used to authenticate and to protect the user's own data, which usually puts an app under the mass-market exemption. Still:
 1. Answer App Store Connect's export compliance questions for this release.
@@ -155,4 +156,6 @@ Screens that show a recovery phrase or env set values block screenshots, so they
 - [ ] `npm run release:android` shows your upload key's CN and SHA-256, not the debug key.
 - [ ] `npx expo config --type prebuild` shows the permissions, privacy manifest and `targetSdkVersion` you expect.
 - [ ] Google Play requires new apps and updates to target an Android API level released within the last year. `targetSdkVersion` is 36 (in the `expo-build-properties` plugin); raise it when Play's deadline for the next level arrives.
+- [ ] `privacy.md` names the day it takes effect in place of "TBD".
+- [ ] The release's changes are in `CHANGELOG.md` and on the download page (`site/src/index.html`, "New in").
 - [ ] Privacy policy and data safety answers still match what the app does (for example once team vaults ship; see "Revisit when" in `data-safety.md`).

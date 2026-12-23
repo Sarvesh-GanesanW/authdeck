@@ -4,6 +4,8 @@ Both forms ask about data the developer, or a third party, gets from the app. Au
 
 Env sets (0.4) don't change this. The app sends a set's values only to the user's own paired computer, encrypted end to end to the one process or grant the user allowed. The set file the agent writes into the user's project holds the values encrypted with keys only member devices have. The file also holds, in clear, variable names, member labels (the person's name, which the app asks for once, and the device's name), public keys and times. AuthDeck never commits or pushes it and never contacts a git host. The user commits and pushes it with their own git, to a repo they chose, as with any other file in their project. Teammates' devices read it from their own copy of that repo. Nothing passes through the developer.
 
+File transfer (0.5) and websites (0.6) don't change it either. Files the user picks go straight to their own paired computer over their own network. A website shows keys only after the user put its address on the list in AuthDeck Agent on their computer; the app then hands the keys to that computer, and the computer shows the website their names, signs and colours. A Groundwork project carries an env set only when the user connected a folder to it on the computer. The developer gets nothing in any of these.
+
 ## Google Play: Data safety form
 
 ### Data collection and security
@@ -24,6 +26,8 @@ Why each data type the app touches is not "collected":
 | Env set values (`.env` secrets) | Encrypted on the device; released, at the user's tap, to the user's own paired computer, sealed to the one process or 15-minute grant they allowed; sent over the encrypted connection when the user pushes changes or creates a set from the computer | Goes only to the user's own computer. The developer has no access and runs no server |
 | Env set file (`.authdeck/<set>.env` in the user's project) | Written by the agent on the user's computer into the user's own project folder. Values are encrypted; variable names, member labels, public keys, versions and times are in clear | AuthDeck doesn't transmit it anywhere. The user commits and pushes it with their own git to a repo they chose, which teammates they added read from |
 | The user's name and device names (member labels such as "Maya Rao · Pixel 8"; the app asks for the name once, for env sets, and keeps it on the device) | Shown to the user's other devices, through the paired computer, when one of them joins an env set; written in clear in env set files and teammates' join request files | Goes only to the user's own computer and their own project; seen by people the user chose to share the repo with, never by the developer |
+| Photos, videos and files (file transfer) | Read only when the user picks them or shares them to AuthDeck, and sent over an encrypted connection to the user's own paired computer. Received files are saved on the device | Goes only to the user's own device, never to the developer or a third party |
+| Keys handed over for a website the user allowed (names, signs, colours, and what they do; never 2FA codes or secret text) | Sent to the paired computer, only while a website is on its list. The computer shows the website the names, signs and colours, not what a key does | The user allowed that website themselves, in AuthDeck Agent on their own computer; the developer gets nothing |
 | Key presses and the actions they carry (shortcuts, commands, text snippets, links, 2FA codes to type) | Sent to the paired computer over an encrypted connection | Goes only to the user's own device, never to the developer or a third party |
 | The computer's installed apps and their icons (for the app picker and app keys) | Sent by the user's own paired computer to the app over the encrypted connection; the icons are cached on the device | Comes from the user's own computer and stays on the device; never sent to the developer or a third party |
 | Camera frames | Read on the device to decode pairing, 2FA setup and Google Authenticator export QR codes | Not stored, not transmitted |
@@ -50,8 +54,11 @@ The release manifest keeps only:
 - `VIBRATE`: haptic feedback on key presses.
 - `MODIFY_AUDIO_SETTINGS` (from expo-audio): key click sounds.
 - `USE_BIOMETRIC` and `USE_FINGERPRINT` (from expo-local-authentication): app lock with fingerprint, face or passcode.
+- `POST_NOTIFICATIONS`: the progress of a file transfer. Without it transfers still run.
+- `RUN_USER_INITIATED_JOBS`: a transfer the user started keeps going when they switch apps (Android 14 and later).
+- `FOREGROUND_SERVICE` and `WAKE_LOCK`: the same on Android 13 and older.
 
-Removed with `android.blockedPermissions` because nothing uses them: `ACCESS_WIFI_STATE`, `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `RECORD_AUDIO`, `WAKE_LOCK`.
+Removed with `android.blockedPermissions` because nothing uses them: `ACCESS_WIFI_STATE`, `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `RECORD_AUDIO`.
 
 ## App Store: App Privacy
 

@@ -323,8 +323,8 @@ that a device is still paired before every request and every event it is sent, a
 15 seconds. Everything that writes `agent.json` (the agent, the desktop app and the commands above)
 takes a lock file, `agent.json.lock`, so no change is lost to another one made at the same moment.
 The lock names the process holding it. A lock left by a process that has exited is taken over at
-once, and any lock older than 1.5 seconds is taken over too (a write takes milliseconds). The
-running agent waits at most 0.4 seconds for it, so a stuck lock never freezes the agent; the change
+once, and any lock older than 20 seconds is taken over too (a write takes milliseconds). A command
+waits up to 30 seconds for the lock. The running agent waits at most 0.4 seconds for it, so a stuck lock never freezes the agent; the change
 fails instead, and the desktop app says so if it was an unpair.
 
 A device counts as connected, and its "last seen" time moves, only once it sends its first

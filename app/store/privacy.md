@@ -1,6 +1,6 @@
 # AuthDeck privacy policy
 
-Effective TBD (the 0.5 release date). Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
+Effective TBD (the day version 0.6.0 is released). Applies to the AuthDeck app for iPhone, iPad and Android, to AuthDeck Agent for macOS, Windows and Linux, and to the authdeck.in website.
 
 ## The short version
 
