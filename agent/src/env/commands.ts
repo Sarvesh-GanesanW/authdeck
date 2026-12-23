@@ -463,7 +463,7 @@ export class EnvCommands {
 
   private async disconnect(request: SocketRequest): Promise<EnvDisconnectResult> {
     const left = await this.state.groundwork.disconnect(read.stringField(request.params, 'folder'));
-    return { left: left && { project: left.link.project, projectName: left.link.projectName, files: left.files } };
+    return { left: left && { project: left.link.project, projectName: left.link.projectName, files: left.files, refused: left.refused } };
   }
 
   /**

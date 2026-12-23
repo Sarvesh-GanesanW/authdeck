@@ -41,12 +41,18 @@ export async function envConnect(deps: EnvCliDeps, options: { address: string; c
   return 0;
 }
 
+function isAnotherSet(deps: EnvCliDeps, here: string, there: string): boolean {
+  const [a, b] = [deps.core.checkSetFile(here), deps.core.checkSetFile(there)];
+  return a.ok && b.ok && a.summary.setId !== b.summary.setId;
+}
+
 export async function envDisconnect(deps: EnvCliDeps): Promise<number> {
   const say = deps.stdout;
   const repo = await gitTop(deps.cwd);
   const { left } = await waitForAgent(deps, 'disconnect', { folder: repo?.repoRoot ?? deps.cwd }, { wording: WAITING.release, stream: say });
   if (!left) throw new EnvCliFailure({ code: 'usage', detail: 'This folder is not connected to Groundwork.' });
   say.write(`✔ This folder no longer uses ${groundworkName(left)}. The sets stay there.\n`);
+  for (const name of left.refused) say.write(`${printable(name)} from Groundwork did not pass the check, so it is not put into this repo.\n`);
   if (!repo || left.files.length === 0) return 0;
   const files = left.files.filter(({ name }) => ENV_SET_NAME_PATTERN.test(name));
   if (!(await deps.confirm(`Put the locked files into ${ENV_FOLDER}/ of this repo? [Y/n] `, true))) return 0;
@@ -56,7 +62,12 @@ export async function envDisconnect(deps: EnvCliDeps): Promise<number> {
   if (!(await fs.lstat(folder)).isDirectory()) throw new EnvCliFailure({ code: 'failed', detail: `${ENV_FOLDER} is a link, so nothing was written there.` });
   for (const { name, file } of files) {
     const at = setFilePath(repo.repoRoot, name);
-    if ((await readIfExists(at)) === file) continue;
+    const here = await readIfExists(at);
+    if (here === file) continue;
+    if (here !== null && isAnotherSet(deps, here, file)) {
+      say.write(`${name} in this repo is another set than the one in Groundwork, so it stays as it is.\n`);
+      continue;
+    }
     await fs.rm(at, { force: true });
     await fs.writeFile(at, file, { flag: 'wx' });
     say.write(`Wrote ${ENV_FOLDER}/${name}${ENV_FILE_EXTENSION}.\n`);

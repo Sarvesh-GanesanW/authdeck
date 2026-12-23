@@ -239,8 +239,8 @@ export interface EnvCarryParams {
 }
 
 export interface EnvDisconnectResult {
-  /** Null when the folder wasn't connected. `files`: the locked files, for the repo to carry again. */
-  left: { project: string; projectName: string; files: { name: string; file: string }[] } | null;
+  /** Null when the folder wasn't connected. `files`: the locked files, for the repo to carry again; `refused`: those that failed the check. */
+  left: { project: string; projectName: string; files: { name: string; file: string }[]; refused: string[] } | null;
 }
 
 export interface EnvSocketMethods {

@@ -23,7 +23,7 @@ import type { EnvCommit } from '../protocol';
 import { isId } from '../vault/entry';
 import { COMMIT_HASH_PATTERN, displayText } from './git';
 import type { ProjectRegistry } from './registry';
-import { acceptSetText } from './sets';
+import { acceptSetText, verifySetText } from './sets';
 import { MAX_REQUEST_FILES, readSetFile, setFileLocation, writeSetFile, type RequestFile, type SetFileLocation } from './workTree';
 
 /** In the AuthDeck folder, readable by its owner only: it holds the tokens. */
@@ -216,19 +216,27 @@ export class GroundworkSets {
     return link;
   }
 
-  /** The folder goes back to its repo. The last folder of a project ends the connection and its token. */
-  async disconnect(folder: string): Promise<{ link: GroundworkLink; files: { name: string; file: string }[] } | null> {
+  /**
+   * The folder goes back to its repo. The last folder of a project ends the connection and its token.
+   * Only files that pass the check are given back: the copy holds whatever Groundwork sent last.
+   */
+  async disconnect(folder: string): Promise<{ link: GroundworkLink; files: { name: string; file: string }[]; refused: string[] } | null> {
     const found = this.of(folder);
     if (!found) return null;
     const { link } = found;
-    const files = this.setNames(link).flatMap((name) => {
-      const text = readSetFile(this.location(link, name));
-      return text === null ? [] : [{ name, file: text }];
-    });
+    const files: { name: string; file: string }[] = [];
+    const refused: string[] = [];
+    for (const name of this.setNames(link)) {
+      const location = this.location(link, name);
+      const text = readSetFile(location);
+      if (text === null) continue;
+      if (verifySetText(this.deps.registry, text, location).ok) files.push({ name, file: text });
+      else refused.push(name);
+    }
     this.folders = this.folders.filter((entry) => entry.folder !== found.folder);
     this.save();
     this.dropUnused();
-    return { link, files };
+    return { link, files, refused };
   }
 
   private dropUnused(): void {

