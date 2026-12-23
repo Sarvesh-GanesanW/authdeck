@@ -466,7 +466,7 @@ function listWords(names: string[]): string {
 
 /**
  * A row in the Agent window's Activity list. The agent writes the words: title "Ran with
- * acme-api", detail "npm test · 12 variables", outcome "Inside the 15-min grant". Never a value.
+ * acme-api", detail "npm test with 12 variables", outcome "Inside the 15-min grant". Never a value.
  */
 export interface EnvActivityEntry extends ActivitySummary {
   id: number;

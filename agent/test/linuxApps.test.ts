@@ -71,6 +71,6 @@ describe('Linux app scan', () => {
       '/home/ada/.local/share/flatpak/exports/share/applications',
       '/var/lib/flatpak/exports/share/applications',
       '/var/lib/snapd/desktop/applications',
-    ]);
+    ].map((dir) => path.normalize(dir)));
   });
 });

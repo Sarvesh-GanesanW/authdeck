@@ -100,6 +100,8 @@ describe('colour schemes', () => {
       it('has lines that show where a control is, and the ring of the keyboard', () => {
         readable(cw, 'line of a control', cw.lineStrong, cw.card, 3);
         readable(cw, 'line of a control on the page', cw.lineStrong, cw.page, 3);
+        readable(cw, 'line of something under way', cw.going, cw.card, 3);
+        readable(cw, 'line of something under way on the page', cw.going, cw.page, 3);
         readable(cw, 'ring', cw.ring, cw.page, 3);
         readable(cw, 'ring on a sheet', cw.ring, cw.card, 3);
       });

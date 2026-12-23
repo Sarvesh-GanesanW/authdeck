@@ -306,7 +306,7 @@ function mockTroubles(): void {
  * browser: ?vault=none, locked, troubles, removed, paused, quiet (an admin device not heard from),
  * devices (more than one device, one of them asking to join), or several with commas.
  */
-function applyWebScenario(): void {
+export function applyWebScenario(): void {
   const wanted = (new URLSearchParams((globalThis as { location?: { search?: string } }).location?.search ?? '').get('vault') ?? '').split(',');
   if (wanted.includes('none')) mockStatus('none');
   if (wanted.includes('locked')) mockStatus('locked');
@@ -319,5 +319,3 @@ function applyWebScenario(): void {
     mockIncomingRequest();
   }
 }
-
-applyWebScenario();

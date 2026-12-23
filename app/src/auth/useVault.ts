@@ -11,10 +11,12 @@ import { device } from '../platform/device';
 import type { CodeView, VaultActions, VaultApi } from './contract';
 import { engineActions } from './engine/engine';
 import { useEngineVault } from './engine/store';
-import { mockActions, useMockVault } from './mock';
+import { applyWebScenario, mockActions, useMockVault } from './mock';
 
 /** True when useVault serves the sample vault instead of the real one. */
 export const isMockVault = device.runtime === 'browser';
+// Only there: on a device or in the computer deck nothing in an address may choose what the vault shows or turns on.
+if (isMockVault) applyWebScenario();
 
 const useSnapshot = isMockVault ? useMockVault : useEngineVault;
 /** The vault's actions, for code outside components (the authenticator's surface store). */

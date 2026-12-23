@@ -35,9 +35,9 @@ export function grantMinutes(grant: EnvGrant): number {
 
 export interface GrantRowView {
   grantId: string;
-  /** "acme-api · until 11:58" */
+  /** "acme-api until 11:58" */
   title: string;
-  /** "Pixel 8 · Used by npm run dev." */
+  /** "Allowed on Pixel 8. Used by npm run dev." */
   detail: string;
   endsAt: number;
   /** For End now's accessible name. */
@@ -72,8 +72,8 @@ export function grantBanner(grants: readonly EnvGrant[], now: number, clock: Clo
     rows: live.map((grant) => ({
       grantId: grant.grantId,
       setName: grant.setName,
-      title: `${grant.setName} · until ${clock(grant.endsAt)}`,
-      detail: `${grant.by} · ${usesSentence(grant.uses)}`,
+      title: `${grant.setName} until ${clock(grant.endsAt)}`,
+      detail: `Allowed on ${grant.by}. ${usesSentence(grant.uses)}`,
       endsAt: grant.endsAt,
     })),
   };
@@ -124,12 +124,12 @@ export function grantEndedItem(grant: EnvGrant, reason: EnvGrantEndReason | unde
     kind: 'env',
     at: now,
     title: `Grant for ${grant.setName} ended`,
-    detail: `Allowed on ${grant.by} · ${used}`,
+    detail: `Allowed on ${grant.by}, ${used}`,
     outcome: { text: endWords(grant, reason, now), tone: 'idle' },
   };
 }
 
-/** The agent writes the words ("Ran with acme-api", "npm test · 12 variables", "Inside the 15-min grant"). */
+/** The agent writes the words ("Ran with acme-api", "npm test with 12 variables", "Inside the 15-min grant"). */
 export function envActivityItem(entry: EnvActivityEntry): ActivityItem {
   return { kind: 'env', at: entry.at, title: entry.title, detail: entry.detail, outcome: entry.outcome };
 }

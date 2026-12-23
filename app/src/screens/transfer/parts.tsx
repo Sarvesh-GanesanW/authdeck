@@ -19,7 +19,7 @@ const TRACK_HEIGHT = 2;
 /** One thin line, filled from the left: sand while a file is under way, green once it is there, grey where it stopped. */
 export function ProgressLine({ percent, way }: { percent: number; way: RowView['way'] }) {
   const cw = useColorway();
-  const color = { 'under-way': cw.art.way, done: cw.art.done, stopped: cw.lineStrong }[way];
+  const color = { 'under-way': cw.going, done: cw.art.done, stopped: cw.lineStrong }[way];
   return (
     <View style={{ height: TRACK_HEIGHT, backgroundColor: cw.line }}>
       <View style={{ width: `${percent}%`, height: TRACK_HEIGHT, backgroundColor: color }} />

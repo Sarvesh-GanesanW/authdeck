@@ -1,14 +1,14 @@
 # The AuthDeck website
 
-Static pages in `src/` (the home page and the privacy policy), drawn like the app: the Graphite, Paper and Tide colourways, voxel keys
+Static pages in `src/` (the home page and the privacy policy), with the Graphite, Paper and Tide colourways, voxel keys
 with hard shadows, Pixelify Sans for titles and IBM Plex Mono for text. The hero shows a demo
 video; the deck in the keys section is a demo you can tap. Nothing on the page talks to a
 computer or makes real codes.
 
 ## Build and preview
 
-The build needs the release files in `dist/` (see "Building from source" in the main README) and
-`npm install` done in `app/` (the pixel icons come from there).
+The build needs the release files in `dist/` (see "Building from source" in the main README). Its
+pixel icons are in `icons/`, with their licence.
 
 ```sh
 node site/build.mjs                                       # writes site/out, downloads included
@@ -58,11 +58,9 @@ plays there, but seeking and looping are only reliable on the real host.
 The colour switch is in `src/colorway.js`, which every page loads; `src/site.js` is the home
 page's demo and only the home page loads it.
 
-The mark in the header and footer is the app icon (`app/assets/icon.png`) drawn as an inline SVG,
-one unit per icon voxel. The favicons are a 16-unit version without the drop shadow:
-`src/img/favicon.svg`, and `src/favicon.ico` holding 16, 32 and 48 px PNGs rendered from it at
-exact sizes. `src/img/icon-192.png` and `icon-512.png` (in `src/site.webmanifest`) and
-`icon-180.png` (Apple touch icon) are the full icon.
+The logo in the header and footer is in `src/partials/mark.html`, and the favicons, the touch icon
+and the link picture are in `src/` and `src/img/`. They are made by a script kept with the
+logo's drawing, outside this repository, which writes them here.
 
 ## Publish
 

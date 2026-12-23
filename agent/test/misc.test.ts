@@ -175,14 +175,14 @@ describe('autostart files', () => {
   });
 
   it('puts the file in the per-OS autostart location', () => {
-    assert.equal(autostartFile('macos', '/Users/ada', {}), '/Users/ada/Library/LaunchAgents/dev.authdeck.agent.cli.plist');
-    assert.equal(autostartFile('linux', '/home/ada', {}), '/home/ada/.config/autostart/authdeck-agent.desktop');
+    assert.equal(autostartFile('macos', '/Users/ada', {}), path.normalize('/Users/ada/Library/LaunchAgents/dev.authdeck.agent.cli.plist'));
+    assert.equal(autostartFile('linux', '/home/ada', {}), path.normalize('/home/ada/.config/autostart/authdeck-agent.desktop'));
     assert.equal(autostartFile('windows', 'C:\\Users\\Ada', { APPDATA: 'C:\\Users\\Ada\\AppData\\Roaming' }), 'C:\\Users\\Ada\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\AuthDeck Agent.vbs');
   });
 
   it('knows where the pre-rename agent put its sign-in file', () => {
-    assert.equal(legacyAutostartFile('macos', '/Users/ada', {}), '/Users/ada/Library/LaunchAgents/com.devdeck.agent.plist');
-    assert.equal(legacyAutostartFile('linux', '/home/ada', { XDG_CONFIG_HOME: '/home/ada/.cfg' }), '/home/ada/.cfg/autostart/devdeck-agent.desktop');
+    assert.equal(legacyAutostartFile('macos', '/Users/ada', {}), path.normalize('/Users/ada/Library/LaunchAgents/com.devdeck.agent.plist'));
+    assert.equal(legacyAutostartFile('linux', '/home/ada', { XDG_CONFIG_HOME: '/home/ada/.cfg' }), path.normalize('/home/ada/.cfg/autostart/devdeck-agent.desktop'));
     assert.equal(legacyAutostartFile('windows', 'C:\\Users\\Ada', {}), 'C:\\Users\\Ada\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\DevDeck Agent.vbs');
   });
 });

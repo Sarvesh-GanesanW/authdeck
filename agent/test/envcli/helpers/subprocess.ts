@@ -1,6 +1,7 @@
 /** Runs the command as its own process (for signals, stdio and exit codes), with the fake core. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const ENTRY = path.join(import.meta.dirname, 'entry.ts');
 const AGENT_ROOT = path.join(import.meta.dirname, '..', '..', '..');
@@ -15,7 +16,7 @@ export interface Spawned {
 }
 
 export function spawnCli(argv: string[], options: { cwd: string; home: string; env?: NodeJS.ProcessEnv }): Spawned {
-  const child = spawn(process.execPath, ['--import', path.join(AGENT_ROOT, 'node_modules/tsx/dist/loader.mjs'), ENTRY, ...argv], {
+  const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(AGENT_ROOT, 'node_modules/tsx/dist/loader.mjs')).href, ENTRY, ...argv], {
     cwd: options.cwd,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, AUTHDECK_HOME: options.home, ...options.env },
     stdio: ['ignore', 'pipe', 'pipe'],

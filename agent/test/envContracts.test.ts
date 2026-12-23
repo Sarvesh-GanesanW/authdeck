@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { ENV_LIMITS, ENV_NAME_PATTERN, ENV_SET_NAME_PATTERN, envFileProblemWords, type EnvFileProblem } from '../src/envcore/types';
@@ -102,7 +103,7 @@ describe('env names and caps', () => {
 
 describe('env socket path', () => {
   it('is a socket in the AuthDeck folder, or a per-user pipe on Windows', () => {
-    assert.equal(envSocketPath('/Users/maya/.authdeck', 'darwin', 'maya'), '/Users/maya/.authdeck/agent.sock');
+    assert.equal(envSocketPath('/Users/maya/.authdeck', 'darwin', 'maya'), path.normalize('/Users/maya/.authdeck/agent.sock'));
     assert.equal(envSocketPath('C:\\Users\\maya\\.authdeck', 'win32', 'maya'), '\\\\.\\pipe\\authdeck-agent-maya');
   });
 

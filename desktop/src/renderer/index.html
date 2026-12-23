@@ -10,20 +10,18 @@
 <body>
 <div class="app" id="app">
   <header class="titlebar">
-    <span class="logo c1 raised" aria-hidden="true"></span>
+    <span id="logo" aria-hidden="true"></span>
     <h1>AuthDeck Agent</h1>
     <span class="spacer"></span>
-    <div class="raised" id="back-slot" hidden>
-      <button class="vbtn compact c1" type="button" id="back">Done</button>
+    <div id="back-slot" hidden>
+      <button class="btn small" type="button" id="back">Done</button>
     </div>
-    <div class="raised" id="settings-slot" hidden>
-      <button class="vbtn sq compact quiet c1" type="button" id="settings" aria-haspopup="menu"></button>
-    </div>
-    <div class="pill c1" role="status" id="status"><span class="lamp" id="status-lamp"></span><span id="status-text">Starting…</span></div>
+    <button class="btn square ghost" type="button" id="settings" aria-haspopup="menu" hidden></button>
+    <div class="status idle" role="status" id="status"><span class="dot"></span><span id="status-text">Starting…</span></div>
   </header>
   <main class="view" id="view"></main>
   <footer class="footer" id="footer"></footer>
-  <div class="drop" id="drop" hidden><p class="drop-text c2" id="drop-text"></p></div>
+  <div class="drop" id="drop" hidden><p class="drop-text" id="drop-text"></p></div>
 </div>
 </body>
 </html>

@@ -15,8 +15,8 @@ function grant(grantId: string, setName: string, endsIn: number, overrides: Part
 
 describe('env activity rows', () => {
   it("shows the agent's words for a request or an answer as they are", () => {
-    const entry = { id: 7, at: NOW, kind: 'run' as const, setName: 'acme-api', title: 'Ran with acme-api', detail: 'npm test · 12 variables', outcome: { text: 'Inside the 15-min grant', tone: 'ok' as const } };
-    assert.deepEqual(envActivityItem(entry), { kind: 'env', at: NOW, title: 'Ran with acme-api', detail: 'npm test · 12 variables', outcome: { text: 'Inside the 15-min grant', tone: 'ok' } });
+    const entry = { id: 7, at: NOW, kind: 'run' as const, setName: 'acme-api', title: 'Ran with acme-api', detail: 'npm test with 12 variables', outcome: { text: 'Inside the 15-min grant', tone: 'ok' as const } };
+    assert.deepEqual(envActivityItem(entry), { kind: 'env', at: NOW, title: 'Ran with acme-api', detail: 'npm test with 12 variables', outcome: { text: 'Inside the 15-min grant', tone: 'ok' } });
   });
 
   it('says why a grant ended in the words for each reason the agent gives', () => {
@@ -25,7 +25,7 @@ describe('env activity rows', () => {
       kind: 'env',
       at: NOW,
       title: 'Grant for acme-api ended',
-      detail: 'Allowed on Pixel 8 · used by npm run dev, npm test',
+      detail: 'Allowed on Pixel 8, used by npm run dev, npm test',
       outcome: { text: 'Ended here', tone: 'idle' },
     });
     const words = {
@@ -111,9 +111,9 @@ describe('grant banner', () => {
     assert.deepEqual(
       view.rows.map((row) => [row.grantId, row.title, row.detail]),
       [
-        ['soon', 'billing · until T+4', 'iPad mini · Not used yet.'],
-        ['mid', 'acme-api · until T+9', 'Pixel 8 · Used by a, b and c.'],
-        ['late', 'acme-web · until T+13', 'Pixel 8 · Used by pnpm dev.'],
+        ['soon', 'billing until T+4', 'Allowed on iPad mini. Not used yet.'],
+        ['mid', 'acme-api until T+9', 'Allowed on Pixel 8. Used by a, b and c.'],
+        ['late', 'acme-web until T+13', 'Allowed on Pixel 8. Used by pnpm dev.'],
       ],
     );
   });

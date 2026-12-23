@@ -67,6 +67,8 @@ export interface Colorway {
   /** The ring of the keyboard and of a field being written in. */
   ring: string;
 
+  /** The thin line of something under way: sand, deep enough to be seen on a card. */
+  going: string;
   ok: string;
   okTint: string;
   warn: string;
@@ -111,6 +113,7 @@ const paper: Colorway = {
   tint: '#E0EBE3',
   link: '#0F6148',
   ring: '#14533F',
+  going: '#94762F',
   ok: '#226846',
   okTint: '#D3E6D8',
   warn: '#7A4315',
@@ -156,6 +159,7 @@ const graphite: Colorway = {
   tint: '#1F3C30',
   link: '#8FD3B3',
   ring: '#7FCBA4',
+  going: '#CDB675',
   ok: '#8FD3AF',
   okTint: '#214736',
   warn: '#F0BB8E',
@@ -201,6 +205,7 @@ const tide: Colorway = {
   tint: '#CFE3EA',
   link: '#005369',
   ring: '#024F61',
+  going: '#94762F',
   ok: '#1F5E40',
   okTint: '#D3E6D8',
   warn: '#723E12',
@@ -220,3 +225,8 @@ const tide: Colorway = {
 
 export const COLORWAYS: Record<ColorwayId, Colorway> = { graphite, paper, tide };
 export const COLORWAY_LIST: Colorway[] = [paper, graphite, tide];
+
+/** The logo's colours on light and on dark paper, back card first. */
+export const LOGO = { onLight: ['#4F8C71', '#0F4A38'], onDark: ['#9CC3AE', '#F6F7F3'] };
+/** The frame over the camera's picture, which is the same in every colour scheme. */
+export const ON_CAMERA = '#FFFFFF';

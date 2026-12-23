@@ -120,7 +120,7 @@ export function accountGlyph(account: Pick<AccountView, 'issuer' | 'team'>): Gly
 
 /** The sign in a device's tile, guessed from its name. */
 export function deviceGlyph(device: Pick<DeviceView, 'name'>): GlyphName {
-  return /pad|tab/i.test(device.name) ? 'tablet' : 'phone';
+  return /pad|tab/i.test(device.name) ? 'tablet' : 'smartphone';
 }
 
 /** True when the account matches every word of a search. */

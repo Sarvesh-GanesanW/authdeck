@@ -34,7 +34,7 @@ What a key can do:
 
 You start with four pages of keys (Code, Git, Run and Apps) set up for VS Code on your system. Tap Edit to move keys around, change what they do or add your own. AuthDeck can also switch pages for you when you change apps on your computer.
 
-Keys click when you press them (you can turn that off), a small light on each key shows how its last action went, and a running command marches a line of pixels around its key. There are three colour schemes: Graphite, Paper and Tide.
+Keys click when you press them (you can turn that off), a small dot on each key shows how its last action went, and a running command walks a thin line around its key. There are three colour schemes: Paper, Ink and Tide.
 
 A built-in authenticator:
 - 2FA codes are made on your phone or tablet, and work with no network.
@@ -72,7 +72,7 @@ AuthDeck needs AuthDeck Agent running on a computer on the same network. Downloa
 
 ## Version
 
-0.4.1 (iOS build 8, Android versionCode 8).
+0.5.0 (iOS build 10, Android versionCode 10).
 
 ## Support URL / website, privacy policy and contact
 

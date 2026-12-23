@@ -1,7 +1,7 @@
 /**
  * The deck: a header (pages, computer, Edit, settings) over a tray of dotted paper with the keys, which
  * reaches to every edge of the screen. Pages swipe; Edit lets the keys be changed, added, dragged and
- * removed; holding a key opens a menu. When the computer drops, the keys lie down flat.
+ * removed; holding a key opens a menu. When the computer drops, the keys lose their colours.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
@@ -697,11 +697,12 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
 /**
  * The computer refused this device, or it was paired before the connection was encrypted:
- * ask to pair again, over the keys lying flat.
+ * ask to pair again, over the pale keys under a veil, so no word shows between the two.
  */
 function Unauthorized({ agentId, name, repair }: { agentId: string; name: string; repair: boolean }) {
+  const cw = useColorway();
   return (
-    <View style={styles.over}>
+    <View style={[styles.over, { backgroundColor: cw.veil }]}>
       <Panel style={{ maxWidth: 440, padding: 24, gap: 14 }}>
         <Text variant="heading">{name} needs pairing again</Text>
         <Text tone="dim">

@@ -55,6 +55,8 @@ const DEVICES = {
   'small phone': { width: 360, height: 640, touch: true },
   tablet: { width: 820, height: 1180, touch: true },
   'tablet on its side': { width: 1280, height: 800, touch: true },
+  'small tablet': { width: 600, height: 960, touch: true },
+  'square tablet on its side': { width: 1024, height: 768, touch: true },
 };
 /** The window of the computer deck: a mouse and a keyboard, from as narrow as it goes to a full screen. */
 const WINDOWS = {
@@ -88,6 +90,8 @@ const LOOKS = [
   ['tablet on its side', 'paper'],
   ['tablet on its side', 'graphite'],
   ['tablet on its side', 'tide'],
+  ['small tablet', 'paper'],
+  ['square tablet on its side', 'graphite'],
 ];
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-look-'));
@@ -138,7 +142,7 @@ const HELLO = {
   agentId: 'made-up-computer',
   name: 'Workbench',
   platform: 'linux',
-  version: '0.4.2',
+  version: '0.5.0',
   protocol: Number(/PROTOCOL_VERSION = (\d+)/.exec(fs.readFileSync(path.join(appDir, 'src/protocol.ts'), 'utf8'))?.[1] ?? 2),
   port: WEB_PORT,
 };
@@ -260,6 +264,11 @@ class Tour {
     return this.device in WINDOWS;
   }
 
+  /** Beside the deck there is room for a pane, as useScreen().wide says. */
+  get wide() {
+    return !this.compact && DEVICES[this.device].width >= 900;
+  }
+
   problem(text) {
     this.count++;
     problems.push({ look: `${this.device}, ${this.scheme}`, where: this.where, text });
@@ -374,7 +383,7 @@ class Tour {
     await this.settle();
     const found = new Set();
     for (let part = 0; part < 14; part++) {
-      const { problems: seen, more } = await this.page.evaluate(audit, { first: part === 0, cut: cut.map(String), mouse: this.inWindow });
+      const { problems: seen, more } = await this.page.evaluate(audit, { first: part === 0, cut: cut.map(String), press: this.inWindow ? 32 : 44 });
       for (const text of seen) found.add(text);
       checked++;
       if (!more) break;

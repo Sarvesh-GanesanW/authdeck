@@ -9,9 +9,9 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
+import { ON_CAMERA } from '../../theme/colorways';
 import { useColorway, useScreen } from '../../ui/theme';
 import { LINE, Outline, Plate } from '../../ui/paper';
-
 
 /** How long a "not an AuthDeck code" message stays before the same code may trigger it again. */
 const WRONG_CODE_COOLDOWN_MS = 2500;
@@ -123,7 +123,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
         />
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <View style={{ width: '64%', aspectRatio: 1, opacity: 0.9 }}>
-            <Outline color="#FFFFFF" width={2} />
+            <Outline color={ON_CAMERA} width={2} />
           </View>
         </View>
       </View>

@@ -145,7 +145,8 @@ describe('env socket protocol', () => {
 
   it('refuses to start a second agent on a socket another agent listens on', async () => {
     const second = new EnvAgent({ home: agent.home, socketPath: agent.socketPath, platform: process.platform, agentVersion: 'x', log: () => {}, grantCheckMs: 0 });
-    await assert.rejects(second.start(), /already listening/);
+    // Windows refuses a pipe that is taken with its own words.
+    await assert.rejects(second.start(), /already listening|EADDRINUSE/);
   });
 });
 

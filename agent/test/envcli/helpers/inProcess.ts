@@ -18,6 +18,9 @@ export interface InProcessOptions {
   isTTY?: boolean;
 }
 
+/** Windows names the set file with its own separator; the tests read it the same everywhere. */
+const forward = (text: string) => (process.platform === 'win32' ? text.replaceAll('.authdeck\\', '.authdeck/') : text);
+
 export async function runInProcess(argv: string[], options: InProcessOptions): Promise<CliOutcome & { questions: string[] }> {
   let stdout = '';
   let stderr = '';
@@ -37,5 +40,5 @@ export async function runInProcess(argv: string[], options: InProcessOptions): P
     now: Date.now,
   };
   const code = await runEnvCli(deps, { argv, hasTerminal: false });
-  return { code, stdout, stderr, questions };
+  return { code, stdout: forward(stdout), stderr: forward(stderr), questions };
 }

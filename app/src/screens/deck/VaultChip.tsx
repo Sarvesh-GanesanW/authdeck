@@ -13,9 +13,14 @@ import { useColorway, useScreen } from '../../ui/theme';
 import { HeaderButton, headerMetrics } from './HeaderButton';
 import { useSecond } from './otpClock';
 
+/** Below this width a tablet's header holds only the short forms phones have. */
+const NARROW_HEADER_W = 720;
+
 /** The words and, while the vault is open, the Lock button. Nothing when there is no vault. */
-export function VaultControls({ compact }: { compact: boolean }) {
+export function VaultControls({ compact: phone }: { compact: boolean }) {
   const vault = useVault();
+  const { width } = useScreen();
+  const compact = phone || width < NARROW_HEADER_W;
   if (vault.status !== 'open' && vault.status !== 'locked') return null;
   const open = vault.status === 'open';
   return (

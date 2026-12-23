@@ -11,6 +11,7 @@ import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
 import { deckBridge } from '../../platform/device';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
+import { ON_CAMERA } from '../../theme/colorways';
 import { useColorway, useScreen } from '../../ui/theme';
 import { LINE, Outline, Plate } from '../../ui/paper';
 
@@ -56,7 +57,7 @@ function CameraScanner({ onCode, onTypeKey, label }: { onCode: (text: string) =>
       <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} accessibilityLabel={label} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
         <View style={{ height: '70%', aspectRatio: 1, opacity: 0.9 }}>
-          <Outline color="#FFFFFF" width={2} />
+          <Outline color={ON_CAMERA} width={2} />
         </View>
       </View>
     </View>

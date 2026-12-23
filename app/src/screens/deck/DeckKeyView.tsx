@@ -32,7 +32,7 @@ import { type Geo, slotAt, slotOrigin } from './grid';
 import { otpFaces } from './OtpFace';
 
 const DRAG_HOLD_MS = 170;
-/** Delay between neighbouring keys when the computer comes back and they stand up, for a diagonal wave. */
+/** Delay between neighbouring keys when the computer comes back and they take their colours again, for a diagonal wave. */
 const WAVE_STEP_MS = 35;
 /** Side of the plate that removes a key; what the finger can hit is larger. */
 const BADGE = 22;

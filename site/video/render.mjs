@@ -29,7 +29,7 @@ import { buildSoundtrack } from './soundtrack.mjs';
 const VIDEO = dirname(fileURLToPath(import.meta.url));
 const SITE = dirname(VIDEO);
 const REPO = dirname(SITE);
-const ICON_DIR = join(REPO, 'app', 'node_modules', 'pixelarticons', 'svg');
+const ICON_DIR = join(REPO, 'site', 'icons');
 const OUT = join(VIDEO, 'out');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const WIDTH = 1920;
@@ -37,7 +37,7 @@ const HEIGHT = 1080;
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
-/* ---------- Static server: the scene, the site's fonts and the app's pixel icons ---------- */
+/* ---------- Static server: the scene, the site's fonts and pixel icons ---------- */
 
 function resolveRequest(url) {
   const path = decodeURIComponent(new URL(url, 'http://x').pathname);

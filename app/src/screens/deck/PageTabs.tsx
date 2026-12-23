@@ -240,6 +240,8 @@ function Segment({
       delayLongPress={LONG_PRESS_MS}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
+      // The browser reads only this name of it.
+      aria-selected={selected}
       accessibilityLabel={`${page.name || 'Untitled'}${followed}`}
       accessibilityHint={showChevron ? 'Opens page settings' : undefined}
       {...webProps({

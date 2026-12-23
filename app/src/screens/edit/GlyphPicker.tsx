@@ -52,7 +52,6 @@ const SUGGESTED: GlyphName[] = [
   'columns-2',
   'message-square',
   'bot',
-  'sparkles',
   'upload',
   'download',
   'lock',

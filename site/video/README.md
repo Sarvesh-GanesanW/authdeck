@@ -2,7 +2,7 @@
 
 A 31.6-second motion piece (1920x1080, 30 fps, H.264 + AAC; 32 to 34 s in the music versions) built as code, so it can be changed and re-rendered.
 
-- `scene.html`, `scene.css`: every scene's layout, drawn the way the site and app draw (Graphite tokens, voxel corners, hard shadows, Pixelify Sans and IBM Plex Mono from `../src/fonts`, pixelarticons from `app/node_modules`).
+- `scene.html`, `scene.css`: every scene's layout, drawn the way the site and app draw (Graphite tokens, voxel corners, hard shadows, Pixelify Sans and IBM Plex Mono from `../src/fonts`, pixelarticons from `../icons`).
 - `scene.js`: the timeline. `promo.render(t)` sets the exact state for time t; nothing animates on its own. Scene times, taps and copy all live here.
 - `render.mjs`: serves the scene, drives headless Chrome over CDP, captures every frame and encodes with ffmpeg. With `--music` it cuts the video to that track's beat.
 - `beat-sync.mjs`: fits the story timeline onto a beat grid. Cuts, taps and the three success moments move onto beats (cuts onto bar lines when that costs under 0.3 s), the end-card logo press lands on a bar line, story time stretches linearly between them (0.7x to 1.4x), and every caption keeps at least 0.3 s a word plus 1 s on screen.
@@ -12,7 +12,7 @@ A 31.6-second motion piece (1920x1080, 30 fps, H.264 + AAC; 32 to 34 s in the mu
 
 ## Render
 
-Needs Node 22, Google Chrome and ffmpeg, and `npm install` in `app/` (for the icons).
+Needs Node 22, Google Chrome and ffmpeg.
 
 ```sh
 node site/video/render.mjs                     # effects only: site/video/out/authdeck-promo.mp4 (about a minute)

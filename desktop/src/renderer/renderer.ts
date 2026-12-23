@@ -1,9 +1,10 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
 import { formatBytes, formatRate, percentDone, timeLeftWords } from '../../../agent/src/transfer/progressWords.ts';
-import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type ReceiveDirView, type ViewState } from '../shared/state';
+import { isComputerDeck, showsPairing, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type QrImage, type ReceiveDirView, type ViewState } from '../shared/state';
 import type { TransferRowView } from '../shared/transfers';
+import { icon, landDrawing, logo, shape, signDrawing } from './art';
 import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, timeLeft, type OutcomeView, type Tone } from './format';
-import { ICONS, type IconName } from './icons';
+import type { IconName } from './icons';
 
 declare global {
   interface Window {
@@ -14,9 +15,8 @@ declare global {
 const api = window.authdeck;
 const COPIED_FEEDBACK_MS = 1500;
 const COUNTDOWN_TICK_MS = 1000;
-/** Shown in the PIN slots and the address while pairing is closed: nothing secret, nothing stale. */
+/** Shown in the PIN slots while pairing is closed: nothing secret, nothing stale. */
 const CLOSED_PIN = '------';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 type Child = Node | string;
 
@@ -35,30 +35,19 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, chi
   return element;
 }
 
-function icon(name: IconName, size = 24): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', ICONS[name]);
-  svg.append(path);
-  return svg;
-}
-
-function raised(child: Node, className = ''): HTMLDivElement {
-  return h('div', { class: `raised ${className}`.trim() }, [child]);
-}
-
 /** Stable id so keyboard focus survives a re-render. */
 function key<T extends HTMLElement>(element: T, focusKey: string): T {
   element.dataset.focusKey = focusKey;
   return element;
 }
 
+/** A button with words is `btn`; `primary` fills the one button a view is for. */
 function button(label: Child[], props: Props & { focusKey: string }): HTMLButtonElement {
-  return key(h('button', { ...props, class: `vbtn c1 ${props.class ?? ''}`.trim(), attrs: { type: 'button', ...props.attrs } }, label), props.focusKey);
+  return key(h('button', { ...props, class: `btn ${props.class ?? ''}`.trim(), attrs: { type: 'button', ...props.attrs } }, label), props.focusKey);
+}
+
+function dot(tone: Tone): HTMLSpanElement {
+  return h('span', { class: `dot ${tone}` });
 }
 
 let latest: ViewState | null = null;
@@ -66,7 +55,9 @@ let copiedUntil = 0;
 
 function renderHeader(state: ViewState): void {
   const status = statusOf({ agent: state.agent, pairedDevices: usableDevices(state), needsAccessibility: state.needsAccessibility });
-  document.getElementById('status-lamp')!.className = `lamp ${status.tone}`;
+  const chip = document.getElementById('status')!;
+  chip.className = `status ${status.tone}`;
+  chip.setAttribute('title', status.text);
   document.getElementById('status-text')!.textContent = status.text;
   document.getElementById('back-slot')!.hidden = !(showsPairing(state) && usableDevices(state) > 0);
   renderSettings(state.receiveDir);
@@ -74,7 +65,7 @@ function renderHeader(state: ViewState): void {
 
 /** The settings button by the status: its tooltip says where received files go, in full. */
 function renderSettings(receiveDir: ReceiveDirView | null): void {
-  document.getElementById('settings-slot')!.hidden = receiveDir === null;
+  document.getElementById('settings')!.hidden = receiveDir === null;
   if (!receiveDir) return;
   const settings = document.getElementById('settings')!;
   const words = `Settings. Received files are saved to ${receiveDir.full}`;
@@ -82,25 +73,26 @@ function renderSettings(receiveDir: ReceiveDirView | null): void {
   settings.setAttribute('aria-label', words);
 }
 
-function pinCaps(pin: string | null): HTMLDivElement {
-  const caps = [...(pin ?? CLOSED_PIN)].map((digit) => h('span', { class: 'cap c1' }, [digit]));
-  const half = Math.ceil(caps.length / 2);
-  const children = [...caps.slice(0, half).map((cap) => raised(cap)), h('span', { class: 'gap' }), ...caps.slice(half).map((cap) => raised(cap))];
+function pinDigits(pin: string | null): HTMLDivElement {
+  const digits = [...(pin ?? CLOSED_PIN)].map((digit) => h('span', { class: 'digit' }, [digit]));
+  const half = Math.ceil(digits.length / 2);
+  const children = [...digits.slice(0, half), h('span', { class: 'gap' }), ...digits.slice(half)];
   const label = pin ? `PIN ${pin.slice(0, 3)} ${pin.slice(3)}` : 'No PIN: pairing is closed';
-  return h('div', { class: 'pin', attrs: { role: 'group', 'aria-label': label } }, children);
+  return h('div', { class: pin ? 'pin' : 'pin closed', attrs: { role: 'group', 'aria-label': label } }, children);
 }
 
-/** The QR code, or an empty square of the same size while pairing is closed. */
-function qrCode(computerName: string, size: number, path: string): HTMLElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', path ? `Pairing QR code for ${computerName}` : 'No QR code: pairing is closed');
-  svg.setAttribute('shape-rendering', 'crispEdges');
-  const dark = document.createElementNS(SVG_NS, 'path');
-  dark.setAttribute('d', path);
-  svg.append(dark);
-  return h('figure', { class: 'raised' }, [h('div', { class: 'qr c2' }, [svg])]);
+/** The QR code on white, so every camera reads it, or a drawing of the same size while pairing is closed. */
+function qrCode(computerName: string, qr: QrImage | null): HTMLElement {
+  if (!qr) {
+    return h('figure', { class: 'frame' }, [h('div', { class: 'qr closed', attrs: { role: 'img', 'aria-label': 'No QR code: pairing is closed' } }, [signDrawing('lock', 168)])]);
+  }
+  const svg = shape('svg', { viewBox: `0 0 ${qr.size} ${qr.size}`, role: 'img', 'aria-label': `Pairing QR code for ${computerName}`, 'shape-rendering': 'crispEdges' }, [shape('path', { d: qr.path })]);
+  return h('figure', { class: 'frame' }, [h('div', { class: 'qr' }, [svg])]);
+}
+
+/** A line that asks for attention, in copper, with the sign for it. */
+function caution(words: string, className = ''): HTMLParagraphElement {
+  return h('p', { class: `caution ${className}`.trim() }, [icon('triangle-exclamation-point'), h('span', {}, [words])]);
 }
 
 /** "Pairing open for 9:59", kept current by the countdown tick without redrawing the view. */
@@ -108,15 +100,16 @@ function pairingClock(closesAt: number | null): string {
   return closesAt === null ? 'Pairing is closed. Open it again to show a new PIN and QR code.' : `Pairing open for ${timeLeft(closesAt, Date.now())}`;
 }
 
-function pairView(state: ViewState): Child[] {
-  if (state.agent.state !== 'running') return [];
-  const { hosts, port, pairing, keyWords } = state.agent;
-  const address = hosts.length > 0 ? `${hosts[0]}:${port}` : 'Connect this computer to Wi-Fi or Ethernet';
+function addressRow(state: ViewState, hosts: string[], port: number, open: boolean): Child[] {
+  const newPin = button([icon('refresh-cw'), open ? 'New PIN' : 'Open pairing'], { class: open ? '' : 'primary', focusKey: 'new-pin', onClick: () => api.openPairing() });
+  // With no network there is no address to show or copy.
+  if (hosts.length === 0) return [h('div', { class: 'address-row' }, [caution('Connect this computer to Wi-Fi or Ethernet'), newPin])];
+  const address = `${hosts[0]}:${port}`;
   const copied = Date.now() < copiedUntil;
   const copy = button([icon(copied ? 'check' : 'copy')], {
-    class: 'sq',
+    class: 'square',
     focusKey: 'copy',
-    attrs: { 'aria-label': copied ? 'Address copied' : 'Copy address' },
+    attrs: { 'aria-label': copied ? 'Address copied' : 'Copy address', title: copied ? 'Address copied' : 'Copy address' },
     onClick: () => {
       api.copyAddress();
       copiedUntil = Date.now() + COPIED_FEEDBACK_MS;
@@ -124,64 +117,62 @@ function pairView(state: ViewState): Child[] {
       setTimeout(render, COPIED_FEEDBACK_MS);
     },
   });
-  copy.disabled = hosts.length === 0;
+  return [h('div', { class: 'address-row' }, [h('div', { class: 'address', attrs: { role: 'group', 'aria-label': 'Address', title: address } }, [address]), copy, newPin])];
+}
+
+function pairView(state: ViewState): Child[] {
+  if (state.agent.state !== 'running') return [];
+  const { hosts, port, pairing, keyWords } = state.agent;
   const text = h('section', { class: 'pair-text' }, [
     h('h2', {}, ['Pair your tablet or phone']),
     ...repairNote(state),
     h('p', {}, ['Open AuthDeck on it and scan this code.']),
     h('p', {}, [`Or pick ${state.computerName} in the app and type this PIN:`]),
-    pinCaps(pairing?.pin ?? null),
-    h('p', { class: 'key-words', attrs: { id: 'pairing-clock', role: 'timer', 'aria-live': 'off' } }, [pairingClock(pairing?.closesAt ?? null)]),
+    pinDigits(pairing?.pin ?? null),
+    h('p', { class: 'clock', attrs: { id: 'pairing-clock', role: 'timer', 'aria-live': 'off' } }, [pairingClock(pairing?.closesAt ?? null)]),
+    ...addressRow(state, hosts, port, pairing !== null),
     h('p', { class: 'key-words' }, [
-      'Key words ',
+      h('span', { class: 'key-words-label' }, ['Key words']),
       // Six words in two lines of three, so they fit the pairing column.
       h('strong', {}, [keyWords.slice(0, 3).join(' · ')]),
-      h('br', {}, []),
       h('strong', {}, [keyWords.slice(3).join(' · ')]),
-      h('span', {}, [`. After pairing, the app shows the same words for ${state.computerName}.`]),
-    ]),
-    h('div', { class: 'address-row' }, [
-      h('div', { class: 'field c1', attrs: { 'aria-label': 'Address' } }, [address]),
-      raised(copy),
-      raised(button([icon('refresh'), pairing ? 'New PIN' : 'Open pairing'], { focusKey: 'new-pin', onClick: () => api.openPairing() })),
+      h('span', { class: 'key-words-note' }, [`After pairing, the app shows the same words for ${state.computerName}.`]),
     ]),
   ]);
-  const qr = pairing?.qr ?? { size: 29, path: '' };
-  return [h('div', { class: 'pair well c2' }, [qrCode(state.computerName, qr.size, qr.path), text])];
+  return [h('div', { class: 'canvas pair', attrs: { 'data-scroll': 'pair' } }, [qrCode(state.computerName, pairing?.qr ?? null), text])];
 }
 
 /** Shown while devices paired before the update still need to pair again. */
 function repairNote(state: ViewState): Child[] {
   const waiting = state.devices.filter((device) => device.needsRepair).map((device) => device.deviceName);
   if (waiting.length === 0) return [];
-  return [h('p', { class: 'repair-note' }, [`AuthDeck now encrypts the connection, so ${waiting.join(', ')} must pair once more. Keys and pages stay on the device.`])];
+  return [caution(`AuthDeck now encrypts the connection, so ${waiting.join(', ')} must pair once more. Keys and pages stay on the device.`, 'repair')];
 }
 
-/** "Open a deck here" until the deck is paired, then "Open deck". Both fit the 256 px devices column on one line. */
+/** "Open a deck here" until the deck is paired, then "Open deck". Both fit the devices column on one line. */
 function deckButton(state: ViewState, compact = false): HTMLElement {
   const label = state.devices.some(isComputerDeck) ? 'Open deck' : 'Open a deck here';
-  return raised(button([icon('computer', compact ? 20 : 24), label], { class: compact ? 'compact' : '', focusKey: 'open-deck', onClick: () => api.openDeck() }), compact ? '' : 'add');
+  return button([icon('laptop'), label], { class: compact ? 'small' : '', focusKey: 'open-deck', onClick: () => api.openDeck() });
 }
 
 function deviceIcon(device: DeviceView): IconName {
-  if (isComputerDeck(device)) return 'computer';
-  return device.form === 'phone' ? 'phone' : 'tablet';
+  if (isComputerDeck(device)) return 'laptop';
+  return device.form === 'phone' ? 'smartphone' : 'tablet';
 }
 
 function deviceState(device: DeviceView): HTMLElement {
   if (device.needsRepair) {
-    return h('span', { class: 'device-state', attrs: { title: 'AuthDeck now encrypts the connection. Pair this device again from the app.' } }, [h('span', { class: 'lamp warn' }), 'Must pair again']);
+    return h('span', { class: 'device-state warn', attrs: { title: 'AuthDeck now encrypts the connection. Pair this device again from the app.' } }, [icon('triangle-exclamation-point', 14), 'Must pair again']);
   }
-  const lamp = h('span', { class: `lamp ${device.connected ? 'ok' : ''}`.trim() });
-  if (device.connected) return h('span', { class: 'device-state' }, [lamp, 'Connected']);
+  if (device.connected) return h('span', { class: 'device-state ok' }, [dot('ok'), 'Connected']);
   const seen = lastSeen(device.lastSeenAt);
-  return h('span', { class: 'device-state', attrs: { title: seen.full } }, [lamp, seen.short]);
+  return h('span', { class: 'device-state', attrs: { title: seen.full } }, [dot('idle'), seen.short]);
 }
 
 /** On the computer deck's row: the way out when its storage on this computer is damaged. */
 function resetDeckButton(): HTMLElement {
-  return button([icon('refresh')], {
-    class: 'sq small quiet',
+  return button([icon('refresh-cw')], {
+    class: 'square ghost',
     focusKey: 'reset-deck',
     attrs: { 'aria-label': 'Reset deck', title: 'Reset deck' },
     onClick: () => api.resetDeck(),
@@ -191,50 +182,55 @@ function resetDeckButton(): HTMLElement {
 /**
  * The deck only ever runs on this computer (the agent refuses it from anywhere else), so its row
  * is just "Deck": the computer's name, or even "This computer", is cut short by the row's two
- * buttons in the 256 px column. The full name stays in the tooltip.
+ * buttons in the narrow column. The full name stays in the tooltip.
  */
 function deviceTitle(device: DeviceView): string {
   return isComputerDeck(device) ? 'Deck' : device.deviceName;
 }
 
-function deviceCard(device: DeviceView): HTMLElement {
-  const state = deviceState(device);
-  const title = deviceTitle(device);
-  return raised(
-    h('div', { class: 'device c1' }, [
-      h('span', { class: 'tile c1', attrs: { 'aria-hidden': 'true' } }, [icon(deviceIcon(device))]),
-      h('div', { class: 'device-text' }, [
-        h('span', { class: 'device-name', attrs: { title: isComputerDeck(device) ? `The deck on ${device.deviceName}` : device.deviceName } }, [title]),
-        state,
-      ]),
-      ...(isComputerDeck(device) ? [resetDeckButton()] : []),
+function deviceRow(device: DeviceView): HTMLLIElement {
+  const deck = isComputerDeck(device);
+  return h('li', { class: 'device' }, [
+    icon(deviceIcon(device), 20),
+    h('div', { class: 'device-text' }, [
+      h('span', { class: 'device-name', attrs: { title: deck ? `The deck on ${device.deviceName}` : device.deviceName } }, [deviceTitle(device)]),
+      deviceState(device),
+    ]),
+    h('div', { class: 'device-actions' }, [
+      ...(deck ? [resetDeckButton()] : []),
       button([icon('unlink')], {
-        class: 'sq small quiet',
+        class: 'square ghost',
         focusKey: `unpair-${device.deviceId}`,
-        attrs: { 'aria-label': isComputerDeck(device) ? 'Unpair the deck on this computer' : `Unpair ${device.deviceName}`, title: 'Unpair' },
+        attrs: { 'aria-label': deck ? 'Unpair the deck on this computer' : `Unpair ${device.deviceName}`, title: 'Unpair' },
         onClick: () => api.unpair(device.deviceId),
       }),
     ]),
-  );
+  ]);
 }
 
 function activityOutcome(item: ActivityItem): OutcomeView {
   return item.kind === 'action' ? outcomeView(item.outcome) : item.outcome;
 }
 
+/** The sign beside an outcome, so it isn't said by colour alone. A quiet one has none. */
+function outcomeSign(item: ActivityItem, tone: Tone): Node[] {
+  if (item.kind === 'action' && item.outcome.state === 'running') return [icon('clock', 14)];
+  const signs: Record<Tone, IconName | null> = { ok: 'check', warn: 'triangle-exclamation-point', bad: 'circle-x', idle: null };
+  const name = signs[tone];
+  return name ? [icon(name, 14)] : [];
+}
+
 /** Env rows carry a key before the title, as in the design. */
 function activityRow(item: ActivityItem): HTMLLIElement {
   const outcome = activityOutcome(item);
-  const result = h('span', { class: `result ${outcome.tone === 'bad' ? 'bad' : ''}`.trim(), attrs: { title: outcome.explanation ?? outcome.text } }, [
-    h('span', { class: `lamp ${outcome.tone}` }),
-    h('span', {}, [outcome.text]),
-  ]);
-  const title: Child[] = item.kind === 'env' ? [icon('key', 16), h('span', {}, [item.title])] : [item.title];
+  const result = h('span', { class: `result ${outcome.tone}`, attrs: { title: outcome.explanation ?? outcome.text } }, [...outcomeSign(item, outcome.tone), h('span', {}, [outcome.text])]);
+  const title: Child[] = item.kind === 'env' ? [icon('key-round', 14), h('span', {}, [item.title])] : [item.title];
   return h('li', { class: 'row' }, [
     h('span', { class: 'time' }, [clockTime(item.at)]),
     h('span', { class: 'what' }, [
       h('span', { class: `what-title ${item.kind === 'env' ? 'env' : ''}`.trim(), attrs: { title: item.title } }, title),
-      h('span', { class: 'what-detail', attrs: { title: item.detail } }, [item.detail]),
+      // What a key ran is read by the machine; what happened to an env set is a sentence.
+      h('span', { class: `what-detail ${item.kind === 'action' ? 'code' : ''}`.trim(), attrs: { title: item.detail } }, [item.detail]),
     ]),
     result,
   ]);
@@ -243,11 +239,11 @@ function activityRow(item: ActivityItem): HTMLLIElement {
 /** The result column of a transfer row: what can be done with it now, or how it ended. */
 function transferResult(row: TransferRowView, state: ViewState): HTMLElement {
   if (row.state === 'waiting' || row.state === 'moving') {
-    return raised(button(['Cancel'], { class: 'compact', focusKey: `cancel-${row.rowId}`, attrs: { 'aria-label': `Cancel ${row.name}` }, onClick: () => api.cancelTransfer(row.rowId) }), 'row-action');
+    return button(['Cancel'], { class: 'small row-action', focusKey: `cancel-${row.rowId}`, attrs: { 'aria-label': `Cancel ${row.name}` }, onClick: () => api.cancelTransfer(row.rowId) });
   }
   if (row.canShow) {
     const label = showInFolderLabel(state.platform);
-    return raised(button([label], { class: 'compact', focusKey: `show-${row.rowId}`, attrs: { 'aria-label': `${label}: ${row.name}` }, onClick: () => api.showReceivedFile(row.rowId) }), 'row-action');
+    return button([label], { class: 'small row-action', focusKey: `show-${row.rowId}`, attrs: { 'aria-label': `${label}: ${row.name}` }, onClick: () => api.showReceivedFile(row.rowId) });
   }
   const sending = row.direction === 'send';
   const ending: Record<'done' | 'failed' | 'cancelled', { tone: Tone; text: string }> = {
@@ -256,7 +252,8 @@ function transferResult(row: TransferRowView, state: ViewState): HTMLElement {
     cancelled: { tone: 'idle', text: 'Cancelled' },
   };
   const { tone, text } = ending[row.state];
-  return h('span', { class: `result ${tone === 'bad' ? 'bad' : ''}`.trim(), attrs: { title: row.reason ?? text } }, [h('span', { class: `lamp ${tone}` }), h('span', {}, [text])]);
+  const sign: Child[] = tone === 'ok' ? [icon('check', 14)] : tone === 'bad' ? [icon('circle-x', 14)] : [];
+  return h('span', { class: `result ${tone}`, attrs: { title: row.reason ?? text } }, [...sign, h('span', {}, [text])]);
 }
 
 /** The line under a transfer's name: progress, what it waits for, or how it ended. */
@@ -273,10 +270,10 @@ function transferDetail(row: TransferRowView): { text: string; title: string } {
       if (row.bytesPerSecond > 0) parts.push(formatRate(row.bytesPerSecond));
       const left = timeLeftWords(row.size - row.bytesDone, row.bytesPerSecond);
       if (left) parts.push(left);
-      return { text: parts.join(' · '), title: `${sizes}, ${row.direction === 'send' ? 'to' : 'from'} ${row.deviceName}` };
+      return { text: parts.join(', '), title: `${sizes}, ${row.direction === 'send' ? 'to' : 'from'} ${row.deviceName}` };
     }
     case 'done': {
-      const text = `${row.direction === 'send' ? 'To' : 'From'} ${row.deviceName} · ${formatBytes(row.size)}`;
+      const text = `${row.direction === 'send' ? 'To' : 'From'} ${row.deviceName}, ${formatBytes(row.size)}`;
       return { text, title: text };
     }
     case 'failed':
@@ -314,15 +311,13 @@ function grantLeft(endsAt: number): string {
   return `${timeLeft(endsAt, Date.now())} left`;
 }
 
-function endNowButton(grantId: string, setName: string, compact: boolean): HTMLElement {
-  return raised(
-    button(['End now'], {
-      class: compact ? 'compact' : '',
-      focusKey: `end-grant-${grantId}`,
-      attrs: { 'aria-label': `End now: ${setName}` },
-      onClick: () => api.endGrant(grantId),
-    }),
-  );
+function endNowButton(grantId: string, setName: string): HTMLButtonElement {
+  return button(['End now'], {
+    class: 'small',
+    focusKey: `end-grant-${grantId}`,
+    attrs: { 'aria-label': `End now: ${setName}` },
+    onClick: () => api.endGrant(grantId),
+  });
 }
 
 function grantRow(row: GrantRowView): HTMLLIElement {
@@ -332,7 +327,7 @@ function grantRow(row: GrantRowView): HTMLLIElement {
       h('span', { class: 'what-detail', attrs: { title: row.detail } }, [row.detail]),
     ]),
     grantClock(row.endsAt),
-    endNowButton(row.grantId, row.setName, true),
+    endNowButton(row.grantId, row.setName),
   ]);
 }
 
@@ -340,39 +335,32 @@ function grantRow(row: GrantRowView): HTMLLIElement {
 function grantBannerView(state: ViewState): Child[] {
   const view = grantBanner(state.grants, Date.now(), clockTime);
   if (!view) return [];
-  const keyIcon = h('span', { class: 'grant-icon' }, [icon('key', 36)]);
   if (view.kind === 'one') {
     return [
-      h('div', { class: 'raised', attrs: { role: 'status', 'aria-label': 'Open env grant' } }, [
-        h('div', { class: 'banner c2' }, [
-          keyIcon,
-          h('div', { class: 'banner-text' }, [h('h2', {}, [view.title]), h('p', {}, [`${view.detail} `, grantClock(view.endsAt), '.'])]),
-          endNowButton(view.grantId, view.setName, false),
-        ]),
+      h('div', { class: 'banner', attrs: { role: 'status', 'aria-label': 'Open env grant' } }, [
+        icon('key-round', 22),
+        h('div', { class: 'banner-text' }, [h('h2', {}, [view.title]), h('p', {}, [`${view.detail} `, grantClock(view.endsAt), '.'])]),
+        endNowButton(view.grantId, view.setName),
       ]),
     ];
   }
-  const endAll = raised(button(['End all'], { focusKey: 'end-all-grants', onClick: () => api.endAllGrants() }));
+  const endAll = button(['End all'], { class: 'small', focusKey: 'end-all-grants', onClick: () => api.endAllGrants() });
   return [
-    h('div', { class: 'raised', attrs: { role: 'status', 'aria-label': 'Open env grants' } }, [
-      h('div', { class: 'banner grants c2' }, [
-        h('div', { class: 'grants-head' }, [keyIcon, h('h2', {}, [view.title]), endAll]),
-        h('ol', { class: 'grant-list' }, view.rows.map(grantRow)),
-      ]),
+    h('div', { class: 'banner grants', attrs: { role: 'status', 'aria-label': 'Open env grants' } }, [
+      h('div', { class: 'grants-head' }, [icon('key-round', 22), h('h2', {}, [view.title]), endAll]),
+      h('ol', { class: 'grant-list', attrs: { 'data-scroll': 'grants' } }, view.rows.map(grantRow)),
     ]),
   ];
 }
 
 function accessibilityBanner(): HTMLElement {
-  return h('div', { class: 'raised', attrs: { role: 'alert' } }, [
-    h('div', { class: 'banner c2' }, [
-      icon('alert', 36),
-      h('div', { class: 'banner-text' }, [
-        h('h2', {}, ['Turn on Accessibility for AuthDeck Agent']),
-        h('p', {}, ['macOS blocks key presses and typed text until you allow it. Opening apps, links and commands still works.']),
-      ]),
-      raised(button(['Open System Settings', icon('external')], { class: 'primary', focusKey: 'open-settings', onClick: () => api.openAccessibilitySettings() })),
+  return h('div', { class: 'banner', attrs: { role: 'alert' } }, [
+    icon('triangle-exclamation-point', 22),
+    h('div', { class: 'banner-text' }, [
+      h('h2', {}, ['Turn on Accessibility for AuthDeck Agent']),
+      h('p', {}, ['macOS blocks key presses and typed text until you allow it. Opening apps, links and commands still works.']),
     ]),
+    button(['Open System Settings', icon('external-link')], { class: 'primary', focusKey: 'open-settings', onClick: () => api.openAccessibilitySettings() }),
   ]);
 }
 
@@ -381,24 +369,29 @@ function sendFilesButton(state: ViewState): HTMLElement {
   const none = state.receiveDir === null ? 'File transfer is off. The agent\'s log says why.' : state.receivers.length === 0 ? 'No phone or tablet can receive files yet. Open AuthDeck on one so it connects.' : null;
   const send = button([icon('upload'), 'Send files…'], { focusKey: 'send-files', attrs: { title: none ?? 'Send files to your phone or tablet. You can also drop them on this window.' }, onClick: () => api.pickFilesToSend() });
   send.disabled = none !== null;
-  return raised(send, 'add');
+  return send;
 }
 
 function pairedView(state: ViewState): Child[] {
-  const devices = h('section', { class: 'devices well c2', attrs: { 'aria-labelledby': 'devices-title' } }, [
+  const devices = h('section', { class: 'devices', attrs: { 'aria-labelledby': 'devices-title' } }, [
     h('h2', { class: 'panel-title', attrs: { id: 'devices-title' } }, ['Devices']),
-    h('div', { class: 'device-list' }, state.devices.map(deviceCard)),
-    sendFilesButton(state),
-    raised(button([icon('plus'), 'Pair another device'], { focusKey: 'pair-another', onClick: () => api.setPairingRequested(true) }), 'add'),
-    deckButton(state),
+    h('ul', { class: 'device-list', attrs: { 'data-scroll': 'devices' } }, state.devices.map(deviceRow)),
+    h('div', { class: 'device-buttons' }, [
+      sendFilesButton(state),
+      button([icon('plus'), 'Pair another device'], { focusKey: 'pair-another', onClick: () => api.setPairingRequested(true) }),
+      deckButton(state),
+    ]),
   ]);
   const rows = [
     ...state.activity.map((item) => ({ at: item.at, row: activityRow(item) })),
     ...state.transfers.map((transfer) => ({ at: transfer.at, row: transferRow(transfer, state) })),
   ].sort((a, b) => b.at - a.at);
   const emptyText = canAcceptDrop(state) ? 'Nothing yet. Press a key on your device, or drop files here to send them to it.' : 'Nothing yet. Press a key on your device and it shows up here.';
-  const list = rows.length > 0 ? h('ol', {}, rows.map(({ row }) => row)) : h('p', { class: 'empty' }, [emptyText]);
-  const activity = h('section', { class: 'activity well c2', attrs: { 'aria-labelledby': 'activity-title' } }, [
+  const list =
+    rows.length > 0
+      ? h('ol', { attrs: { 'data-scroll': 'activity' } }, rows.map(({ row }) => row))
+      : h('div', { class: 'canvas empty' }, [landDrawing('empty', 200), h('p', {}, [emptyText])]);
+  const activity = h('section', { class: 'activity', attrs: { 'aria-labelledby': 'activity-title' } }, [
     h('div', { class: 'activity-head' }, [h('h2', { class: 'panel-title', attrs: { id: 'activity-title' } }, ['Activity']), h('span', {}, ['What your devices ran, newest first'])]),
     list,
   ]);
@@ -407,16 +400,16 @@ function pairedView(state: ViewState): Child[] {
 }
 
 function noticeView(title: string, body: string, retry: boolean): Child[] {
-  const children: Child[] = [icon('alert', 36), h('h2', {}, [title]), h('p', {}, [body])];
-  if (retry) children.push(raised(button(['Try again'], { focusKey: 'retry', onClick: () => api.retryStart() })));
-  return [h('div', { class: 'notice well c2' }, [h('div', { class: 'notice-body' }, children)])];
+  const text: Child[] = [h('h2', {}, [title]), h('p', {}, [body])];
+  if (retry) text.push(button(['Try again'], { class: 'primary', focusKey: 'retry', onClick: () => api.retryStart() }));
+  return [h('div', { class: 'canvas notice', attrs: { 'data-scroll': 'notice' } }, [signDrawing('triangle-exclamation-point', 144), h('div', { class: 'notice-text' }, text)])];
 }
 
 function mainView(state: ViewState): Child[] {
   const { agent } = state;
   switch (agent.state) {
     case 'starting':
-      return [h('div', { class: 'notice well c2' }, [h('p', { class: 'empty' }, ['Starting the agent…'])])];
+      return [h('div', { class: 'canvas starting' }, [landDrawing('wait'), h('p', {}, ['Starting the agent…'])])];
     case 'port-in-use':
       return noticeView(
         `Port ${agent.port} is already in use`,
@@ -431,18 +424,21 @@ function mainView(state: ViewState): Child[] {
 }
 
 function footer(state: ViewState): Child[] {
+  // The whole of switch and words is the thing to press.
   const toggle = key(
     h('button', {
-      class: 'track c1',
-      attrs: { type: 'button', role: 'switch', 'aria-checked': String(state.startAtSignIn), 'aria-labelledby': 'start-at-sign-in' },
+      class: 'switch',
+      attrs: { type: 'button', role: 'switch', 'aria-checked': String(state.startAtSignIn) },
       onClick: () => api.setStartAtSignIn(!state.startAtSignIn),
-    }, [h('span', { class: 'knob c1' })]),
+    }, [h('span', { class: 'track', attrs: { 'aria-hidden': 'true' } }), 'Start when I sign in']),
     'start-at-sign-in',
   );
-  const children: Child[] = [toggle, h('span', { attrs: { id: 'start-at-sign-in' } }, ['Start when I sign in'])];
+  const children: Child[] = [toggle];
   if (showsPairing(state)) {
-    const note = `Closing this window keeps the agent running in ${backgroundPlace(state.platform)}.`;
-    children.push(h('span', { class: 'note', attrs: { title: note } }, [note]));
+    const place = backgroundPlace(state.platform);
+    const note = `Closing this window keeps the agent running in ${place}.`;
+    // A narrow window has room for the short form only.
+    children.push(h('span', { class: 'note', attrs: { title: note } }, [h('span', { class: 'note-long' }, [note]), h('span', { class: 'note-short' }, [`Stays running in ${place}.`])]));
     // No phone or tablet: the computer itself can be the deck.
     if (state.agent.state === 'running') children.push(deckButton(state, true));
     return children;
@@ -450,8 +446,8 @@ function footer(state: ViewState): Child[] {
   const runner = state.commandRunner;
   if (runner && state.agent.state === 'running') {
     const currentLabel = runner.choices.find((choice) => choice.value === runner.current)?.label ?? runner.current;
-    const picker = button([currentLabel, icon('chevronDown')], {
-      class: 'picker quiet',
+    const picker = button([currentLabel, icon('chevron-down', 14)], {
+      class: 'picker',
       focusKey: 'runner',
       // The label beside it hides in a narrow window.
       attrs: { id: 'runner', 'aria-haspopup': 'menu', title: `Run commands in ${currentLabel}` },
@@ -460,7 +456,7 @@ function footer(state: ViewState): Child[] {
         api.chooseCommandRunner({ left: rect.left, bottom: rect.bottom + 4 });
       },
     });
-    children.push(h('label', { class: 'runner-label', attrs: { for: 'runner' } }, ['Run commands in']), raised(picker));
+    children.push(h('label', { class: 'runner-label', attrs: { for: 'runner' } }, ['Run commands in']), picker);
   }
   if (state.cliPath && state.agent.state === 'running') children.push(cliPathControl(state.cliPath));
   children.push(h('span', { class: 'note', attrs: { title: `Version ${state.version}` } }, [h('span', { class: 'version-word' }, ['Version ']), state.version]));
@@ -470,8 +466,8 @@ function footer(state: ViewState): Child[] {
 /** "authdeck command ● on your PATH", as in the design; it opens the menu to put it there or remove it. */
 function cliPathControl(cliPath: CliPathState): HTMLElement {
   const view = cliPathView(cliPath);
-  const control = button([h('code', {}, ['authdeck']), h('span', { class: `lamp ${view.tone}` }), h('span', { class: 'cli-state' }, [view.text]), icon('chevronDown')], {
-    class: 'picker quiet cli-path',
+  return button([h('code', {}, ['authdeck']), dot(view.tone), h('span', { class: 'cli-state' }, [view.text]), icon('chevron-down', 14)], {
+    class: 'picker cli-path',
     focusKey: 'cli-path',
     attrs: { 'aria-haspopup': 'menu', 'aria-label': `authdeck command: ${view.text}`, title: view.title },
     onClick: (event) => {
@@ -479,7 +475,11 @@ function cliPathControl(cliPath: CliPathState): HTMLElement {
       api.chooseCliPath({ left: rect.left, bottom: rect.bottom + 4 });
     },
   });
-  return raised(control);
+}
+
+/** How far each list was scrolled, so a new state from the agent doesn't jump it back to the top. */
+function scrollPlaces(): Map<string, number> {
+  return new Map([...document.querySelectorAll<HTMLElement>('[data-scroll]')].map((element) => [element.dataset.scroll!, element.scrollTop]));
 }
 
 /** True when dropping files on the window can send them right now. */
@@ -536,15 +536,18 @@ function watchDrops(): void {
 function render(): void {
   if (!latest) return;
   const focused = (document.activeElement as HTMLElement | null)?.dataset.focusKey;
+  const places = scrollPlaces();
   document.getElementById('app')!.dataset.platform = latest.platform;
   renderHeader(latest);
   document.getElementById('view')!.replaceChildren(...mainView(latest));
   document.getElementById('footer')!.replaceChildren(...footer(latest));
-  if (focused) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus();
+  for (const element of document.querySelectorAll<HTMLElement>('[data-scroll]')) element.scrollTop = places.get(element.dataset.scroll!) ?? 0;
+  if (focused) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
+document.getElementById('logo')!.append(logo(22));
 document.getElementById('back')!.addEventListener('click', () => api.setPairingRequested(false));
-document.getElementById('settings')!.append(icon('settings', 20));
+document.getElementById('settings')!.append(icon('settings'));
 document.getElementById('settings')!.addEventListener('click', (event) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   api.openSettings({ left: rect.left, bottom: rect.bottom + 4 });

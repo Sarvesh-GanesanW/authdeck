@@ -26,7 +26,7 @@ export function AccountsSection({ accounts, fill }: { accounts: AccountView[]; f
       icon={accountGlyph(account)}
       title={accountName(account)}
       detail={accountDetail(account)}
-      detailLines={1}
+      detailLines={2}
       trailing={<Tag label={accountTag(account)} />}
       onPress={() => setOpenId(account.id)}
       accessibilityLabel={`${accountName(account)}, ${account.label}`}

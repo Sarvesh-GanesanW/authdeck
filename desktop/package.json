@@ -11,7 +11,6 @@
   "homepage": "https://github.com/Sarvesh-GanesanW/authdeck",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "icons": "node scripts/icons.mjs",
     "start": "node scripts/build.mjs && electron .",
     "typecheck": "tsc --noEmit",
     "dist:mac": "node scripts/build.mjs && electron-builder --mac --arm64 --x64",
@@ -55,7 +54,7 @@
     "afterPack": "./scripts/afterPack.mjs",
     "mac": {
       "category": "public.app-category.developer-tools",
-      "icon": "resources/icon.png",
+      "icon": "resources/icon.icns",
       "target": [
         "dmg"
       ],
@@ -71,7 +70,7 @@
       "title": "AuthDeck Agent ${version}"
     },
     "win": {
-      "icon": "resources/icon.png",
+      "icon": "resources/icon.ico",
       "target": [
         {
           "target": "nsis",
