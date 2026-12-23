@@ -37,6 +37,16 @@ afterEach(async () => {
 
 const env = (argv: string[], options: { answers?: boolean[]; cwd?: string } = {}) => runInProcess(['env', ...argv], { cwd: options.cwd ?? repo.root, socketPath: agent.socketPath, answers: options.answers });
 
+/** Returns false when Windows won't let us create a file symlink (it needs extra rights). */
+function trySymlink(target: string, file: string): boolean {
+  try {
+    fs.symlinkSync(target, file);
+    return true;
+  } catch (err) {
+    if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') return false;
+    throw err;
+  }
+}
 
 describe('authdeck env pull', () => {
   it('asks with the target and the git-ignore state, then writes .env with mode 0600', async () => {
@@ -488,7 +498,7 @@ describe('authdeck env ls', () => {
     repo.addSet('acme-api');
     const outsideSecret = path.join(makeFolder(), 'secret.txt');
     fs.writeFileSync(outsideSecret, 'TOP_SECRET_OUTSIDE_REPO\n');
-    fs.symlinkSync(outsideSecret, path.join(repo.root, '.authdeck', 'linked.env'));
+    const linked = trySymlink(outsideSecret, path.join(repo.root, '.authdeck', 'linked.env'));
     fs.mkdirSync(path.join(repo.root, '.authdeck', 'folder.env'));
     agent.answer = (c) => {
       const params = c.request.params as EnvListParams;
@@ -518,7 +528,7 @@ describe('authdeck env ls', () => {
     );
     assert.equal(JSON.stringify(agent.requests).includes('TOP_SECRET_OUTSIDE_REPO'), false);
     assert.match(outcome.stdout, /^folder\s+0\s+0\s+-\s+refused:/m);
-    assert.match(outcome.stdout, /^linked\s+0\s+0\s+-\s+refused:/m);
+    if (linked) assert.match(outcome.stdout, /^linked\s+0\s+0\s+-\s+refused:/m);
     assert.match(outcome.stdout, /^acme-api\s+2\s+1\s+owner/m);
   });
 });

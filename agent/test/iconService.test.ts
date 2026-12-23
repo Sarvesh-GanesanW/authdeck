@@ -49,6 +49,7 @@ describe('IconService concurrency and atomic caching', () => {
       const expectedB64 = cleanIcon(rawPng)!.toString('base64');
       const finalPng = `${cacheBaseFor(cacheDir, app.entry.id)}.png`;
 
+      const started = deferred();
       const gate = deferred();
       let calls = 0;
       const seenDests: string[] = [];
@@ -60,14 +61,14 @@ describe('IconService concurrency and atomic caching', () => {
             assert.notEqual(job.dest, finalPng, 'macOS renderer must write to a temp path, not the live cache file');
             await fs.writeFile(job.dest, rawPng);
           }
+          started.resolve();
           await gate.promise;
           return jobs.map(() => true);
         },
       });
 
       const pending = Array.from({ length: 6 }, () => service.icons(new Map([[app.entry.id, app]])));
-      // Give all callers time to enter icons() and coalesce onto the single in-flight render.
-      await new Promise((r) => setTimeout(r, 30));
+      await started.promise;
       assert.equal(calls, 1);
       // The live cache file must not exist yet while the uncleaned render is still in flight.
       assert.equal(await fs.stat(finalPng).catch(() => null), null);
@@ -213,18 +214,20 @@ describe('IconService concurrency and atomic caching', () => {
     try {
       const app = winApp('win:calc', 'Microsoft.WindowsCalculator!App');
       const png = grayPng(64, 64);
+      const started = deferred();
       const gate = deferred();
       let calls = 0;
       const service = new IconService(cacheDir, null, {
         renderWindows: async (jobs) => {
           calls += 1;
+          started.resolve();
           await gate.promise;
           return jobs.map(() => png.toString('base64'));
         },
       });
 
       const pending = Array.from({ length: 4 }, () => service.icons(new Map([[app.entry.id, app]])));
-      await new Promise((r) => setTimeout(r, 20));
+      await started.promise;
       assert.equal(calls, 1);
       gate.resolve();
       const results = await Promise.all(pending);

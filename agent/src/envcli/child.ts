@@ -19,8 +19,31 @@ export const COMMAND_NOT_RUNNABLE_EXIT = 126;
 const DEFAULT_WIN_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const BATCH_EXTENSION = /\.(cmd|bat)$/i;
 const WINDOWS_PATH_PREFIX = /^[A-Za-z]:|[\\/]/;
+/** Commands built into cmd.exe. There's no file for them, so they can't be started directly. */
+const CMD_BUILT_INS = new Set(
+  ('assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir mklink move path pause popd ' +
+    'prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver verify vol').split(' '),
+);
 /** Characters cmd.exe interprets specially when parsing command lines and batch %* expansion. */
 const CMD_META_CHARS = /([()[\]%!^"`<>&|;, \t*?=])/g;
+/** Arguments that need no quotes. cmd still splits %1 at a `=`, same as when you type it. */
+const CMD_PLAIN = /^[\p{L}\p{M}\p{N}_./:\\@+=~%#$'*?!`{}[\]-]+$/u;
+/** Characters that chain or redirect commands, or change how the rest of the line is parsed. */
+const CMD_OPERATORS = /["&|<>^]/;
+/** Characters that do damage if an unbalanced quote leaves them unquoted. A `)` can close a block. */
+const CMD_UNSAFE_UNQUOTED = /[&|<>^()]/;
+/** Arguments that `if` or a block would read as syntax, and then run whatever comes after it. */
+const CMD_KEYWORDS = new RegExp(
+  [
+    String.raw`\)(?:.*[\s,;=()])?(?:else|do)(?![\p{L}\p{N}_])`, // ) else, ) do
+    '==',
+    String.raw`(?:^|[\s,;=])(?:equ|neq|lss|leq|gtr|geq)(?:$|[\s,;=])`,
+    String.raw`^[\s,;=]*(?:(?:not|/i)[\s,;=]+)*(?:exist|defined|errorlevel|cmdextversion)(?:$|[\s,;=])`,
+  ].join('|'),
+  'isu',
+);
+/** A literal `%`. The `%cd:~,%` part expands to nothing and keeps cmd from reading a variable name after it. */
+const CMD_PERCENT = '%%cd:~,%';
 const CMD_UNESCAPABLE = /[\r\n\0]/;
 const CMD_PATH_UNESCAPABLE = /[\r\n\0"]/;
 
@@ -90,7 +113,7 @@ export function buildChildEnv(
   return env;
 }
 
-/** Quotes a .cmd/.bat path for cmd.exe /d /v:off /s /c "...", neutralizing any `%` env expansion. */
+/** Quotes a .cmd/.bat path for cmd.exe /d /e:on /v:off /s /c "...", neutralizing any `%` env expansion. */
 export function escapeCmdCommand(command: string): string {
   // Double quotes keep spaces and cmd.exe operators (&, (, ), etc.) literal; splitting around `%`
   // with `^%` outside quotes prevents `%VAR%` expansion even inside quoted paths.
@@ -98,18 +121,34 @@ export function escapeCmdCommand(command: string): string {
 }
 
 /**
- * Escapes one argument passed through cmd.exe /d /v:off /s /c to a .cmd/.bat shim. Double-escaping
- * metacharacters neutralizes both cmd.exe's initial parse and the batch shim's %* re-parse while
- * preserving MSVCRT CommandLineToArgvW quoting for the program the shim invokes.
+ * Escapes one argument for a .cmd/.bat file started with cmd.exe /d /e:on /v:off /s /c.
+ *
+ * Batch files either forward their arguments (%*, like npm.cmd) or check them directly (%1, %~1),
+ * so this escapes as little as it can. Plain words go through as typed and words with spaces get
+ * normal quotes. Only arguments that could run something get carets, and they get two levels:
+ * cmd.exe strips one when it parses its own command line and one when the batch file uses the
+ * argument. The program at the end still receives standard MSVCRT quoting.
+ *
+ * With `doubleQuotes` a quote is written as "" instead of \". That keeps every operator on the line
+ * inside quotes when the batch file forwards its arguments again (set ARGS=%*, or another batch file).
+ *
+ * This can't help a batch file that drops the quotes and reuses the value (set "X=%~1"), or one
+ * that passes an argument with a % through `call`, which expands it a second time.
  */
-export function escapeCmdArg(arg: string): string {
-  const crtQuoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+export function escapeCmdArg(arg: string, doubleQuotes = CMD_UNSAFE_UNQUOTED.test(arg)): string {
+  if (!CMD_OPERATORS.test(arg) && !CMD_KEYWORDS.test(arg)) {
+    const kept = arg.replace(/%/g, CMD_PERCENT);
+    return CMD_PLAIN.test(arg) ? kept : `"${kept.replace(/(\\*)$/, '$1$1')}"`;
+  }
+  const quote = doubleQuotes ? '""' : '\\"';
+  const crtQuoted = `"${arg.replace(/(\\*)"/g, `$1$1${quote}`).replace(/(\\*)$/, '$1$1')}"`;
   return crtQuoted.replace(CMD_META_CHARS, '^$1').replace(CMD_META_CHARS, '^$1');
 }
 
 /**
  * Resolves a command on Windows using PATH and PATHEXT so direct executables (.exe, .com) spawn
- * without cmd.exe, and only .cmd/.bat shims run through cmd.exe with escaped arguments.
+ * without cmd.exe, and only .cmd/.bat shims run through cmd.exe with escaped arguments. Batch files
+ * in the current folder don't start by bare name; the error says to type .\name instead.
  */
 export function prepareSpawn(
   command: readonly [string, ...string[]],
@@ -126,11 +165,14 @@ export function prepareSpawn(
     if (CMD_PATH_UNESCAPABLE.test(resolved) || args.some((arg) => CMD_UNESCAPABLE.test(arg))) {
       return { kind: 'error', code: 'EINVAL', message: `Could not start ${file} (arguments to .cmd/.bat files cannot contain newlines).` };
     }
-    const cmdLine = [escapeCmdCommand(resolved), ...args.map(escapeCmdArg)].join(' ');
+    const doubleQuotes = args.some((arg) => CMD_UNSAFE_UNQUOTED.test(arg));
+    const cmdLine = [escapeCmdCommand(resolved), ...args.map((arg) => escapeCmdArg(arg, doubleQuotes))].join(' ');
     const comspec = getEnvCaseInsensitive(deps.hostEnv ?? env, 'COMSPEC') || 'cmd.exe';
-    return { kind: 'spawn', file: comspec, args: ['/d', '/v:off', '/s', '/c', `"${cmdLine}"`], verbatimArgs: true };
+    return { kind: 'spawn', file: comspec, args: ['/d', '/e:on', '/v:off', '/s', '/c', `"${cmdLine}"`], verbatimArgs: true };
   }
   if (resolved !== null) return { kind: 'spawn', file: resolved, args, verbatimArgs: false };
+  const hint = notFoundHint(file, cwd, env, deps.isFile ?? isWindowsFile);
+  if (hint) return { kind: 'error', code: 'ENOENT', message: `${file}: command not found.\n  ${hint}` };
   // Passing a missing .cmd/.bat directly to spawn without a shell throws EINVAL in Node; report not found cleanly.
   if (BATCH_EXTENSION.test(file)) return { kind: 'error', code: 'ENOENT', message: `${file}: command not found.` };
   return { kind: 'spawn', file, args, verbatimArgs: false };
@@ -169,6 +211,14 @@ function resolveWindowsCommand(
     }
   }
   return null;
+}
+
+/** What to type instead when cmd.exe would have found the command but we don't. */
+function notFoundHint(file: string, cwd: string, env: NodeJS.ProcessEnv, isFile: (filePath: string) => boolean): string | null {
+  if (WINDOWS_PATH_PREFIX.test(file)) return null;
+  const here = `.\\${file}`;
+  if (BATCH_EXTENSION.test(resolveWindowsCommand(here, cwd, env, isFile) ?? '')) return `${file} is in this folder. Type ${here}`;
+  return CMD_BUILT_INS.has(file.toLowerCase()) ? `${file} is built into cmd. Type cmd /c ${file} …` : null;
 }
 
 function getEnvCaseInsensitive(env: NodeJS.ProcessEnv, target: string): string | undefined {

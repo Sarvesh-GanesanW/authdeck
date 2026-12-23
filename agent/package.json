@@ -16,7 +16,7 @@
     "dev": "tsx src/cli.ts",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --import ./test/setup/multiDevice.ts --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "test": "node --import tsx --import ./test/setup/multiDevice.ts --import ./test/setup/ownPipe.ts --test --test-reporter=spec \"test/**/*.test.ts\"",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

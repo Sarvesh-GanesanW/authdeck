@@ -3,6 +3,7 @@
  * codes the design promises, and the caps every reader shares.
  */
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import { describe, it } from 'node:test';
 
 import { ENV_LIMITS, ENV_NAME_PATTERN, ENV_SET_NAME_PATTERN, envFileProblemWords, type EnvFileProblem } from '../src/envcore/types';
@@ -103,5 +104,9 @@ describe('env socket path', () => {
   it('is a socket in the AuthDeck folder, or a per-user pipe on Windows', () => {
     assert.equal(envSocketPath('/Users/maya/.authdeck', 'darwin', 'maya'), '/Users/maya/.authdeck/agent.sock');
     assert.equal(envSocketPath('C:\\Users\\maya\\.authdeck', 'win32', 'maya'), '\\\\.\\pipe\\authdeck-agent-maya');
+  });
+
+  it('never uses the real pipe while testing', { skip: process.platform !== 'win32' }, () => {
+    assert.match(os.userInfo().username, /^test-[0-9a-f]{12}$/, 'test/setup/ownPipe.ts');
   });
 });

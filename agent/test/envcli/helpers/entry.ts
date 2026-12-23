@@ -1,17 +1,15 @@
 /** The authdeck binary as main.ts builds it, but with the fake core: what subprocess tests run. */
-import os from 'node:os';
-
 import { authdeckHome } from '../../../src/config';
 import { runEnvCli } from '../../../src/envcli/cli';
-import { envSocketPath } from '../../../src/envSocketContract';
 import { fakeCore } from './fakeCore';
+import { testSocketPath } from './socket';
 
 void runEnvCli(
   {
     core: fakeCore,
     cwd: process.cwd(),
     env: process.env,
-    socketPath: envSocketPath(authdeckHome(), process.platform, os.userInfo().username),
+    socketPath: testSocketPath(authdeckHome()),
     stdout: process.stdout,
     stderr: process.stderr,
     confirm: async (_question, fallback) => fallback,

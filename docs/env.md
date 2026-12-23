@@ -695,12 +695,13 @@ A clone without the driver leaves git's conflict markers in the file, and every 
 
 ## The `authdeck` command
 
-`authdeck` ships inside AuthDeck Agent (in its `resources/cli`). The launcher runs it through the
-app's own CLI mode, `AuthDeck Agent --authdeck-cli -- <args>`, which runs only that bundled command:
-no window, no agent, and no script or path taken from the arguments. The app can't be used as a
-general script runtime (that switch is turned off in the build), and on macOS it runs with the
-hardened runtime. So no other program can borrow AuthDeck Agent's Accessibility and Automation
-permissions by running its own code under the app's name.
+`authdeck` ships inside AuthDeck Agent. The command itself is in `app.asar`, which the app verifies
+at startup on macOS and Windows, and `resources/cli` holds a small launcher for it. The launcher
+uses the app's own CLI mode, `AuthDeck Agent --authdeck-cli -- <args>`, which runs only that bundled
+command: no window, no agent, and no script or path taken from the arguments.
+The app can't be used as a general script runtime (that switch is turned off in the build), and on
+macOS it runs with the hardened runtime. So no other program can borrow AuthDeck Agent's
+Accessibility and Automation permissions by running its own code under the app's name.
 
 AuthDeck Agent refuses every launch argument it doesn't use itself, Chromium's launcher and
 debugging switches included, and exits: "AuthDeck Agent doesn't take the argument "…", so it didn't
@@ -728,6 +729,18 @@ set at the same path.
 | `authdeck env push [<file>] [--file <file>] [--prune] [--set <name>]` | Sends the variables in `<file>` (default `.env`) to a member device to sign. Adds and changes; `--prune` also removes names missing from the file. Prints what was added, changed and removed once the device signed. |
 | `authdeck env merge <base> <ours> <theirs>` | The merge driver. Git runs it; you don't. |
 | `authdeck env --help` (`-h`), `authdeck env --version` (`-v`) | Usage, and the version. |
+
+On Windows, `run` only finds batch files on the PATH. A batch file in the current folder needs `.\`
+in front, and commands built into cmd need `cmd /c`. Without it, `run` exits with 127 and says what
+to type:
+
+```
+✗ run.bat: command not found.
+  run.bat is in this folder. Type .\run.bat
+
+✗ set: command not found.
+  set is built into cmd. Type cmd /c set …
+```
 
 Options take their value as `--set name` or `--set=name`. Name the file once: a positional file and
 `--file` together are refused.

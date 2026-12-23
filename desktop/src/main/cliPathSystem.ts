@@ -84,17 +84,33 @@ const macAdmin: MacAdmin = {
 };
 
 /**
- * Reads and writes HKCU\Environment\Path as REG_EXPAND_SZ without expanding it, so entries like
- * %USERPROFILE%\bin survive. Clearing a dummy user variable afterwards makes Windows broadcast
- * the change, so terminals opened from now on see it. The value travels in an environment
- * variable, never inside the script.
+ * Reads and writes HKCU\Environment\Path without expanding it, so entries like %USERPROFILE%\bin
+ * survive. The value keeps its registry type, or gets REG_EXPAND_SZ if it's new. PowerShell prints
+ * in the console's legacy code page, which has no Ł or 工, so the value is read as base64. The new
+ * value goes in through an environment variable, never inside the script.
  */
-const READ_USER_PATH = "(Get-Item -LiteralPath 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')";
-export const WRITE_USER_PATH = [
-  "$value = if ($null -eq $env:AUTHDECK_USER_PATH) { '' } else { $env:AUTHDECK_USER_PATH }",
-  "Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name Path -Value $value -Type ExpandString",
-  "[Environment]::SetEnvironmentVariable('AUTHDECK_PATH_CHANGED', $null, 'User')",
-].join('; ');
+const STOP_ON_ERROR = "$ErrorActionPreference = 'Stop'";
+const readPathScript = (key: string): string =>
+  [
+    STOP_ON_ERROR,
+    `$value = (Get-Item -LiteralPath '${key}').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
+    '[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([string]$value))',
+  ].join('; ');
+export const writePathScript = (key: string): string =>
+  [
+    STOP_ON_ERROR,
+    "$value = if ($null -eq $env:AUTHDECK_USER_PATH) { '' } else { $env:AUTHDECK_USER_PATH }",
+    `$key = Get-Item -LiteralPath '${key}'`,
+    "$kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }",
+    "if ($kind -notin 'String', 'ExpandString') { throw 'The Path value in the registry is not text.' }",
+    `Set-ItemProperty -LiteralPath '${key}' -Name Path -Value $value -Type $kind`,
+  ].join('; ');
+/** Clearing a dummy user variable makes Windows broadcast the change, so terminals opened from now on see it. */
+const BROADCAST_CHANGE = "[Environment]::SetEnvironmentVariable('AUTHDECK_PATH_CHANGED', $null, 'User')";
+const USER_ENVIRONMENT = 'HKCU:\\Environment';
+/** U+FFFD means a character was already lost; a NUL would cut the value short. */
+const DAMAGED = /[\uFFFD\0]/;
+const MANUAL_STEPS = 'You can also add the folder in Settings > System > About > Advanced system settings > Environment Variables.';
 
 async function powershell(script: string, extraEnv: Record<string, string> = {}): Promise<string> {
   try {
@@ -106,18 +122,24 @@ async function powershell(script: string, extraEnv: Record<string, string> = {})
     return stdout;
   } catch (err) {
     const stderr = String((err as { stderr?: string }).stderr ?? '').trim();
-    throw new CliPathError(`Could not change your PATH: ${stderr || (err as Error).message}`, 'Try again. You can also add the folder in Settings > System > About > Advanced system settings > Environment Variables.');
+    throw new CliPathError(`Could not change your PATH: ${stderr || (err as Error).message}`, `Try again. ${MANUAL_STEPS}`);
   }
 }
 
-const userPath: UserPathStore = {
-  read: async () => (await powershell(READ_USER_PATH)).replace(/\r?\n$/, ''),
-  write: async (value) => {
-    await powershell(WRITE_USER_PATH, { AUTHDECK_USER_PATH: value });
-  },
-};
+/** The PATH stored under a registry key. Tests pass their own key. */
+export function registryPath(key: string, afterWrite: string | null): UserPathStore {
+  return {
+    read: async () => Buffer.from(await powershell(readPathScript(key)), 'base64').toString('utf16le'),
+    write: async (value) => {
+      if (DAMAGED.test(value)) {
+        throw new CliPathError("Your PATH has an entry with letters AuthDeck Agent can't read, so it changed nothing.", `Repair that entry (it shows a \uFFFD), then try again. ${MANUAL_STEPS}`);
+      }
+      await powershell([writePathScript(key), ...(afterWrite ? [afterWrite] : [])].join('; '), { AUTHDECK_USER_PATH: value });
+    },
+  };
+}
 
-export const cliSystem: CliSystem = { files, admin: macAdmin, userPath };
+export const cliSystem: CliSystem = { files, admin: macAdmin, userPath: registryPath(USER_ENVIRONMENT, BROADCAST_CHANGE) };
 
 /**
  * The packaged app keeps the bundled CLI script inside app.asar beside out/main.cjs (covered by
