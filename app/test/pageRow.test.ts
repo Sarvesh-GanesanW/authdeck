@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { roomAfter, rowStart, type PageRow } from '../src/screens/deck/pageRow';
+import { leftEdges, roomAfter, rowStart, type PageRow } from '../src/screens/deck/pageRow';
 
-const rowOf = (widths: number[], view: number): PageRow => ({ x: widths.map((_, i) => widths.slice(0, i).reduce((a, b) => a + b, 0)), w: widths, view });
+const rowOf = (widths: number[], view: number): PageRow => ({ x: leftEdges(widths, 0), w: widths, all: widths.reduce((a, b) => a + b, 0), view });
 
 describe('the row of pages', () => {
+  it('counts where each page starts, also from rounded widths', () => {
+    assert.deepEqual(leftEdges([80, 60, 90], 0), [0, 80, 140]);
+    assert.deepEqual(leftEdges([80, 60, 90], 230), [0, 80, 140]);
+    assert.deepEqual(leftEdges([80, 80, 80], 237), [0, 79, 158]);
+  });
+
+  it('takes a point too much for rounding, not for a row that does not fit', () => {
+    const row = { x: [0, 94, 150, 230], w: [94, 56, 80, 86], all: 316, view: 315 };
+    assert.equal(roomAfter(row), 0);
+    assert.equal(rowStart(row, 3), 0);
+  });
+
   it('does not move and gets no extra room while everything fits', () => {
     const row = rowOf([80, 60, 90], 300);
     assert.equal(roomAfter(row), 0);
@@ -17,13 +29,12 @@ describe('the row of pages', () => {
     const random = (from: number, to: number) => from + ((seed = (seed * 48271) % 2147483647) % (to - from));
     for (let round = 0; round < 400; round++) {
       const row = rowOf(Array.from({ length: random(1, 14) }, () => random(44, 260) + 0.25), random(120, 700));
-      const all = row.x.at(-1)! + row.w.at(-1)!;
-      const end = Math.max(0, all + roomAfter(row) - row.view);
+      const end = Math.max(0, row.all + roomAfter(row) - row.view);
       row.x.forEach((x, i) => {
         const at = rowStart(row, i);
-        assert.ok(row.x.some((edge) => Math.abs(edge - at) < 0.6), `${at} is inside a name`);
-        assert.ok(at <= end + 0.6, `${at} is further than the row goes, ${end}`);
-        assert.ok(at <= x + 0.01 && (x + row.w[i]! <= at + row.view + 0.6 || Math.abs(at - x) < 0.6), 'the page is cut');
+        assert.ok(row.x.some((edge) => Math.abs(edge - at) < 1.1), `${at} is inside a name`);
+        assert.ok(at <= end + 1.1, `${at} is further than the row goes, ${end}`);
+        assert.ok(at <= x + 0.01 && (x + row.w[i]! <= at + row.view + 1.1 || Math.abs(at - x) < 1.1), 'the page is cut');
       });
     }
   });
@@ -34,7 +45,7 @@ describe('the row of pages', () => {
   });
 
   it('knows nothing before it is measured', () => {
-    assert.equal(rowStart({ x: [], w: [], view: 300 }, 2), 0);
-    assert.equal(roomAfter({ x: [], w: [], view: 0 }), 0);
+    assert.equal(rowStart({ x: [], w: [], all: 0, view: 300 }, 2), 0);
+    assert.equal(roomAfter({ x: [], w: [], all: 0, view: 0 }), 0);
   });
 });

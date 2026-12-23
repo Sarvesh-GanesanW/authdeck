@@ -210,6 +210,8 @@ export function windowParts(h) {
       await menu(t).waitFor({ timeout: PATIENCE });
       await t.page.getByRole('menuitem', { name: 'Edit keys' }).click();
       await t.button('Done').waitFor({ timeout: PATIENCE });
+      // Until the menu is gone Esc belongs to it.
+      await t.settle();
       await type(t, 'Escape');
       await t.button('Edit').waitFor({ timeout: PATIENCE });
     },
