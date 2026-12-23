@@ -47,6 +47,8 @@ const DEVICES = {
   'small phone': { width: 360, height: 640, touch: true },
   tablet: { width: 820, height: 1180, touch: true },
   'tablet on its side': { width: 1280, height: 800, touch: true },
+  'small tablet': { width: 600, height: 960, touch: true },
+  'square tablet on its side': { width: 1024, height: 768, touch: true },
 };
 /** Every device once in each of the two main schemes, and Tide on one of each kind. */
 const LOOKS = [
@@ -61,6 +63,8 @@ const LOOKS = [
   ['tablet on its side', 'paper'],
   ['tablet on its side', 'graphite'],
   ['tablet on its side', 'tide'],
+  ['small tablet', 'paper'],
+  ['square tablet on its side', 'graphite'],
 ];
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-look-'));
@@ -209,6 +213,11 @@ class Tour {
 
   get compact() {
     return Math.min(DEVICES[this.device].width, DEVICES[this.device].height) < 600;
+  }
+
+  /** Beside the deck there is room for a pane, as useScreen().wide says. */
+  get wide() {
+    return !this.compact && DEVICES[this.device].width >= 900;
   }
 
   problem(text) {
@@ -469,7 +478,7 @@ const PARTS = {
     await t.press('Add a key in slot 4');
     await t.reads('When pressed');
     await t.look('A new key');
-    await t.press(t.compact || t.device === 'tablet' ? 'Close' : 'Done editing this key');
+    await t.press(!t.wide ? 'Close' : 'Done editing this key');
     await t.settle();
 
     // The settings of a page.

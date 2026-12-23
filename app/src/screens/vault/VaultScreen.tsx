@@ -94,8 +94,11 @@ export function VaultScreen({ onClose }: SurfaceProps) {
   );
 }
 
+/** Below this width the summary has no room between the title and the buttons, and goes under them. */
+const ONE_ROW_HEADER_W = 720;
+
 function Header({ vault, onClose }: { vault: VaultApi; onClose: () => void }) {
-  const { compact } = useScreen();
+  const { compact, width } = useScreen();
   const openSurface = useAuthUi((s) => s.open);
   const m = headerMetrics(compact);
   const isOpen = vault.status === 'open';
@@ -110,7 +113,7 @@ function Header({ vault, onClose }: { vault: VaultApi; onClose: () => void }) {
     </Text>
   );
 
-  if (compact) {
+  if (compact || width < ONE_ROW_HEADER_W) {
     return (
       <View style={{ gap: m.gap }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control + 4 }}>
@@ -426,7 +429,7 @@ function NoVault() {
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         <PrimaryButton label="Set up" icon="plus" onPress={() => open('intro')} />
-        {vaultFeatures.multiDevice ? <GhostButton label="Join from another device" icon="phone" onPress={() => open('join')} /> : null}
+        {vaultFeatures.multiDevice ? <GhostButton label="Join from another device" icon="smartphone" onPress={() => open('join')} /> : null}
       </View>
       <View style={{ alignItems: 'flex-start' }}>
         <GhostButton small label="Restore with a recovery phrase" icon="key" onPress={() => open('restore')} />
