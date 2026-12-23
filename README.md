@@ -56,7 +56,7 @@ Files move in pieces that are each checked, so a dropped Wi-Fi or a restart pick
 [Groundwork](https://authdeck.in) is a work tracker that works with AuthDeck. Open your Groundwork in a browser on the same computer, and its Deck page shows your keys and presses them.
 
 - **You decide.** No website sees your deck until you add its address under Websites in the AuthDeck Agent window and type the PIN shown there. Take it off the list and its browsers are cut off at once.
-- **It can only press.** A website sees the name, sign and colour of a key and how its last press went, with the end of what a background command printed. It never sees the command itself, and it can't make or change a key. Your 2FA codes, vault, env sets and files stay out of its reach.
+- **It presses keys and never changes them.** A website sees the name, sign and colour of a key and how its last press went, with the end of what a background command printed. It never sees the command itself, and it can't make or change a key. Your 2FA codes, vault, env sets and files stay out of its reach.
 - **Ask here first.** Mark a key that runs a command, and the agent shows you the real command on this computer before a website may run it.
 - **Start work and Wrap up.** Choose the project folders in the agent. Groundwork then makes the branch for an item and opens the folder in your editor, and later shows what was done on it.
 - **Groundwork on your phone.** Keys such as New item or My work can go on any page of your deck.
