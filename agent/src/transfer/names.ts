@@ -4,6 +4,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { renameOverAsync } from '../files';
 
 /** Most file systems cap a name at 255 bytes; leave room for " (9999)". */
 const MAX_NAME_BYTES = 240;
@@ -70,7 +71,7 @@ export async function placeWithoutOverwrite(partFile: string, folder: string, na
       throw err;
     }
     try {
-      await fsp.rename(partFile, target);
+      await renameOverAsync(partFile, target);
     } catch (err) {
       await fsp.rm(target, { force: true });
       throw err;

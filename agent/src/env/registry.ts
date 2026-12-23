@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { renameOver } from '../files';
 import { nextEnvTrust, type EnvTrust, type EnvVerifiedSet } from '../envcore';
 
 export const REGISTRY_VERSION = 1;
@@ -145,7 +146,7 @@ export class ProjectRegistry {
     const temp = `${this.file}.${process.pid}.${crypto.randomUUID()}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(this.data)}\n`, { mode: 0o600, flag: 'wx' });
     try {
-      fs.renameSync(temp, this.file);
+      renameOver(temp, this.file);
     } finally {
       fs.rmSync(temp, { force: true });
     }

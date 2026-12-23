@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { renameOverAsync } from '../../../../agent/src/files.ts';
 
 /** Private to the person: a 0700 folder holding 0600 files (Windows ignores modes; the profile folder keeps them private). */
 export const PRIVATE_DIR_MODE = 0o700;
@@ -28,7 +29,7 @@ export async function writeFileAtomic(file: string, data: string | Uint8Array): 
     } finally {
       await handle.close();
     }
-    await fs.rename(temp, file);
+    await renameOverAsync(temp, file);
   } catch (err) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
     throw err;

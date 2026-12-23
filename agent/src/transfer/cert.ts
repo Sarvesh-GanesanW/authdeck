@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { placeNew } from '../files';
 import * as der from './der';
 
 export const KEY_FILE = 'transfer-tls-key.pem';
@@ -79,7 +80,7 @@ function createOwnerOnly(file: string, contents: string): void {
   fs.writeFileSync(staging, contents, { mode: OWNER_ONLY, flag: 'wx' });
   try {
     if (process.platform !== 'win32') fs.chmodSync(staging, OWNER_ONLY);
-    fs.linkSync(staging, file);
+    placeNew(staging, file);
   } finally {
     fs.rmSync(staging, { force: true });
   }

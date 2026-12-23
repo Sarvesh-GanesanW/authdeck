@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { renameOverAsync } from '../files';
 import { sanitizeName } from './names';
 
 /** No single file over 1 TiB: a typo in a size, not a real file. */
@@ -347,7 +348,7 @@ export class TransferStore {
     const staging = `${file}.${crypto.randomUUID()}.tmp`;
     try {
       await fsp.writeFile(staging, JSON.stringify(record), { mode: 0o600 });
-      await fsp.rename(staging, file);
+      await renameOverAsync(staging, file);
     } catch (err) {
       await fsp.rm(staging, { force: true }).catch(() => {});
       throw err;

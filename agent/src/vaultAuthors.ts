@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { renameOver } from './files';
 import { isId } from './vault/entry';
 
 const FILE_NAME = 'vault-authors.json';
@@ -105,7 +106,7 @@ export class VaultAuthors {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       fs.writeFileSync(temp, serializeAuthors(this.authors), { mode: 0o600, flag: 'wx' });
-      fs.renameSync(temp, this.file);
+      renameOver(temp, this.file);
     } catch (err) {
       fs.rmSync(temp, { force: true });
       // The map stays right in memory; only a restart before the next good write forgets it.

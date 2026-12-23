@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { InstalledApp } from '../apps/types';
+import { renameOverAsync } from '../files';
 import type { AppIcon } from '../protocol';
 import type { LinuxIconResolver } from './linux';
 import { renderMacIcons } from './mac';
@@ -171,7 +172,7 @@ async function writeFileAtomically(file: string, content: Buffer | string): Prom
   const temp = tempFilePath(file, 'tmp');
   try {
     await fs.writeFile(temp, content);
-    await fs.rename(temp, file);
+    await renameOverAsync(temp, file);
   } catch (err) {
     await fs.rm(temp, { force: true });
     throw err;
