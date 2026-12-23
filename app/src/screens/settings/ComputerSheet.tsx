@@ -236,7 +236,7 @@ function ComputerRow({
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {status && link.kind !== 'repair' ? <Dot color={dot} /> : null}
-              <Text variant="caption" tone={mustRepair ? 'danger' : 'faint'} style={{ flexShrink: 1 }}>
+              <Text variant="caption" tone={mustRepair ? 'danger' : 'dim'} style={{ flexShrink: 1 }}>
                 {statusText}
               </Text>
             </View>

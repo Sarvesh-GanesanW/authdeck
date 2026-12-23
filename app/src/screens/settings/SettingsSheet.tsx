@@ -7,6 +7,7 @@ import { useVault } from '../../auth/useVault';
 import { platformName } from '../../lib/describe';
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
+import { IN_DECK } from '../../platform/deviceNoun';
 import { useLive } from '../../state/live';
 import { useActiveComputer, useActiveDeck, useStore } from '../../state/store';
 import { GhostButton } from '../../ui/controls';
@@ -132,7 +133,7 @@ function ComputerSection({ onManage }: { onManage: () => void }) {
         <Row label="Installed apps" detail={appsNote}>
           <GhostButton small label="Rescan" icon="refresh-cw" disabled={!online || rescanning} onPress={() => void rescan()} />
         </Row>
-        <Row label="All computers" detail="Switch, add, re-pair or forget computers.">
+        <Row {...(IN_DECK ? { label: 'This computer', detail: 'See its key words, pair it again or forget it.' } : { label: 'All computers', detail: 'Switch, add, re-pair or forget computers.' })}>
           <GhostButton small label="Manage" icon="chevron-right" onPress={onManage} />
         </Row>
       </Group>

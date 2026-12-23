@@ -4,7 +4,7 @@
  * removed; holding a key opens a menu. When the computer drops, the keys lie down flat.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
+import { Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -22,7 +22,8 @@ import { useUi } from '../../state/ui';
 import { springs } from '../../theme/motion';
 import { IN_DECK } from '../../platform/deviceNoun';
 import { ContextMenu, type MenuItem, type Point, type Rect } from '../../ui/ContextMenu';
-import { ON_WEB, sheetIsOpen, useInert, webProps } from '../../ui/keyboard';
+import { useInert, webProps } from '../../ui/keyboard';
+import { useBack } from '../../ui/useBack';
 import { PrimaryButton } from '../../ui/controls';
 import { Keycap } from '../../ui/Keycap';
 import { Art, Pictured, Sign } from '../../ui/art';
@@ -195,25 +196,15 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     setPageOptions(null);
   }, [leaveEditing, stopEditing]);
 
-  useEffect(() => {
-    /** One step back: the menu, the key being edited, editing. False when there is nothing to leave. */
-    const back = () => {
-      if (menu) setMenu(null);
-      else if (selectedId) setSelectedId(null);
-      else if (editing) stopEditing();
-      else return false;
-      return true;
-    };
-    if (ON_WEB) {
-      const onEscape = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && !sheetIsOpen()) back();
-      };
-      document.addEventListener('keyup', onEscape);
-      return () => document.removeEventListener('keyup', onEscape);
-    }
-    const sub = BackHandler.addEventListener('hardwareBackPress', back);
-    return () => sub.remove();
-  }, [menu, selectedId, editing, stopEditing]);
+  const vaultCovers = useAuthUi((s) => s.surface === 'vault');
+  // The menu, then the key being edited, then editing.
+  useBack(!vaultCovers, () => {
+    if (menu) setMenu(null);
+    else if (selectedId) setSelectedId(null);
+    else if (editing) stopEditing();
+    else return false;
+    return true;
+  });
 
   const removeKey = useCallback(
     (pageId: string, index: number) => {
@@ -393,7 +384,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const onDeckMenu = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
     // Sheets are drawn elsewhere but report here too, and fields keep the menu for text.
-    if (e.defaultPrevented || !(e.currentTarget as HTMLElement).contains(target) || target.closest('input,textarea')) return;
+    if (!(e.currentTarget as HTMLElement).contains(target) || target.closest('input,textarea')) return;
     e.preventDefault();
     const page = pages[index];
     if (page) setPageMenu({ pageId: page.id, at: { x: e.clientX, y: e.clientY } });
@@ -552,7 +543,6 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   // The computer's name and the settings sign have room of their own: in a row of their own it
   // reaches into the margin, so their ink lines up with the tabs below.
   const plainSidePad = { paddingLeft: insets.left + m.margin - 10, paddingRight: insets.right + m.margin - 10 };
-  const vaultCovers = useAuthUi((s) => s.surface === 'vault');
   const covered = useInert(vaultCovers);
   const unseen = useInert(true);
 

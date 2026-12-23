@@ -14,8 +14,13 @@ export interface Geo {
   offY: number;
 }
 
-/** In a window keys stay this small, however large it is: a hand on a mouse has a short way between them. */
-export const DESK_KEY = { width: 232, height: 184 };
+const DESK_KEY = { width: 232, height: 184 };
+
+/** The largest a key gets in a window: a mouse has a short way between them. A full screen lets them grow a little. */
+export function deskKey(width: number, height: number): { width: number; height: number } {
+  const more = Math.min(1.4, Math.max(1, Math.min(width / 1200, height / 800)));
+  return { width: Math.round(DESK_KEY.width * more), height: Math.round(DESK_KEY.height * more) };
+}
 
 export function gridGeometry(count: number, width: number, height: number, largest?: { width: number; height: number }): Geo {
   const gap = gridGap(width, height);

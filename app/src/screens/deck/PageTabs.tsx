@@ -246,6 +246,7 @@ function Segment({
         'aria-selected': selected,
         onContextMenu: (e: MouseEvent) => {
           e.preventDefault();
+          e.stopPropagation();
           onMenu({ x: e.clientX, y: e.clientY });
         },
         onKeyDown: (e: KeyboardEvent) => {

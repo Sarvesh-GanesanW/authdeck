@@ -1,6 +1,6 @@
 /**
  * Picks the column count that gives the biggest keys for `count` slots in a box.
- * Keys are a little taller than wide (the front skirt), so `aspect` is height / width.
+ * Keys may be a little taller than wide: `aspect` is height / width.
  */
 export interface GridFit {
   cols: number;

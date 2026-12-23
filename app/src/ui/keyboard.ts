@@ -4,7 +4,9 @@
  * neighbours. On a phone all of it does nothing.
  */
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
-import { type HostInstance, Platform } from 'react-native';
+import { type HostInstance, Platform, type TextInputInstance } from 'react-native';
+
+import { type Arrow, nextInDirection } from './direction';
 
 export const ON_WEB = Platform.OS === 'web';
 
@@ -25,6 +27,27 @@ export function useInert(on: boolean): RefObject<HostInstance | null> {
 }
 
 const seen = (e: HTMLElement) => e.getClientRects().length > 0 && !e.closest('[inert]') && e.getAttribute('aria-disabled') !== 'true' && !(e as HTMLButtonElement).disabled;
+
+/**
+ * Ref for the field a sheet starts in. In a browser a sheet isn't in the page yet when its field is
+ * made, and a sheet under it holds on to the focus for a moment longer, so this asks again until it has it.
+ */
+export function useFirstFocus(on: boolean): RefObject<TextInputInstance | null> {
+  const ref = useRef<TextInputInstance>(null);
+  useEffect(() => {
+    if (!ON_WEB || !on) return;
+    let frame = 0;
+    const ask = (left: number) => {
+      frame = requestAnimationFrame(() => {
+        ref.current?.focus();
+        if (left > 0 && document.activeElement !== (ref.current as unknown)) ask(left - 1);
+      });
+    };
+    ask(20);
+    return () => cancelAnimationFrame(frame);
+  }, [on]);
+  return ref;
+}
 
 interface Layer {
   host: () => HTMLElement | null;
@@ -83,38 +106,6 @@ export function useKeyboardLayer(active: boolean, onClose: () => void): RefObjec
 /** Whether a sheet or a menu is open; Esc and the arrows belong to it then. */
 export function sheetIsOpen(): boolean {
   return layers.length > 0 || document.querySelector('[role="dialog"],[role="menu"]') !== null;
-}
-
-type Arrow = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
-export const isArrow = (key: string): key is Arrow => /^Arrow(Left|Right|Up|Down)$/.test(key);
-
-export interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-/** Which of `boxes` lies next in the direction of the arrow, seen from `from`; -1 at the edge. Pure. */
-export function nextInDirection(from: Box, boxes: readonly Box[], arrow: Arrow): number {
-  const mid = (b: Box) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
-  const at = mid(from);
-  const sideways = arrow === 'ArrowLeft' || arrow === 'ArrowRight';
-  const sign = arrow === 'ArrowLeft' || arrow === 'ArrowUp' ? -1 : 1;
-  let best = -1;
-  let least = Infinity;
-  boxes.forEach((box, i) => {
-    const to = mid(box);
-    const ahead = (sideways ? to.x - at.x : to.y - at.y) * sign;
-    if (ahead < 2) return;
-    // One in the same row or column wins over a nearer one that lies askew.
-    const score = ahead + Math.abs(sideways ? to.y - at.y : to.x - at.x) * 4;
-    if (score < least) {
-      least = score;
-      best = i;
-    }
-  });
-  return best;
 }
 
 /** Moves focus to the neighbour of `from` among the elements `selector` names. */

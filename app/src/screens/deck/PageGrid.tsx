@@ -18,7 +18,7 @@ import { Plate } from '../../ui/paper';
 import { useColorway } from '../../ui/theme';
 import { Text } from '../../ui/Text';
 import { DeckKeyView, type KeyHandlers } from './DeckKeyView';
-import { DESK_KEY, type Geo, gridGeometry, previewSlot, slotOrigin } from './grid';
+import { deskKey, type Geo, gridGeometry, previewSlot, slotOrigin } from './grid';
 import { pageCells } from './twoFaPage';
 
 interface Props {
@@ -45,7 +45,7 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   const { agentId, page, width, height, editing, current, selectedId, dimmed, platform, showSublegend } = props;
   // A 2FA page lays out only what it holds (pageCells); a normal page, all its slots.
   const { cells, shown } = pageCells(page, editing);
-  const geo = useMemo(() => gridGeometry(cells, width, height, IN_DECK ? DESK_KEY : undefined), [cells, width, height]);
+  const geo = useMemo(() => gridGeometry(cells, width, height, IN_DECK ? deskKey(width, height) : undefined), [cells, width, height]);
   const slots = shown < page.slots.length ? page.slots.slice(0, shown) : page.slots;
   const geoSV = useSharedValue<Geo>(geo);
   const [preview, setPreview] = useState<{ from: number; to: number } | null>(null);

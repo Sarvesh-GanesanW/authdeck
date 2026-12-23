@@ -16,6 +16,7 @@ import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
 import { Outline, Plate, RADIUS } from './paper';
 import { Text } from './Text';
+import { ON_WEB, useFirstFocus } from './keyboard';
 import { useColorway } from './theme';
 
 const APressable = Animated.createAnimatedComponent(Pressable);
@@ -411,7 +412,8 @@ export function useFieldText() {
 }
 
 /** A text field under its label. */
-export function Field({ label, ...input }: TextInputProps & { label: string }) {
+export function Field({ label, autoFocus = false, ...input }: Omit<TextInputProps, 'ref'> & { label: string }) {
+  const field = useFirstFocus(autoFocus);
   const cw = useColorway();
   const text = useFieldText();
   const [focused, setFocused] = useState(false);
@@ -423,6 +425,8 @@ export function Field({ label, ...input }: TextInputProps & { label: string }) {
       <View>
         <FieldFace focused={focused} quiet={input.editable === false} />
         <TextInput
+          ref={field}
+          autoFocus={autoFocus && !ON_WEB}
           placeholderTextColor={cw.textFaint}
           selectionColor={cw.ring}
           accessibilityLabel={label}

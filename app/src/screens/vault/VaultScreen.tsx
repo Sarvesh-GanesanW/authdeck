@@ -3,8 +3,8 @@
  * Three columns on wide screens, stacked sections on phones and portrait tablets.
  */
 import { device } from '../../platform/device';
-import { type ReactNode, useEffect, useState } from 'react';
-import { BackHandler, ScrollView, View } from 'react-native';
+import { type ReactNode, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SurfaceProps, VaultApi, VaultWarning } from '../../auth/contract';
@@ -13,6 +13,7 @@ import { useVault } from '../../auth/useVault';
 import { useStore } from '../../state/store';
 import { useUi } from '../../state/ui';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
+import { useBack } from '../../ui/useBack';
 import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { showFailure } from './feedback';
 import { Sign } from '../../ui/art';
@@ -63,13 +64,10 @@ export function VaultScreen({ onClose }: SurfaceProps) {
   const open = vault.status === 'open';
 
   // It covers the deck, so the back button leaves it as "Deck" does.
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => sub.remove();
-  }, [onClose]);
+  useBack(true, () => {
+    onClose();
+    return true;
+  });
 
   // The vault covers the whole app, deck included: sharing the height with the deck left neither
   // room for its keys nor for the vault. The deck stays mounted underneath; "Deck" returns to it.

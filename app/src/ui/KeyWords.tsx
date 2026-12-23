@@ -11,7 +11,7 @@ export function KeyWords({ keyWords, label = 'Key words', large }: { keyWords: s
         {label}
       </Text>
       {keyWordLines(keyWords).map((line, row) => (
-        <Text key={row} variant={large ? 'mono' : 'caption'} weight={large ? 'medium' : undefined} tone={large ? 'normal' : 'faint'} selectable={large}>
+        <Text key={row} variant={large ? 'mono' : 'caption'} weight={large ? 'medium' : undefined} tone={large ? 'normal' : 'dim'} selectable={large}>
           {line}
         </Text>
       ))}
