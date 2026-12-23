@@ -26,6 +26,7 @@ const EXAMPLES: Record<EnvCommandErrorCode, EnvCommandError> = {
   'rate-limited': { code: 'rate-limited', retryAfterSec: 4 },
   'agent-version': { code: 'agent-version', agentVersion: '0.5.0', socketVersion: 2 },
   usage: { code: 'usage', detail: 'Bad.' },
+  groundwork: { code: 'groundwork', detail: 'work.example.test did not answer.', hint: 'Try again.' },
   failed: { code: 'failed', detail: 'Broke.' },
 };
 

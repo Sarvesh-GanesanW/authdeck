@@ -20,6 +20,8 @@ import type { EnvFileProblem, EnvHeader, EnvRole } from '../envcore/types';
 import type {
   EnvCommandError,
   EnvCreateResult,
+  EnvDisconnectResult,
+  EnvGroundworkPlace,
   EnvJoinResult,
   EnvListResult,
   EnvListRow,
@@ -27,6 +29,7 @@ import type {
   EnvReleaseResult,
   EnvSocketMethod,
   EnvSocketMethods,
+  EnvWhereResult,
 } from '../envSocketContract';
 import type { EnvAnswer, EnvComputerRequest, EnvRequestBase, EnvRequestKind } from '../protocol';
 import type { RateLimit } from '../rateLimit';
@@ -34,6 +37,7 @@ import { fromBase64Url, toBase64Url } from '../vault/bytes';
 import { isUsableSealingKey } from '../vault/crypto';
 import { activityOutcome, activityTitle, changeWords, plural, type ActivitySubject, type RequestEnd } from './activity';
 import { displayRemote, gitTopLevel, GitUnavailable } from './git';
+import { GroundworkError, type GroundworkLink } from './groundwork';
 import * as read from './params';
 import type { EnvPeer } from './peers';
 import type { AnswerHandled, AskOutcome } from './relay';
@@ -50,7 +54,8 @@ export const ENV_ASK_RATE: RateLimit = { burst: 6, refillMs: 10_000 };
 /** Requests waiting on devices at once. */
 export const MAX_WAITING_ASKS = 4;
 
-type Located = SetFileLocation & { remote: string | null };
+/** `link`: Groundwork carries the set, and `folder` is the person's own folder to show. */
+type Located = SetFileLocation & { remote: string | null; link: GroundworkLink | null; folder: string };
 
 function failure(error: EnvCommandError): EnvCommandFailure {
   return new EnvCommandFailure(error);
@@ -64,6 +69,11 @@ function rateLimited(retryAfterMs: number): EnvCommandFailure {
 /** The device's error when its answer was taken but the file had changed under it. */
 function changedOnComputer(): AgentError {
   return new AgentError('conflict', 'The set file changed on the computer while you were answering.', 'Run the command on the computer again.');
+}
+
+/** Groundwork's no, as the command says it. */
+function groundworkFailure(err: unknown): unknown {
+  return err instanceof GroundworkError ? failure({ code: 'groundwork', detail: err.message, hint: err.hint }) : err;
 }
 
 function fileRefusedOnDevice(problem: EnvFileProblem, location: SetFileLocation): AgentError {
@@ -105,7 +115,7 @@ function roleOf(header: EnvHeader, ids: Set<string>): EnvRole | null {
 }
 
 type Release = { denied: string } | { result: EnvReleaseResult };
-type Change<T> = { denied: string } | { changedBy: string } | { result: T };
+type Change<T> = { denied: string } | { changedBy: string } | { groundwork: GroundworkError } | { result: T };
 
 export class EnvCommands {
   private readonly socketLimit: Throttle;
@@ -129,6 +139,14 @@ export class EnvCommands {
         return this.join(request);
       case 'ls':
         return this.ls(request);
+      case 'where':
+        return this.where(request);
+      case 'connect':
+        return this.connect(request);
+      case 'carry':
+        return this.carry(request);
+      case 'disconnect':
+        return this.disconnect(request);
     }
   };
 
@@ -254,10 +272,14 @@ export class EnvCommands {
       const signed = verifySetText(this.state.registry, answer.file, location);
       if (!signed.ok) throw fileRefusedOnDevice(signed.problem, location);
       if (signed.set.file.header.set !== setId) throw badRequest('The signed file is for another set.');
-      if (this.fileHashOnDisk(location) !== set.fileHash) return { value: { changedBy: peer.deviceName }, deviceError: changedOnComputer() };
-      this.writeAccepted(location, answer.file, signed.set);
-      subject.detail = changeWords(answer.added.length, answer.changed.length, answer.removed.length);
-      return { value: { result: { by: peer.deviceName, fileHash: signed.set.fileHash, added: answer.added, changed: answer.changed, removed: answer.removed } } };
+      const changed = { value: { changedBy: peer.deviceName }, deviceError: changedOnComputer() };
+      if (this.fileHashOnDisk(location) !== set.fileHash) return changed;
+      const written = (): AnswerHandled<Change<EnvPushResult>> => {
+        this.writeAccepted(location, answer.file, signed.set, location.link !== null);
+        subject.detail = changeWords(answer.added.length, answer.changed.length, answer.removed.length);
+        return { value: { result: { by: peer.deviceName, fileHash: signed.set.fileHash, added: answer.added, changed: answer.changed, removed: answer.removed } } };
+      };
+      return location.link ? this.throughGroundwork(this.state.groundwork.send(location, { base: set.fileHash, file: answer.file }), written, changed) : written();
     });
     return this.changeResult(outcome, subject, memberIds, location, 'push');
   }
@@ -281,18 +303,23 @@ export class EnvCommands {
       if (answer.kind !== 'created') throw badRequest("That answer doesn't fit a new set.");
       const created = verifySetText(this.state.registry, answer.file, location);
       if (!created.ok) throw fileRefusedOnDevice(created.problem, location);
+      const changed = { value: { changedBy: peer.deviceName }, deviceError: changedOnComputer() };
+      const written = (): AnswerHandled<Change<EnvCreateResult>> => {
+        this.state.registry.accept(created.set);
+        this.learn(location, created.set);
+        const { header } = created.set.file;
+        return {
+          value: { result: { setId: header.set, by: peer.deviceName, fileHash: created.set.fileHash, variables: created.set.live.length, recovery: header.recovery !== null } },
+        };
+      };
+      if (location.link) return this.throughGroundwork(this.state.groundwork.send(location, { base: null, file: answer.file }), written, changed);
       try {
         writeSetFile(location, answer.file, { exclusive: true });
       } catch (err) {
-        if (err instanceof FileExists) return { value: { changedBy: peer.deviceName }, deviceError: changedOnComputer() };
+        if (err instanceof FileExists) return changed;
         throw err;
       }
-      this.state.registry.accept(created.set);
-      this.learn(location, created.set);
-      const { header } = created.set.file;
-      return {
-        value: { result: { setId: header.set, by: peer.deviceName, fileHash: created.set.fileHash, variables: created.set.live.length, recovery: header.recovery !== null } },
-      };
+      return written();
     });
     return this.changeResult(outcome, subject, null, location, 'create');
   }
@@ -320,10 +347,14 @@ export class EnvCommands {
       }
       const checked = readEnvJoinRequest(requestText, { set: setId, path: requestPath });
       if (!checked.ok) throw badRequest(`The computer refused the join request: ${checked.reason}.`);
+      const written = (): AnswerHandled<Change<EnvJoinResult>> => {
+        this.state.setsChanged(setId);
+        subject.detail = location.link ? `${location.link.projectName} in Groundwork` : requestPath;
+        return { value: { result: { by: peer.deviceName, requestPath, request: checked.request } } };
+      };
+      if (location.link) return this.throughGroundwork(this.state.groundwork.ask(location, requestPath, requestText), written, { value: { changedBy: peer.deviceName }, deviceError: changedOnComputer() });
       writeRequestFile(location.repoRoot, requestPath, requestText);
-      this.state.setsChanged(setId);
-      subject.detail = requestPath;
-      return { value: { result: { by: peer.deviceName, requestPath, request: checked.request } } };
+      return written();
     });
     return this.changeResult(outcome, subject, null, location, 'join-keys');
   }
@@ -337,7 +368,8 @@ export class EnvCommands {
     const repoRoot = read.stringField(p, 'repoRoot');
     const remote = read.nullableString(p, 'remote');
     const files = read.listFiles(p);
-    await this.requireRepo(repoRoot);
+    const link = this.state.groundwork.at(repoRoot);
+    if (!link) await this.requireRepo(repoRoot);
     const declared = new Set([...this.state.declared.values()].flatMap((device) => device.members));
     const sets: EnvListRow[] = files.map((entry) => {
       const location = setFileLocation(repoRoot, entry.path);
@@ -365,7 +397,9 @@ export class EnvCommands {
   /** Request files in the tree that check out against a set listed here. */
   private async joinRequestsIn(repoRoot: string, sets: EnvListRow[]): Promise<EnvListResult['joinRequests']> {
     const listed = sets.filter((row) => row.problem === null && row.setId !== null);
-    const files = await joinRequestFiles(repoRoot, new Set(listed.map((row) => row.setId!)));
+    const files = this.state.groundwork.at(repoRoot)
+      ? listed.flatMap((row) => this.state.groundwork.requests(setFileLocation(repoRoot, row.path)!))
+      : await joinRequestFiles(repoRoot, new Set(listed.map((row) => row.setId!)));
     return files.flatMap((file) => {
       const set = listed.find((row) => row.setId === requestFileSet(file));
       const checked = set ? readEnvJoinRequest(file.text, { set: set.setId!, path: file.relPath }) : null;
@@ -374,15 +408,89 @@ export class EnvCommands {
   }
 
   // -------------------------------------------------------------------------
+  // Groundwork
+  // -------------------------------------------------------------------------
+
+  private place(link: GroundworkLink, folder: string): EnvGroundworkPlace {
+    const { groundwork } = this.state;
+    return { folder, repoRoot: groundwork.root(link), remote: groundwork.remote(link), project: link.project, projectName: link.projectName, person: link.person };
+  }
+
+  /** Brings the copy up to date too, so what the command reads next is what Groundwork has now. */
+  private async where(request: SocketRequest): Promise<EnvWhereResult> {
+    const found = this.state.groundwork.of(read.stringField(request.params, 'folder'));
+    if (!found) return { groundwork: null, stale: null };
+    try {
+      await this.state.groundwork.refresh(found.link, 0);
+      return { groundwork: this.place(found.link, found.folder), stale: null };
+    } catch (err) {
+      if (err instanceof GroundworkError && err.kind === 'offline') return { groundwork: this.place(found.link, found.folder), stale: err.message };
+      throw groundworkFailure(err);
+    }
+  }
+
+  private async connect(request: SocketRequest): Promise<EnvGroundworkPlace> {
+    const p = request.params;
+    const input = { folder: read.stringField(p, 'folder'), address: read.stringField(p, 'address', 1024), project: read.stringField(p, 'project', 64), code: read.nullableString(p, 'code', 64) };
+    try {
+      const link = await this.state.groundwork.connect(input);
+      this.state.log(`env: ${link.project} at ${link.address} now carries the sets of a folder`);
+      return this.place(link, this.state.groundwork.shownFolder(link, input.folder));
+    } catch (err) {
+      throw groundworkFailure(err);
+    }
+  }
+
+  private async carry(request: SocketRequest): Promise<{ variables: number }> {
+    const project = read.project(request.params);
+    const text = read.fileText(request.params);
+    const location = await this.locate(project);
+    if (!location.link) throw failure({ code: 'failed', detail: 'This folder is not connected to Groundwork.' });
+    const checked = verifySetText(this.state.registry, text, location);
+    if (!checked.ok) throw failure({ code: 'file-refused', kind: 'ls', set: location.setName, file: location.relPath, problem: checked.problem, commit: null });
+    try {
+      await this.state.groundwork.send(location, { base: null, file: text });
+    } catch (err) {
+      throw groundworkFailure(err);
+    }
+    this.state.registry.accept(checked.set);
+    this.learn(location, checked.set);
+    return { variables: checked.set.live.length };
+  }
+
+  private async disconnect(request: SocketRequest): Promise<EnvDisconnectResult> {
+    const left = await this.state.groundwork.disconnect(read.stringField(request.params, 'folder'));
+    return { left: left && { project: left.link.project, projectName: left.link.projectName, files: left.files } };
+  }
+
+  /**
+   * A signed answer on its way through Groundwork. It counts once Groundwork took it; when the set
+   * changed there meanwhile it's the same as a file that changed on disk.
+   */
+  private async throughGroundwork<T>(sent: Promise<void>, written: () => AnswerHandled<Change<T>>, changed: AnswerHandled<Change<T>>): Promise<AnswerHandled<Change<T>>> {
+    try {
+      await sent;
+    } catch (err) {
+      if (!(err instanceof GroundworkError)) throw err;
+      if (err.kind === 'conflict') return changed;
+      return { value: { groundwork: err }, deviceError: err.forDevice() };
+    }
+    return written();
+  }
+
+  // -------------------------------------------------------------------------
   // Shared steps
   // -------------------------------------------------------------------------
 
   /** The set file the command named: a set file path inside a git working tree's top folder. */
-  private async locate(project: { repoRoot: string; remote: string | null; path: string }): Promise<Located> {
+  private async locate(project: { repoRoot: string; remote: string | null; path: string; folder?: string }): Promise<Located> {
     const location = setFileLocation(project.repoRoot, project.path);
     if (!location) throw failure({ code: 'failed', detail: `${project.path} isn't a set file in ${project.repoRoot}/.authdeck.` });
+    const { groundwork } = this.state;
+    const link = groundwork.at(location.repoRoot);
+    if (link) return { ...location, remote: groundwork.remote(link), link, folder: groundwork.shownFolder(link, project.folder) };
     await this.requireRepo(location.repoRoot);
-    return { ...location, remote: project.remote };
+    return { ...location, remote: project.remote, link: null, folder: location.repoRoot };
   }
 
   private async requireRepo(repoRoot: string): Promise<void> {
@@ -402,7 +510,7 @@ export class EnvCommands {
     const checked = acceptSetText(this.state.registry, text, location);
     if (!checked.ok) {
       this.record(subject, { kind: 'file-refused' });
-      const commit = await problemCommit(location, checked.problem, text);
+      const commit = location.link ? null : await problemCommit(location, checked.problem, text);
       throw failure({ code: 'file-refused', kind, set: location.setName, file: location.relPath, problem: checked.problem, commit });
     }
     this.learn(location, checked.set);
@@ -422,7 +530,7 @@ export class EnvCommands {
       setId,
       setName: location.setName,
       path: location.path,
-      repoRoot: location.repoRoot,
+      repoRoot: location.folder,
       remote: displayRemote(location.remote),
       invocation,
       askedAt,
@@ -431,7 +539,7 @@ export class EnvCommands {
   }
 
   /** Sends a request to member sessions (or, with null, to every watching session) and waits. */
-  private ask<T>(request: SocketRequest, envRequest: EnvComputerRequest, memberIds: Set<string> | null, handle: (answer: EnvAnswer, peer: EnvPeer) => AnswerHandled<T>): Promise<AskOutcome<T>> {
+  private ask<T>(request: SocketRequest, envRequest: EnvComputerRequest, memberIds: Set<string> | null, handle: (answer: EnvAnswer, peer: EnvPeer) => AnswerHandled<T> | Promise<AnswerHandled<T>>): Promise<AskOutcome<T>> {
     const { relay } = this.state;
     if (relay.count() >= MAX_WAITING_ASKS) throw rateLimited((relay.soonestExpiry() ?? this.state.now()) - this.state.now());
     if (!this.askLimit.tryTake()) throw rateLimited(this.askLimit.retryAfterMs());
@@ -466,6 +574,10 @@ export class EnvCommands {
       this.record(subject, { kind: 'changed-meanwhile' });
       throw failure({ code: 'changed-meanwhile', file: location.relPath, by: value.changedBy });
     }
+    if ('groundwork' in value) {
+      this.record(subject, { kind: 'not-carried' });
+      throw groundworkFailure(value.groundwork);
+    }
     const by = (value.result as { by: string }).by;
     this.record(subject, kind === 'push' ? { kind: 'signed', by } : kind === 'create' ? { kind: 'created', by } : { kind: 'keys-made', by });
     return value.result;
@@ -488,8 +600,9 @@ export class EnvCommands {
     }
   }
 
-  private writeAccepted(location: SetFileLocation, text: string, set: EnvVerifiedSet): void {
-    writeSetFile(location, text);
+  /** `written`: the file is there already, put there once Groundwork took it. */
+  private writeAccepted(location: SetFileLocation, text: string, set: EnvVerifiedSet, written: boolean): void {
+    if (!written) writeSetFile(location, text);
     this.state.registry.accept(set);
     this.state.grants.fileChanged(location.path, set.fileHash);
     this.state.setsChanged(set.file.header.set);

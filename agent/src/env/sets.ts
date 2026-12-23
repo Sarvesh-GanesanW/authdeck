@@ -8,6 +8,7 @@ import type { EnvSetSummary } from '../protocol';
 import { ENV_REQUESTS_FOLDER } from '../envcore/types';
 import { readEnvJoinRequest } from '../envcore';
 import { commitOfLine, filesNewestFirst, headCommit, isUncommitted } from './git';
+import type { GroundworkSets } from './groundwork';
 import type { KnownSetFile, ProjectRegistry } from './registry';
 import { readRequestFiles, readSetFile, setFileLocation, WorkTreeError, type RequestFile, type SetFileLocation } from './workTree';
 
@@ -89,7 +90,7 @@ export async function joinRequestFiles(repoRoot: string, setIds: ReadonlySet<str
 }
 
 /** One known set file as env.sets.list shows it; null when the file is no longer there. */
-export async function summarize(registry: ProjectRegistry, known: KnownSetFile): Promise<EnvSetSummary | null> {
+export async function summarize(registry: ProjectRegistry, known: KnownSetFile, groundwork: GroundworkSets): Promise<EnvSetSummary | null> {
   const location = setFileLocation(known.repoRoot, known.path);
   if (!location) return null;
   let text: string | null;
@@ -102,18 +103,23 @@ export async function summarize(registry: ProjectRegistry, known: KnownSetFile):
   if (text === null) return null;
   const checked = acceptSetText(registry, text, location);
   const setId = checked.ok ? checked.set.file.header.set : known.setId;
-  const [requests, head, uncommitted, commit] = await Promise.all([
-    joinRequestFiles(location.repoRoot, new Set([setId])),
-    headCommit(location.repoRoot),
-    isUncommitted(location.repoRoot, location.relPath),
-    checked.ok ? Promise.resolve(null) : problemCommit(location, checked.problem, text),
-  ]);
+  const link = groundwork.at(location.repoRoot);
+  // What Groundwork carries has no commits: every version it has is shared already.
+  const [requests, head, uncommitted, commit] = link
+    ? [groundwork.requests(location), null, false, null]
+    : await Promise.all([
+        joinRequestFiles(location.repoRoot, new Set([setId])),
+        headCommit(location.repoRoot),
+        isUncommitted(location.repoRoot, location.relPath),
+        checked.ok ? Promise.resolve(null) : problemCommit(location, checked.problem, text),
+      ]);
   return {
     setId,
     name: checked.ok ? checked.set.file.header.name : known.name,
     path: location.path,
-    repoRoot: location.repoRoot,
+    repoRoot: link ? groundwork.shownFolder(link) : location.repoRoot,
     remote: known.remote,
+    ...(link ? { carrier: 'groundwork' as const } : {}),
     fileHash: envFileHash(text),
     rev: checked.ok ? checked.set.file.header.rev : 0,
     epoch: checked.ok ? checked.set.file.header.epoch : 0,

@@ -115,10 +115,10 @@ function currentUserName(): string {
  * Starts env sets (the registry and the local socket). On failure the agent runs without them,
  * says why in the log, and doesn't list ENV_FEATURE.
  */
-async function startEnv(home: string, options: AgentOptions, log: (line: string) => void): Promise<EnvAgent | null> {
+async function startEnv(home: string, computerName: string, options: AgentOptions, log: (line: string) => void): Promise<EnvAgent | null> {
   let env: EnvAgent;
   try {
-    env = new EnvAgent({ home, socketPath: options.envSocket ?? envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent });
+    env = new EnvAgent({ home, socketPath: options.envSocket ?? envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent, computerName });
     await env.start();
   } catch (err) {
     log(`Env sets are off: ${(err as Error).message}`);
@@ -228,7 +228,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     },
   );
 
-  const envAgent = await startEnv(home, options, log);
+  const envAgent = await startEnv(home, config.name, options, log);
   const features: AgentFeature[] = [DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE];
   if (envAgent) features.unshift(ENV_FEATURE);
   agentInfo.features = features;

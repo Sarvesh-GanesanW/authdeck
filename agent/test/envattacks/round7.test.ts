@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { findRepo } from '../../src/envcli/git';
+import { gitTop } from '../../src/envcli/git';
 
 const desktop = path.resolve(process.cwd(), '../desktop');
 
@@ -23,7 +23,7 @@ describe('ENV-28: AuthDeck Agent runs programs by name from the PATH it was star
   // included) and drive the agent directly, so a clean PATH alone protects nothing. It stays open
   // until pairings are kept in the system keychain; then this check must pass.
   it('the app resets PATH (and git\'s and other inherited program variables) before CLI mode or the agent runs anything', { todo: 'open in 0.4: same-user programs are out of scope until pairings are keychain-protected' }, async () => {
-    // The mechanism: the bundled authdeck command's first step, findRepo, runs `git` by name. A local
+    // The mechanism: the bundled authdeck command's first step, gitTop, runs `git` by name. A local
     // process that starts `AuthDeck Agent --authdeck-cli -- env ls` with PATH=<its folder>:… (through
     // launchd or LaunchServices, so the app is the responsible process) gets its own `git` run as a
     // child of AuthDeck Agent. The agent itself runs `osascript` by name the same way (actions/mac.ts).
@@ -32,7 +32,7 @@ describe('ENV-28: AuthDeck Agent runs programs by name from the PATH it was star
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${savedPath}`;
-    await findRepo(dir).catch(() => undefined);
+    await gitTop(dir).catch(() => undefined);
     process.env.PATH = savedPath;
     assert.ok(fs.existsSync(marker), 'control: the command runs whichever git the PATH names first');
 

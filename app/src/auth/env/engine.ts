@@ -730,9 +730,9 @@ export class EnvEngine implements EnvActions {
     return Boolean(location && this.computer?.hasEnv && this.computer.agentId === location.agentId);
   }
 
-  private locationFor(summary: { path: string; repoRoot: string; remote: string | null }): EnvLocation {
+  private locationFor(summary: { path: string; repoRoot: string; remote: string | null; carrier?: 'groundwork' }): EnvLocation {
     const computer = this.computer!;
-    return { agentId: computer.agentId, computerName: computer.name, path: summary.path, repoRoot: summary.repoRoot, remote: summary.remote };
+    return { agentId: computer.agentId, computerName: computer.name, path: summary.path, repoRoot: summary.repoRoot, remote: summary.remote, ...(summary.carrier ? { carrier: summary.carrier } : {}) };
   }
 
   /** Watches for requests and reads every set on the computer. Calls made while one runs fold into one more. */
@@ -1624,6 +1624,14 @@ export class EnvEngine implements EnvActions {
     const copy = this.copy(setId);
     const repo = copy.location?.remote ?? 'the repo';
     const computer = copy.location?.computerName ?? 'my computer';
+    if (copy.location?.carrier === 'groundwork') {
+      return [
+        `Join ${copy.name} on AuthDeck:`,
+        '1. Open Secrets of the project in Groundwork, click Connect a computer and run the line it shows in your project folder.',
+        '2. Run authdeck env init there. Your phone makes its keys, and the command shows six key words.',
+        '3. We compare your name and the six key words on a call, then I approve.',
+      ].join('\n');
+    }
     return [
       `Join ${copy.name} on AuthDeck:`,
       `1. Clone ${repo} and run authdeck env init in it. Your phone makes its keys, and the command writes .authdeck/requests/<device>.json and shows six key words.`,

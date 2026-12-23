@@ -545,6 +545,8 @@ export interface EnvSetSummary {
   /** The agent's own check of the file failed, with the commit that brought the line in when git knows it. */
   problem: { problem: EnvFileProblem; commit: string | null } | null;
   lastReleaseAt: number | null;
+  /** 0.5: a project in Groundwork carries this set in place of a git repo. Then `remote` names that project, and there are no commits. */
+  carrier?: 'groundwork';
 }
 
 /** An open "Allow for 15 minutes". It lives only in the agent's memory. */

@@ -6,7 +6,8 @@ import { toBase64Url } from '../vault/bytes';
 import type { OneTimeKey } from './core';
 import { EnvCliFailure } from './failure';
 import { readCheckedSetFile, waitForAgent, type CheckedSetFile, type EnvCliDeps, type EnvCliOutput } from './context';
-import { chooseSet, findRepo } from './git';
+import { chooseSet } from './git';
+import { findPlace, projectAt } from './place';
 import { WAITING } from './waiting';
 import { clockTime, printable, startedIn } from './words';
 
@@ -29,20 +30,20 @@ export interface Released {
 
 /** The set run and pull are about, checked, before anything is asked. */
 export async function checkedSetHere(deps: EnvCliDeps, set: string | null, kind: 'run' | 'pull') {
-  const repo = await findRepo(deps.cwd);
-  const project = await chooseSet(repo, set);
+  const place = await findPlace(deps);
+  const project = await chooseSet(place, set);
   const checked = await readCheckedSetFile(deps, project, kind);
-  return { project, checked };
+  return { place, project, checked };
 }
 
 export async function askForValues(deps: EnvCliDeps, request: ReleaseRequest, here: Awaited<ReturnType<typeof checkedSetHere>>): Promise<Released> {
-  const { project, checked } = here;
+  const { place, project, checked } = here;
   // The one-time key lives only in this process; Allow once seals the values to it.
   const oneTimeKey = deps.core.newOneTimeKey();
   const { summary } = checked;
   const params: EnvReleaseParams = {
     kind: request.kind,
-    project: { repoRoot: project.repoRoot, remote: project.remote, path: project.path },
+    project: projectAt(place, project.path),
     file: checked.text,
     command: request.command,
     cwd: deps.cwd,
@@ -85,7 +86,7 @@ export function allowedWords(setName: string, result: EnvReleaseResult): string 
 }
 
 /** Said when the values came from a device's newer copy than this folder's file. */
-export function newerCopyWords(deps: EnvCliDeps, released: Released): string | null {
+export function newerCopyWords(deps: EnvCliDeps, released: Released, inGroundwork: boolean): string | null {
   if (released.result.source.fileHash === deps.core.fileHash(released.checked.text)) return null;
-  return `  ${printable(released.result.by)} used its newer copy of ${released.setName} (rev ${released.result.source.rev}). Run git pull to bring this folder up to date.`;
+  return `  ${printable(released.result.by)} used its newer copy of ${released.setName} (rev ${released.result.source.rev}). ${inGroundwork ? 'Open AuthDeck there while this computer is on, so Groundwork gets it too.' : 'Run git pull to bring this folder up to date.'}`;
 }

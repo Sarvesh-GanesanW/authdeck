@@ -4,6 +4,7 @@
  * key; it relays ciphertext and keeps a grant's values only sealed to a key in this process.
  */
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 
 import { envFileHash } from '../envcore';
@@ -13,6 +14,7 @@ import type { RandomBytes } from '../vault/bytes';
 import { EnvCommands } from './commands';
 import { EnvDeviceMethods } from './deviceMethods';
 import { GRANT_CHECK_MS, GrantStore, type GrantClock } from './grants';
+import { GroundworkSets } from './groundwork';
 import { EnvJoins } from './joins';
 import { sendToWatching, type EnvLinkPort, type EnvPeer } from './peers';
 import { ProjectRegistry } from './registry';
@@ -48,6 +50,10 @@ export interface EnvAgentDeps {
   requestTtlMs?: number;
   /** Defaults to GRANT_CHECK_MS; 0 turns the timer off (tests call checkGrants). */
   grantCheckMs?: number;
+  /** The computer's name, as Groundwork lists it. */
+  computerName?: string;
+  /** Tests lead the calls to Groundwork to a server of their own. */
+  fetch?: typeof fetch;
 }
 
 const systemClock: GrantClock = { now: Date.now, monotonic: () => performance.now() };
@@ -72,8 +78,12 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
     const clock = deps.clock ?? systemClock;
     const random = deps.random ?? nodeRandom;
     const portRef: EnvLinkPort = { peers: () => this.port.peers() };
+    const registry = ProjectRegistry.load(registryPath(deps.home));
+    const setsChanged = (setId: string | null) => sendToWatching(this.port, 'env.sets.changed', { setId });
+    const log = (line: string) => deps.log(line.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
     this.state = {
-      registry: ProjectRegistry.load(registryPath(deps.home)),
+      registry,
+      groundwork: new GroundworkSets({ home: deps.home, registry, now: clock.now, setsChanged, log, computerName: deps.computerName ?? os.hostname(), fetch: deps.fetch }),
       grants: new GrantStore({ clock, random, onChange: (grants, ended) => this.grantsChanged(grants, ended) }),
       relay: new EnvRelay({ port: portRef, now: clock.now }),
       joins: new EnvJoins({ port: portRef, now: clock.now }),
@@ -83,8 +93,8 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
       requestTtlMs: deps.requestTtlMs ?? ENV_REQUEST_TTL_MS,
       declared: new Map(),
       activity: (entry) => this.activity(entry),
-      setsChanged: (setId) => sendToWatching(this.port, 'env.sets.changed', { setId }),
-      log: (line) => deps.log(line.replace(/[\p{Cc}\p{Cf}]/gu, ' ')),
+      setsChanged,
+      log,
     };
     this.commands = new EnvCommands(this.state);
     this.methods = new EnvDeviceMethods(this.state);

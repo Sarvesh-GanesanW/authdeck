@@ -8,8 +8,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { EnvPlainValue } from '../../../src/envcore/types';
-import { envSocketPath, type EnvReleaseParams, type EnvSocketMessage, type EnvSocketRequest } from '../../../src/envSocketContract';
+import type { EnvReleaseParams, EnvSocketMessage, EnvSocketRequest } from '../../../src/envSocketContract';
 import { fakeCore, fakeSeal } from './fakeCore';
+
+/**
+ * Where a test's command finds its fake agent. On Windows the real address is one pipe per person, which
+ * an installed AuthDeck Agent on the same computer may hold: tests never use it.
+ */
+export function testCliSocket(home: string): string {
+  return process.platform === 'win32' ? `\\\\.\\pipe\\authdeck-test-${path.basename(home)}` : path.join(home, 'agent.sock');
+}
 
 export interface FakeConnection {
   request: EnvSocketRequest;
@@ -25,6 +33,8 @@ export class FakeAgent {
   readonly requests: EnvSocketRequest[] = [];
   /** Requests whose connection the command closed before the agent answered. */
   readonly cancelled: string[] = [];
+  /** What the command hears when it asks where the folder's sets are: in its repo, unless a test says so. Not among `requests`. */
+  where: Answer = (c) => c.send({ ok: true, result: { groundwork: null, stale: null } });
   answer: Answer = (c) => c.send({ ok: false, error: { code: 'failed', detail: 'No answer scripted.' } });
   private constructor(
     readonly home: string,
@@ -32,10 +42,10 @@ export class FakeAgent {
     private readonly server: net.Server,
   ) {}
 
-  /** Listens at envSocketPath(home) for a fresh temp AuthDeck folder. */
+  /** Listens for a fresh temp AuthDeck folder. */
   static async start(): Promise<FakeAgent> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'adenv-'));
-    const socketPath = envSocketPath(home, process.platform, os.userInfo().username);
+    const socketPath = testCliSocket(home);
     let agent: FakeAgent;
     const server = net.createServer((socket) => agent.accept(socket));
     agent = new FakeAgent(home, socketPath, server);
@@ -56,7 +66,8 @@ export class FakeAgent {
       const end = buffered.indexOf('\n');
       if (end < 0 || request) return;
       request = JSON.parse(buffered.slice(0, end)) as EnvSocketRequest;
-      this.requests.push(request);
+      const { method } = request;
+      if (method !== 'where') this.requests.push(request);
       const id = request.id;
       const connection: FakeConnection = {
         request,
@@ -70,7 +81,7 @@ export class FakeAgent {
         },
         end: () => socket.end(),
       };
-      void this.answer(connection);
+      void (method === 'where' ? this.where : this.answer)(connection);
     });
   }
 
