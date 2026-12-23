@@ -40,8 +40,9 @@ menu bar or tray menu.
 Closing the window doesn't stop the agent. It keeps running in the menu bar (macOS) or the tray
 (Windows and Linux), and you quit it from there. The switch at the bottom of the window starts it
 when you sign in. Once a device is paired, the window lists your devices, lets you unpair any of
-them, and shows what each key press did. On macOS and Windows you can also pick where command keys
-run: Terminal or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
+them, and shows what each key press did. The right mouse button on a device or a file opens a menu
+with what you can do with it. On macOS and Windows you can also pick where command keys run: Terminal
+or iTerm, or Command Prompt, Windows PowerShell or PowerShell 7.
 
 No phone? Choose “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the
 window. That opens the computer deck, a window with your keys that pairs with the agent when you

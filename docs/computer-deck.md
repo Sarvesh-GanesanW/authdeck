@@ -38,7 +38,8 @@ What it doesn't do:
    it there works as for any device (see below).
 4. The deck starts with the same four pages a new phone gets.
 
-Closing the deck window hides it; the deck keeps running while AuthDeck Agent does.
+Closing the deck window hides it; the deck keeps running while AuthDeck Agent does. The window takes
+the colours you choose in the deck's settings, its frame too; on Linux the frame is your desktop's.
 
 The deck pairs only when you asked for it. If the deck asks to pair at any other time, AuthDeck
 Agent hands it nothing, and the deck says: "AuthDeck Agent didn't hand the deck a pairing code.
@@ -262,6 +263,11 @@ AuthDeck Agent (Electron main process)
   for key clicks, a session of its own (`persist:computer-deck`), navigation and new windows
   denied, and every permission request denied except `clipboard-sanitized-write`. Closing it hides
   it; quitting AuthDeck Agent quits it. Every IPC handler answers only the deck page.
+- **Its frame.** On Windows and macOS the window has no title bar of its own: the page draws a row of
+  36 px (`app/src/ui/WindowBar.web.tsx`) and the system lays its buttons over it
+  (`desktop/src/main/deck/deckFrame.ts`). The page names its paper in `<meta name="theme-color">`, and
+  the main process paints the window and the ground of the buttons in it. It takes only the papers of
+  the app's own colour sets.
 - **The page.** `npx expo export --platform web` output, copied into the app at build time
   (`desktop/scripts/build.mjs`, into `out/deck`) and served by `protocol.handle('authdeck-deck', ...)`
   from that folder only, with the scheme registered as standard and secure. Every response
@@ -388,6 +394,8 @@ On 2026-11-19, on macOS 27.2 with Electron 45.3.3 and Expo SDK 58, from source, 
   deck interacts with focus return.
 - `authdeck env run` answered by the deck, end to end.
 - Key sounds in the deck (the files load; playback wasn't heard).
+- The deck's frame on a real desktop. The page was checked in a browser with made-up window buttons and
+  the calls to the window with a stand-in for it.
 - The deck window closing and the agent window coming forward when the deck is unpaired, reset
   or removed from a phone, and Open Deck showing the agent window after an unpairing: checked
   with stand-in windows (`desktop/test/deckRouting.test.ts`), not yet in the running app.

@@ -27,7 +27,8 @@ connected to the computer.
 
 - **Drop files** on the AuthDeck Agent window. With more than one phone or tablet connected, it asks
   which one.
-- **Send files…** in the agent window opens a file picker.
+- **Send files…** in the agent window opens a file picker. Clicking a phone or tablet in its device
+  list with the right mouse button offers the same for that device.
 - **The tray** (the menu bar on macOS) has "Send Files to <device>…" for each phone or tablet that
   can receive.
 - **The terminal:** `authdeck send photo.jpg notes.pdf`, or `authdeck send <file>... --device
@@ -661,7 +662,7 @@ All are in the build except the second half of 5: the phone uses 4 connections, 
 | Phone: transfers list, progress | native `onProgress`, `onDone`, `onFailed`, `onPaused`, `onCancelled` → JS | the native chunk loop |
 | Phone: **Pause** / **Cancel** (list, or the Android notification) | `AuthdeckTransfer.pause` / `cancel`, and link `file.cancel { transferId }` | native job stop; agent revokes the tokens and deletes the `.part` |
 | Phone: app start with unfinished transfers | `listTransfers` → `onNeedsToken` → link `file.token` → `provideToken` | agent `FileTransfers.newToken`, then `GET …/:id` status |
-| Computer: drop, **Send files…**, tray "Send Files to <device>…" | desktop main → `RunningAgent.offerToDevice` | agent `FileTransfers.offerToDevice` → link event `file.offered` |
+| Computer: drop, **Send files…**, tray and right-click menu "Send Files to <device>…" | desktop main → `RunningAgent.offerToDevice` | agent `FileTransfers.offerToDevice` → link event `file.offered` |
 | Computer: `authdeck send <file>... [--device <name>]` | envcli → the local socket (`envSocketContract.ts`, `send`) | `transfer/sendCommand.ts` → `offerToDevice`, progress from `FileTransfers.subscribe` |
 | Computer: progress and results | agent events `transfer.progress`, `transfer.ended` | `ProgressReporter`, `TransferRoutes` |
 | Computer: **Save received files to** | desktop → `agent.json` `receiveDir` | `receiveDirFor` in `config.ts`, read on each offer |
