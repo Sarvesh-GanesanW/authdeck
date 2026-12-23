@@ -4,10 +4,10 @@ Send files from your phone or tablet to your computer, and from your computer to
 your own network. Files go straight between the two devices. They never pass through a server, and
 AuthDeck never sees them.
 
-Status: **built on the `file-transfer` branch, not released yet.** That covers the agent's transfer
-port, the Android and iOS native modules, the phone screens, the AuthDeck Agent window and tray, and
-`authdeck send`. The design was proven first in a spike (`spikes/file-transfer/`); its measurements
-and fault tests are kept below.
+Both sides need AuthDeck 0.5 or newer. The parts are the agent's transfer port, the Android and iOS
+native modules, the phone screens, the AuthDeck Agent window and tray, and `authdeck send`. The
+design was proven first in a spike (`spikes/file-transfer/`); its measurements and fault tests are
+kept below.
 
 ## Using it
 

@@ -18,7 +18,7 @@ How to get the builds from `npm run release:android` and `npm run release:ios` o
 | --- | --- |
 | App name | AuthDeck |
 | iOS bundle id / Android package | `dev.authdeck.app` |
-| Version | 0.5.0 (iOS build 10, Android versionCode 10) |
+| Version | 0.6.0 (iOS build 11, Android versionCode 11) |
 | Website and support | https://authdeck.in |
 | Privacy policy | https://authdeck.in/privacy/ |
 | Contact email | hello@authdeck.in |
@@ -42,7 +42,7 @@ Already done: the privacy policy is hosted at https://authdeck.in/privacy/, Auth
 
 The release scripts sign with your upload key: `~/.config/authdeck-signing/authdeck-release.p12`, configured through `AUTHDECK_UPLOAD_*` in `~/.gradle/gradle.properties`. `release-android.sh` prints the certificate's owner and SHA-256 after every build. If it shows `CN=Android Debug`, the properties weren't found and Play will reject the bundle.
 
-The upload key's owner is `CN=DevDeck` (the key was made before the rename) and its SHA-256 is `71:BA:BD:CE:7A:C9:3D:EE:44:9F:59:82:0C:B2:C1:2A:DD:07:82:2E:06:5A:23:47:BE:41:C5:9F:0E:EC:E6:FF`. Check a bundle with `keytool -printcert -jarfile dist/AuthDeck-0.5.0-android.aab`.
+The upload key's owner is `CN=DevDeck` (the key was made before the rename) and its SHA-256 is `71:BA:BD:CE:7A:C9:3D:EE:44:9F:59:82:0C:B2:C1:2A:DD:07:82:2E:06:5A:23:47:BE:41:C5:9F:0E:EC:E6:FF`. Check a bundle with `keytool -printcert -jarfile dist/AuthDeck-0.6.0-android.aab`.
 
 Use **Play App Signing** (the default for new apps): Google holds the key that signs what users install, and this key only proves uploads come from you. When you create the app, choose "Use Google-generated key" and upload the `.aab`; Play registers this key as the upload key from that first upload.
 
@@ -50,7 +50,7 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
 
 ### Steps
 
-1. `npm run release:android` writes `dist/AuthDeck-0.5.0-android.aab` (for Play) and `.apk` (for sideloading).
+1. `npm run release:android` writes `dist/AuthDeck-0.6.0-android.aab` (for Play) and `.apk` (for sideloading).
 2. Play Console › Create app: name AuthDeck, App, Free, accept the declarations.
 3. Fill in the **App content** section:
    - Privacy policy: https://authdeck.in/privacy/
@@ -69,8 +69,8 @@ Back up the `.p12` and its passwords somewhere other than this Mac. If the uploa
 
 1. Create the App ID: developer.apple.com › Identifiers › `dev.authdeck.app`. Xcode's automatic signing will also do this on the first archive.
 2. App Store Connect › Apps › New App: iOS, name AuthDeck, bundle id `dev.authdeck.app`, a SKU of your choice (for example `authdeck`).
-3. `APPLE_TEAM_ID=<your team id> npm run release:ios` archives with automatic signing and writes `dist/AuthDeck-0.5.0-ios.ipa`. Xcode must be signed in to your Apple account (Xcode › Settings › Accounts). Without `APPLE_TEAM_ID` the script makes an unsigned `.ipa`, which is only useful to check that the app builds.
-4. Upload the `.ipa` with Apple's Transporter app, or open `dist/AuthDeck-0.5.0-ios.xcarchive` in Xcode's Organizer and choose Distribute App.
+3. `APPLE_TEAM_ID=<your team id> npm run release:ios` archives with automatic signing and writes `dist/AuthDeck-0.6.0-ios.ipa`. Xcode must be signed in to your Apple account (Xcode › Settings › Accounts). Without `APPLE_TEAM_ID` the script makes an unsigned `.ipa`, which is only useful to check that the app builds.
+4. Upload the `.ipa` with Apple's Transporter app, or open `dist/AuthDeck-0.6.0-ios.xcarchive` in Xcode's Organizer and choose Distribute App.
 5. In App Store Connect fill in:
    - App Information: subtitle, category (Developer Tools, secondary Productivity), age rating answers from `listing.md`.
    - App Privacy: privacy policy URL (https://authdeck.in/privacy/) and the answers in `data-safety.md` ("Data Not Collected").

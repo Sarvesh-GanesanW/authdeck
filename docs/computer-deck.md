@@ -1,7 +1,5 @@
 # The computer deck
 
-Coming in 0.5.
-
 AuthDeck used to need a phone or tablet: the keys live there, the 2FA codes live there, and env
 sets ask a phone before a computer gets any values. The computer deck lets you use all of it with
 no phone. It is a window inside AuthDeck Agent that shows the same deck a phone shows, and it is

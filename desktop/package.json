@@ -1,7 +1,7 @@
 {
   "name": "authdeck-agent-desktop",
   "productName": "AuthDeck Agent",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "FSL-1.1-MIT",
   "description": "AuthDeck Agent: lets the AuthDeck tablet and phone app control this computer.",
   "private": true,
@@ -17,7 +17,7 @@
     "dist:mac:local": "node scripts/build.mjs && electron-builder --mac --arm64 --x64 -c.mac.identity=\"AuthDeck Local Signing\" -c.mac.timestamp=none",
     "dist:win": "node scripts/build.mjs && electron-builder --win --x64",
     "dist:linux": "node scripts/build.mjs && electron-builder --linux --x64",
-    "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\""
+    "test": "node --experimental-strip-types --no-warnings --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

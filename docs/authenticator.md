@@ -19,9 +19,9 @@ the design the code follows; if the two ever disagree, the code is wrong.
   if the phone is lost.
 - App lock with Face ID, fingerprint or your device passcode. It never locks you out: if the
   device loses its screen lock, the recovery phrase opens the vault instead.
-- Coming in 0.5: the computer deck can be the one device, for people with no phone. It is safer
+- Since 0.5 the computer deck can be the one device, for people with no phone. It is safer
   on a phone; see "On the computer deck".
-- Coming in 0.4: the same vault on several devices (a new device joins when one you already
+- Planned: the same vault on several devices (a new device joins when one you already
   trust approves it, after you check that both show the same code, names and key words), and
   team vaults, a shared folder that several people's devices can read, with a signed history of
   who changed what. The sections on those below describe that code, which ships turned off.
@@ -710,7 +710,7 @@ are the proof, and nobody else can make one.
 
 ## Approving a new device
 
-Coming in 0.4, with multi-device vaults; 0.3.0 adds a device only by restoring with the phrase.
+Planned, with multi-device vaults. For now a device is added only by restoring with the phrase.
 
 Both devices must be connected to the same AuthDeck Agent. The agent only relays.
 
@@ -1263,7 +1263,7 @@ typed codes, typed text, commands, vault calls and their replies.
 
 ## Team vaults
 
-Coming in 0.4. 0.3.0 has no team folder option.
+Planned. There is no team folder option yet.
 
 - A team vault is a folder that every member syncs their own way: Dropbox, Google Drive, iCloud,
   Syncthing, or a Git repository. Each member's agent points at the folder.

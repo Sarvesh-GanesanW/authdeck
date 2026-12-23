@@ -142,7 +142,7 @@ const HELLO = {
   agentId: 'made-up-computer',
   name: 'Workbench',
   platform: 'linux',
-  version: '0.5.0',
+  version: '0.6.0',
   protocol: Number(/PROTOCOL_VERSION = (\d+)/.exec(fs.readFileSync(path.join(appDir, 'src/protocol.ts'), 'utf8'))?.[1] ?? 2),
   port: WEB_PORT,
 };

@@ -72,7 +72,7 @@ AuthDeck needs AuthDeck Agent running on a computer on the same network. Downloa
 
 ## Version
 
-0.5.0 (iOS build 10, Android versionCode 10).
+0.6.0 (iOS build 11, Android versionCode 11).
 
 ## Support URL / website, privacy policy and contact
 

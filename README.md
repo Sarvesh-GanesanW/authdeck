@@ -14,7 +14,7 @@ There are two pieces:
 
 They talk to each other over your own network. There's no account and no server in between.
 
-No phone or tablet? From 0.5, AuthDeck Agent can show the deck in a window on the computer itself. See [Using AuthDeck with no phone](#using-authdeck-with-no-phone).
+No phone or tablet? AuthDeck Agent can show the deck in a window on the computer itself. See [Using AuthDeck with no phone](#using-authdeck-with-no-phone).
 
 ## What a key can do
 
@@ -31,7 +31,7 @@ Keys click when you press them (you can turn that off), a small dot on each key 
 
 ## Using AuthDeck with no phone
 
-Coming in 0.5. The computer deck is a window inside AuthDeck Agent with the same pages and keys a phone shows. Open it with “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the agent window. Opening it pairs it with the agent; there's nothing to scan or type. When you unpair it (or reset it, or remove it from a phone), the deck window closes and the agent window shows its device list, where you choose "Open a deck here" or "Pair another device". The deck never pairs by itself: a deck asked to pair any other way asks you first in AuthDeck Agent's "Pair this deck with AuthDeck Agent?", and it makes a new key each time.
+The computer deck is a window inside AuthDeck Agent with the same pages and keys a phone shows. Open it with “Open Deck” in the menu bar or tray menu, or “Open a deck here” in the agent window. Opening it pairs it with the agent; there's nothing to scan or type. When you unpair it (or reset it, or remove it from a phone), the deck window closes and the agent window shows its device list, where you choose "Open a deck here" or "Pair another device". The deck never pairs by itself: a deck asked to pair any other way asks you first in AuthDeck Agent's "Pair this deck with AuthDeck Agent?", and it makes a new key each time.
 
 - **Keys act on the app you were in.** Clicking the deck brings it to the front, so before a shortcut or typed text the agent switches back to the app you were in, then acts. You'll see the switch, and it takes a moment. On Linux with Wayland no app may switch focus: the deck copies 2FA codes for you to paste, and shortcut and text keys say they can't reach the app.
 - **2FA codes.** The deck can hold your authenticator. A vault lives on one device at a time, so moving it to the computer (with your recovery phrase) takes it off your phone, and the deck tells you before it does. Lock it with Touch ID on Macs that have it, or a passcode. It locks again when the computer sleeps (and when the screen locks, on macOS and Windows). App lock stops someone using the deck window; it isn't a barrier against someone with full use of your unlocked account, so lock your computer when you step away.
@@ -41,7 +41,7 @@ A phone is safer. On the computer, your 2FA keys and env set keys are protected 
 
 ## Send files between your phone and computer
 
-Coming in the next release. Move photos, videos and any other file between your phone or tablet and your computer, either way, straight over your own network, with no cloud and no account.
+Move photos, videos and any other file between your phone or tablet and your computer, either way, straight over your own network, with no cloud and no account.
 
 - **From the phone:** open your computer's sheet in AuthDeck and tap Photos and videos or Files. On Android you can also tap Share in any app and pick AuthDeck.
 - **From the computer:** drop files on the AuthDeck Agent window, use Send files… there or in the tray, or run `authdeck send photo.jpg`. The phone asks before it saves, unless you've told it to save that computer's files without asking.
