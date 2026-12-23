@@ -4,13 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { macActions } from '../src/actions/mac';
+import { windowsActions } from '../src/actions/windows';
 import { ActionRunner, type RunOrigin } from '../src/actions/runner';
 import { AppCatalog } from '../src/apps/catalog';
 import { AgentError } from '../src/errors';
 import { waylandKeysError, type FocusReturn } from '../src/focusReturn';
 import type { Action } from '../src/protocol';
-import { buildContext, macSafari } from './helpers/context';
+import { buildContext, macSafari, winCode } from './helpers/context';
 
+/** The paths here are real ones, so on Windows these are Windows' actions. */
+const onWindows = process.platform === 'win32';
+const app = onWindows ? winCode : macSafari;
 const realHome = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-focus-runner-'));
 
 /** Records the order of focus returns and executed plans. */
@@ -24,9 +28,9 @@ function setup(returnFocus: () => Promise<void> = async () => {}) {
     },
   };
   const runner = new ActionRunner({
-    ctx: buildContext('macos', { home: realHome }),
-    actions: macActions,
-    catalog: new AppCatalog(async () => [macSafari]),
+    ctx: buildContext(onWindows ? 'windows' : 'macos', { home: realHome }),
+    actions: onWindows ? windowsActions : macActions,
+    catalog: new AppCatalog(async () => [app]),
     executor: { execute: async () => void events.push('plan') },
     runBackground: async () => {
       events.push('background');
@@ -64,12 +68,12 @@ describe('focus return before deck keys', () => {
   it('needs no focus return for apps, links, files, commands or shortcuts aimed at an app', async () => {
     const t = setup();
     const actions: Action[] = [
-      { type: 'launch', appId: macSafari.entry.id, appName: 'Safari' },
+      { type: 'launch', appId: app.entry.id, appName: app.entry.name },
       { type: 'url', url: 'https://example.com' },
       { type: 'open', path: realHome },
       { type: 'command', command: 'true', mode: 'background' },
       { type: 'command', command: 'true', mode: 'terminal' },
-      { type: 'hotkey', modifiers: ['mod'], key: 'l', focusAppId: macSafari.entry.id },
+      { type: 'hotkey', modifiers: ['mod'], key: 'l', focusAppId: app.entry.id },
     ];
     for (const action of actions) await t.run(action, DECK);
     assert.ok(!t.events.includes('return focus'), t.events.join(', '));

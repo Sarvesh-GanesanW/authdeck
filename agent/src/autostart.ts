@@ -133,8 +133,7 @@ function stableNodePath(execPath: string): string {
   }
 }
 
-export async function enableAutostart(platform: Platform, authdeckHome: string): Promise<string> {
-  const target = currentTarget();
+export async function enableAutostart(platform: Platform, authdeckHome: string, target: AutostartTarget = currentTarget()): Promise<string> {
   removeLegacyAutostart(platform);
   const file = autostartFile(platform, os.homedir(), process.env);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -144,7 +143,10 @@ export async function enableAutostart(platform: Platform, authdeckHome: string):
       : platform === 'windows'
         ? windowsStartupScript(target)
         : linuxAutostartDesktop(target);
-  fs.writeFileSync(file, content, 'utf8');
+  // Windows Script reads a script in the old code page of the country unless it is UTF-16, and
+  // then finds nothing in the folder of a user named José or Łukasz.
+  if (platform === 'windows') fs.writeFileSync(file, `\ufeff${content}`, 'utf16le');
+  else fs.writeFileSync(file, content, 'utf8');
   return file;
 }
 

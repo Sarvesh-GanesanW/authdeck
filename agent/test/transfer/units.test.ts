@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { CERT_FILE, KEY_FILE, loadOrCreateIdentity, spkiSha256 } from '../../src/transfer/cert';
 import { execFile } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { removeStaleParts, STALE_PART_MS } from '../../src/transfer/cleanup';
 import { ConnectionLimits, MAX_SOCKETS, MAX_SOCKETS_PER_DEVICE, MAX_UNPROVEN_PER_ADDRESS } from '../../src/transfer/connections';
 import { candidateName, InvalidNameError, placeWithoutOverwrite, sanitizeName } from '../../src/transfer/names';
@@ -27,9 +28,12 @@ import {
 import { writevAll } from '../../src/transfer/routes';
 import { checkSpace, FREE_SPACE_RESERVE, promisedBytes } from '../../src/transfer/space';
 import { TOKEN_IDLE_MS, TOKEN_LIFETIME_MS, TOKEN_PREFIX, TokenStore } from '../../src/transfer/tokens';
+import { forbidWriting, plantFileLink, plantFolderLink } from '../helpers/disk';
 import { tempDir } from './helpers';
 
 const MIB = 1024 * 1024;
+
+const RECEIVE_DIR = path.resolve('/recv');
 
 function upload(overrides: Partial<UploadRecord> = {}): UploadRecord {
   const size = overrides.size ?? 3 * MIB;
@@ -46,8 +50,8 @@ function upload(overrides: Partial<UploadRecord> = {}): UploadRecord {
     createdAt: 1,
     startedAt: null,
     activeAt: 1,
-    receiveDir: '/recv',
-    partFile: `/recv/.authdeck-partial/${id}.part`,
+    receiveDir: RECEIVE_DIR,
+    partFile: path.join(RECEIVE_DIR, '.authdeck-partial', `${id}.part`),
     partIdentity: { dev: '1', ino: '2' },
     partPrivate: true,
     ...overrides,
@@ -127,16 +131,30 @@ describe('names', () => {
     assert.equal(fs.existsSync(part), false);
   });
 
-  it('a planted symlink at the name is not followed: the file takes the next name', async (t) => {
-    if (process.platform === 'win32') return t.skip('symlinks need admin on Windows');
+  it('a planted symlink at the name is not followed: the file takes the next name', async () => {
     const folder = tempDir();
     const outside = path.join(tempDir(), 'victim.txt');
     fs.writeFileSync(outside, 'keep');
-    fs.symlinkSync(outside, path.join(folder, 'a.txt'));
+    plantFileLink(outside, path.join(folder, 'a.txt'));
     const part = path.join(folder, 'x.part');
     fs.writeFileSync(part, 'new');
     assert.equal(await placeWithoutOverwrite(part, folder, 'a.txt'), 'a (1).txt');
     assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
+  });
+
+  it('a planted link to a folder at the name is left alone, whether the folder is there or not', async () => {
+    for (const isThere of [true, false]) {
+      const folder = tempDir();
+      const outside = path.join(tempDir(), 'elsewhere');
+      if (isThere) fs.mkdirSync(outside);
+      plantFolderLink(outside, path.join(folder, 'a.txt'));
+      const part = path.join(folder, 'x.part');
+      fs.writeFileSync(part, 'new');
+      assert.equal(await placeWithoutOverwrite(part, folder, 'a.txt'), 'a (1).txt');
+      assert.equal(fs.existsSync(outside), isThere);
+      if (isThere) assert.deepEqual(fs.readdirSync(outside), []);
+      assert.equal(fs.readFileSync(path.join(folder, 'a (1).txt'), 'utf8'), 'new');
+    }
   });
 });
 
@@ -251,18 +269,18 @@ describe('records', () => {
   });
 
   it('rolls back in-memory state if TransferStore.add fails to write', async (t) => {
-    if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('POSIX directory mode check');
+    if (process.getuid?.() === 0) return t.skip('root may write anywhere');
     const home = tempDir();
     const store = new TransferStore(home);
     const dir = path.join(home, 'transfers');
-    fs.chmodSync(dir, 0o500);
+    const allowAgain = forbidWriting(dir);
     const record = upload();
     try {
       await assert.rejects(store.add(record));
       assert.equal(store.get(record.id), undefined);
       assert.equal(store.all().length, 0);
     } finally {
-      fs.chmodSync(dir, 0o700);
+      allowAgain();
     }
   });
 
@@ -283,11 +301,10 @@ describe('records', () => {
 });
 
 describe('the partial folder and .part', () => {
-  it('a link at .authdeck-partial is refused, and nothing is written through it', async (t) => {
-    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+  it('a link at .authdeck-partial is refused, and nothing is written through it', async () => {
     const receiveDir = tempDir();
     const elsewhere = tempDir();
-    fs.symlinkSync(elsewhere, path.join(receiveDir, PARTIAL_DIR));
+    plantFolderLink(elsewhere, path.join(receiveDir, PARTIAL_DIR));
     await assert.rejects(preallocatePart(partFileFor(receiveDir, 'a'.repeat(32)), MIB), UnsafePartialDirError);
     assert.deepEqual(fs.readdirSync(elsewhere), []);
   });
@@ -305,8 +322,7 @@ describe('the partial folder and .part', () => {
     await (await preallocatePart(part, MIB)).handle.close();
   });
 
-  it('after a restart, a .part swapped for a link or another file is refused', async (t) => {
-    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+  it('after a restart, a .part swapped for a link or another file is refused', async () => {
     const receiveDir = tempDir();
     const part = partFileFor(receiveDir, 'c'.repeat(32));
     const created = await preallocatePart(part, MIB);
@@ -316,8 +332,10 @@ describe('the partial folder and .part', () => {
     const victim = path.join(tempDir(), 'victim');
     fs.writeFileSync(victim, 'secret');
     fs.rmSync(part);
-    fs.symlinkSync(victim, part);
-    await assert.rejects(reopenPart(part, created.identity), { code: 'ELOOP' });
+    plantFileLink(victim, part);
+    // Windows can't be told to follow no link, so there it is opened, found to be another file, and closed.
+    await assert.rejects(reopenPart(part, created.identity), process.platform === 'win32' ? UnsafePartialDirError : { code: 'ELOOP' });
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'secret');
 
     fs.rmSync(part);
     fs.writeFileSync(part, Buffer.alloc(MIB));
@@ -444,7 +462,7 @@ describe('certificate', () => {
   it('concurrent first-run startups converge on one matching key and certificate', async () => {
     const home = tempDir();
     const certModule = path.resolve(import.meta.dirname, '../../src/transfer/cert.ts');
-    const code = `import { loadOrCreateIdentity } from ${JSON.stringify(certModule)}; console.log(loadOrCreateIdentity(${JSON.stringify(home)}).spkiSha256);`;
+    const code = `import { loadOrCreateIdentity } from ${JSON.stringify(pathToFileURL(certModule).href)}; console.log(loadOrCreateIdentity(${JSON.stringify(home)}).spkiSha256);`;
     const runOne = () =>
       new Promise<string>((resolve, reject) => {
         execFile(process.execPath, ['--import', 'tsx', '-e', code], (err, stdout, stderr) => {

@@ -25,6 +25,7 @@ import { TOKEN_IDLE_MS } from '../../src/transfer/tokens';
 import type { VaultStore } from '../../src/vaultStore';
 import { connectDevice, newDeviceKey, pairByQr, type LinkedDevice } from '../helpers/link';
 import { agentLinkKey, testConfig, testPairing } from '../helpers/server';
+import { plantFileLink } from '../helpers/disk';
 import { TEST_PORTS, tempDir } from './helpers';
 
 const MIB = 1024 * 1024;
@@ -183,12 +184,6 @@ function call(h: Harness, method: string, urlPath: string, token: string | null,
 
 const sha = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
 
-/** The file of a transfer goes a moment after the transfer, later on a busy computer. */
-async function partIsGone(h: Harness, transferId: string): Promise<void> {
-  const part = path.join(h.receiveDir, '.authdeck-partial', `${transferId}.part`);
-  for (let i = 0; i < 100 && fs.existsSync(part); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-}
-
 async function sendFile(h: Harness, offer: any, content: Buffer): Promise<HttpReply> {
   const hashes: string[] = [];
   for (let index = 0; index * offer.chunkSize < content.length; index++) {
@@ -199,6 +194,14 @@ async function sendFile(h: Harness, offer: any, content: Buffer): Promise<HttpRe
     hashes.push(put.json.sha256);
   }
   return call(h, 'POST', `/ft/v1/transfers/${offer.transferId}/finish`, offer.token, Buffer.from(JSON.stringify({ sha256: hashes })));
+}
+
+/** The .part files once at most `count` are left: a busy computer takes its time to delete the others. */
+async function partsOnceOnly(count: number, receiveDir: string): Promise<string[]> {
+  const parts = () => fs.readdirSync(path.join(receiveDir, '.authdeck-partial'));
+  for (let waited = 0; waited < 5000 && parts().length > count; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setTimeout(resolve, 50)); // what must stay gets the time to vanish
+  return parts();
 }
 
 describe('file.offer and the upload routes', () => {
@@ -347,10 +350,10 @@ describe('tokens and lifetimes', () => {
     await call(h, 'GET', `/ft/v1/transfers/${started.transferId}`, started.token);
     h.advance(UNSTARTED_TTL_MS);
     h.files.sweep();
-    await partIsGone(h, idle.transferId);
+    const parts = await partsOnceOnly(1, h.receiveDir);
     assert.equal((await phone.request('file.token', { transferId: idle.transferId })).error?.code, 'not_found');
     assert.ok((await phone.request('file.token', { transferId: started.transferId })).result.token);
-    assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), [`${started.transferId}.part`]);
+    assert.deepEqual(parts, [`${started.transferId}.part`]);
     assert.ok(h.events.some((e) => e.type === 'transfer.ended' && e.transferId === idle.transferId && e.outcome === 'expired'));
   });
 
@@ -370,8 +373,7 @@ describe('tokens and lifetimes', () => {
     assert.deepEqual(fs.readFileSync(path.join(h.receiveDir, 'a.bin')), content);
   });
 
-  it('after a restart, a .part swapped for a link is refused and the transfer ends; the link target is untouched', async (t) => {
-    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+  it('after a restart, a .part swapped for a link is refused and the transfer ends; the link target is untouched', async () => {
     const h = await start();
     const phone = await h.pair('phone');
     const offer = (await phone.request('file.offer', { name: 'a.bin', size: MIB, chunkSize: MIB })).result;
@@ -380,12 +382,12 @@ describe('tokens and lifetimes', () => {
     fs.writeFileSync(victim, 'secret', { mode: 0o600 });
     const partFile = path.join(h.receiveDir, '.authdeck-partial', `${offer.transferId}.part`);
     fs.rmSync(partFile);
-    fs.symlinkSync(victim, partFile);
+    plantFileLink(victim, partFile);
     const fresh = (await phone.request('file.token', { transferId: offer.transferId })).result;
     const put = await call(h, 'PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, fresh.token, crypto.randomBytes(MIB));
     assert.deepEqual([put.status, put.json.error], [409, 'part_replaced']);
     assert.equal(fs.readFileSync(victim, 'utf8'), 'secret');
-    assert.equal(fs.statSync(victim).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(victim).mode & 0o777, 0o600);
     assert.equal(fs.existsSync(partFile), false, 'the planted link is removed with the transfer');
     assert.ok(h.logs.some((line) => line.includes('was replaced by something else')));
     assert.ok(h.logs.every((line) => !line.includes(h.receiveDir) && !line.includes(victim)), 'logs name no path');
@@ -400,8 +402,7 @@ describe('unpairing, cancelling and limits', () => {
     const mine = (await phone.request('file.offer', { name: 'a.bin', size: MIB })).result;
     const theirs = (await tablet.request('file.offer', { name: 'b.bin', size: MIB })).result;
     h.unpair('phone');
-    await partIsGone(h, mine.transferId);
-    assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), [`${theirs.transferId}.part`]);
+    assert.deepEqual(await partsOnceOnly(1, h.receiveDir), [`${theirs.transferId}.part`]);
     const after = await call(h, 'GET', `/ft/v1/transfers/${mine.transferId}`, mine.token);
     assert.deepEqual([after.status, after.json.error, after.headers.connection], [403, 'device_mismatch', 'close'], 'the device stops instead of asking for a token');
     assert.equal((await call(h, 'GET', `/ft/v1/transfers/${theirs.transferId}`, theirs.token)).status, 200);

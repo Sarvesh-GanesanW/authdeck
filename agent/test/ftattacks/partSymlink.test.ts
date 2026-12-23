@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { plantFileLink } from '../helpers/disk';
 import { REVIEW_PORTS, request, scratchDir, startRig, type Rig } from './harness';
 
 const MIB = 1024 * 1024;
@@ -36,7 +37,7 @@ describe('a symlink planted at the .part', () => {
 
     // The local attacker swaps the .part for a link to a file of the person's choosing.
     fs.rmSync(partFile);
-    fs.symlinkSync(victim, partFile);
+    plantFileLink(victim, partFile);
 
     const phoneBytes = crypto.randomBytes(MIB);
     const put = await request(REVIEW_PORTS.symlink, 'PUT', `/ft/v1/transfers/${ticket.transferId}/chunks/0`, ticket.token, phoneBytes);
@@ -52,9 +53,9 @@ describe('a symlink planted at the .part', () => {
     console.log(`PUT ${put.status}, finish ${finish.status} ${JSON.stringify(finish.body)}`);
     console.log(`victim overwritten with the phone's bytes: ${victimNow.equals(phoneBytes)}; victim mode now ${victimMode.toString(8)}`);
     const saved = path.join(rig.receiveDir, String(finish.body.savedAs ?? ''));
-    if (finish.status === 200) console.log(`"saved" file is a symlink: ${fs.lstatSync(saved).isSymbolicLink()} -> ${fs.readlinkSync(saved)}`);
+    if (finish.status === 200) console.log(`"saved" file is a symlink: ${fs.lstatSync(saved).isSymbolicLink()}`);
 
     assert.ok(victimNow.equals(secret), 'the file the link pointed at was overwritten by the upload');
-    assert.equal(victimMode, 0o600, 'finish chmodded the file the link pointed at');
+    if (process.platform !== 'win32') assert.equal(victimMode, 0o600, 'finish chmodded the file the link pointed at');
   });
 });

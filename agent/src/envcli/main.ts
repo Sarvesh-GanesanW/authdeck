@@ -1,9 +1,8 @@
 /** The `authdeck` binary: `authdeck env …` against the AuthDeck Agent running on this computer. */
-import os from 'node:os';
 import readline from 'node:readline/promises';
 
 import { authdeckHome } from '../config';
-import { envSocketPath } from '../envSocketContract';
+import { envSocketPath } from '../envSocketPath';
 import { runEnvCli } from './cli';
 import { envCore } from './core';
 
@@ -27,7 +26,7 @@ export const finished: Promise<number> = runEnvCli(
     core: envCore,
     cwd: process.cwd(),
     env: process.env,
-    socketPath: envSocketPath(authdeckHome(), process.platform, os.userInfo().username),
+    socketPath: envSocketPath(authdeckHome(), process.platform),
     stdout: process.stdout,
     stderr: process.stderr,
     confirm,

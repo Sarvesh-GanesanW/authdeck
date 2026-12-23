@@ -9,6 +9,8 @@ export interface ProcessOptions {
   tailChars?: number;
   /** Pass args to Windows as-is (needed for cmd.exe quoting). */
   verbatimArgs?: boolean;
+  /** Added to the agent's own variables. */
+  env?: Record<string, string>;
 }
 
 export interface ProcessOutcome {
@@ -38,6 +40,7 @@ export function runProcess(cmd: string, args: readonly string[], options: Proces
     try {
       child = spawn(cmd, args, {
         cwd: options.cwd,
+        env: options.env ? { ...process.env, ...options.env } : process.env,
         // Own process group on posix so a timeout can kill the whole tree.
         detached: process.platform !== 'win32',
         windowsHide: true,

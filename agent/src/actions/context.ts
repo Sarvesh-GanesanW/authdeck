@@ -18,6 +18,7 @@ export interface ShellInvocation {
   cmd: string;
   args: string[];
   verbatimArgs?: boolean;
+  env?: Record<string, string>;
 }
 
 /** Per-platform translation of actions into OS steps. Every function is pure. */

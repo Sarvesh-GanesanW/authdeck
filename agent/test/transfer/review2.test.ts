@@ -5,6 +5,7 @@
  * under the repo's .t/ftattacks2, removed afterwards.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -15,6 +16,7 @@ import { KEY_FILE } from '../../src/transfer/cert';
 import { removeStaleParts, STALE_PART_MS } from '../../src/transfer/cleanup';
 import { sanitizeName } from '../../src/transfer/names';
 import { PARTIAL_DIR } from '../../src/transfer/records';
+import { FORBIDDEN, forbidWriting, needsFileLinks, plantFileLink, plantFolderLink } from '../helpers/disk';
 import { request, scratchDir, sha256, startRig, type Reply, type Rig } from '../ftattacks2/harness';
 
 const MIB = 1024 * 1024;
@@ -69,19 +71,20 @@ function getChunk(port: number, ticket: Ticket, index: number, length: number): 
 const placedFiles = (receiveDir: string): string[] => (fs.existsSync(receiveDir) ? fs.readdirSync(receiveDir).filter((name) => name !== PARTIAL_DIR) : []);
 
 describe('file-system errors in file.* methods', () => {
-  it('an EACCES while making the partial folder is logged by code and short id, with no path', { skip: process.getuid?.() === 0 }, async () => {
+  it('a forbidden folder while making the partial folder is logged by code and short id, with no path', { skip: process.getuid?.() === 0 }, async () => {
     const root = scratchDir('eacces');
     const receiveDir = path.join(root, 'Received');
-    fs.mkdirSync(receiveDir, { mode: 0o500 });
+    fs.mkdirSync(receiveDir);
+    const allowAgain = forbidWriting(receiveDir);
     try {
       rig = await startRig(PORTS.fsError, { receiveDir: () => receiveDir });
       const refused = await rig.files.handleLink('phone', 'file.offer', { name: 'a.bin', size: MIB, chunkSize: MIB }).catch((err: unknown) => err);
       assert.ok(refused instanceof AgentError, 'the device gets a plain AgentError');
       const log = rig.logs.join('\n');
-      assert.match(log, /file\.offer failed on the computer \(EACCES, transfer [0-9a-f]{8}\)/);
+      assert.match(log, new RegExp(`file\\.offer failed on the computer \\(${FORBIDDEN}, transfer [0-9a-f]{8}\\)`));
       assert.ok(!log.includes(root) && !log.includes(path.sep + PARTIAL_DIR), `the log names a path: ${log}`);
     } finally {
-      fs.chmodSync(receiveDir, 0o700);
+      allowAgain();
     }
   });
 });
@@ -207,7 +210,7 @@ describe('a download source', () => {
     fs.writeFileSync(other, crypto.randomBytes(MIB));
     fs.utimesSync(other, mtime, mtime);
     fs.renameSync(source, path.join(root, 'moved.jpg'));
-    fs.symlinkSync(other, source);
+    plantFileLink(other, source);
 
     const served = await getChunk(PORTS.heldSource, ticket, 0, MIB);
     assert.equal(served.status, 206);
@@ -223,9 +226,25 @@ describe('a download source', () => {
 
   it('from the agent home is refused when reached through a link', async () => {
     rig = await startRig(PORTS.agentHome);
+    const folder = path.join(scratchDir('link'), 'holiday');
+    plantFolderLink(rig.home, folder);
+    await assert.rejects(rig.files.offerToDevice('phone', path.join(folder, KEY_FILE)), /AuthDeck Agent's own files/);
+  });
+
+  it('from the agent home is refused when reached through a link to the file', needsFileLinks, async () => {
+    rig = await startRig(PORTS.agentHome);
     const link = path.join(scratchDir('link'), 'innocent.pem');
     fs.symlinkSync(path.join(rig.home, KEY_FILE), link);
     await assert.rejects(rig.files.offerToDevice('phone', link), /AuthDeck Agent's own files/);
+  });
+
+  it('from the agent home is refused under every other spelling Windows has for it', { skip: process.platform !== 'win32' && 'Windows paths' }, async () => {
+    rig = await startRig(PORTS.agentHome);
+    const key = path.join(rig.home, KEY_FILE);
+    const short = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${key}") do @echo %~sI"`], { encoding: 'utf8', windowsVerbatimArguments: true, windowsHide: true }).stdout.trim();
+    for (const spelling of [key.toUpperCase(), key.replaceAll('\\', '/'), `\\\\?\\${key}`, `\\\\.\\${key}`, `${key}.`, `${key} `, `${key}::$DATA`, short]) {
+      await assert.rejects(rig.files.offerToDevice('phone', spelling), /AuthDeck Agent's own files|not a file that can be read/, spelling);
+    }
   });
 });
 

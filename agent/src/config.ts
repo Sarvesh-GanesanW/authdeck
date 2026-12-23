@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PORT, DEFAULT_TRANSFER_PORT, type DeviceForm } from './protocol';
 import { toBase64Url, fromBase64Url } from './vault/bytes';
+import { isBusyError, placeNew, putBackMovedAside, renameOver, sleepSync } from './files';
 import { generateLinkKey, linkKeyFromSecret, LINK_KEY_BYTES, type LinkKeyPair } from './link/keys';
 
 export interface PairedDevice {
@@ -96,18 +97,27 @@ const PAIR_SECRET_BYTES = 16;
 const LINK_KEY_FILE = 'link-key';
 const LOCK_FILE = 'agent.json.lock';
 /** How long a command-line writer waits for another to finish before giving up. */
-const LOCK_WAIT_MS = 3000;
+const LOCK_WAIT_MS = 30_000;
 /**
  * The running agent waits at most this long, so a stuck lock never freezes it for seconds; the
  * change then fails and the caller says so. A live writer holds the lock for milliseconds.
  */
 export const AGENT_LOCK_WAIT_MS = 400;
 /**
- * A lock older than this was left by a writer that died or hung, even if its pid now belongs to
- * another process. Shorter than LOCK_WAIT_MS, so a waiting command can always take it over.
+ * A lock older than this was left by a writer that hung, or its pid now belongs to another process;
+ * one whose writer is gone is stale at once. Much longer than a live writer can take on a busy
+ * computer (files.ts BUSY_WAIT_MS), and shorter than LOCK_WAIT_MS, so a waiting command can always take it over.
  */
-const LOCK_STALE_MS = 1500;
+const LOCK_STALE_MS = 20_000;
 const LOCK_RETRY_MS = 5;
+/** How often agent.json is read again when Windows says another process has it, LOCK_RETRY_MS apart. */
+const READ_TRIES = 40;
+/** Letters of a lock's hash in the name of the file that says who removes it. */
+const REMOVAL_NAME_CHARS = 16;
+/** Tries to delete a lock Windows calls busy; the waits between them grow by LOCK_RETRY_MS. */
+const REMOVE_RETRIES = 10;
+/** How often a writer that is done tries to let go of its lock. */
+const RELEASE_TRIES = 20;
 /** Bursts of file events from one write are handled once. */
 const WATCH_DEBOUNCE_MS = 50;
 /** How often agent.json is checked when the folder can't be watched. */
@@ -190,10 +200,22 @@ function defaults(): AgentConfig {
   };
 }
 
+/** Reads a file another process may be replacing at this moment, which Windows can refuse for an instant. */
+function readWhenFree(file: string): string {
+  for (let tries = 1; ; tries++) {
+    try {
+      return fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      if (!isBusyError(err) || tries === READ_TRIES) throw err;
+      sleepSync(LOCK_RETRY_MS);
+    }
+  }
+}
+
 function readStored(file: string): Partial<AgentConfig> | null {
   let text: string;
   try {
-    text = fs.readFileSync(file, 'utf8');
+    text = readWhenFree(file);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
@@ -258,10 +280,6 @@ export function updateConfig(home: string, change: (config: AgentConfig) => void
   );
 }
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /** What a lock file says: who holds it, and a nonce only that holder knows. */
 interface LockOwner {
   /** The file's exact text: a takeover or release acts only on the very lock it looked at. */
@@ -288,7 +306,7 @@ function readLock(file: string): LockOwner | null {
   }
 }
 
-function processAlive(pid: number): boolean {
+export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -302,74 +320,85 @@ function isStale(owner: LockOwner): boolean {
   return owner.ageMs > LOCK_STALE_MS || (owner.pid !== null && owner.pid !== process.pid && !processAlive(owner.pid));
 }
 
-/**
- * Moves `lock` aside if it is still exactly `expected`, and returns true; if the move caught a
- * different lock (taken meanwhile by someone else), puts that one back. Renaming is atomic, so
- * only one process can take over or release any one lock.
- */
-function removeLockIf(lock: string, expected: string): boolean {
-  const aside = `${lock}.${crypto.randomUUID()}.old`;
+/** Creates `file` holding `text` and returns null, or the reason it could not: it exists, or Windows calls it busy. */
+function createIfMissing(file: string, text: string): NodeJS.ErrnoException | null {
   try {
-    fs.renameSync(lock, aside);
+    fs.writeFileSync(file, text, { mode: 0o600, flag: 'wx' });
+    return null;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST' || isBusyError(err)) return err as NodeJS.ErrnoException;
     throw err;
-  }
-  let moved = '';
-  try {
-    moved = fs.readFileSync(aside, 'utf8');
-  } catch {
-    // Unreadable: treated as someone else's.
-  }
-  try {
-    if (moved === expected) return true;
-    try {
-      fs.linkSync(aside, lock);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    }
-    return false;
-  } finally {
-    fs.rmSync(aside, { force: true });
   }
 }
 
 /**
- * Runs `critical` while holding agent.json.lock. The lock file is created whole (written beside
- * it, then hard-linked into place, which fails if it exists) and names this process plus a
- * nonce; a stale lock is taken over atomically, and the lock is released only if it is still ours.
+ * Removes `lock` if it still says exactly `expected`, and returns whether it did. Whoever removes
+ * a lock, its holder or someone taking it over, first creates the removal file named after that
+ * very lock; only one can, and only then is the lock looked at again and deleted. So nobody ever
+ * deletes a lock that was taken in the meantime. A removal file left by a crash is itself stale
+ * after a while and goes the same way.
+ */
+function removeLockIf(lock: string, expected: string): boolean {
+  const removal = `${lock}.${crypto.createHash('sha256').update(expected).digest('hex').slice(0, REMOVAL_NAME_CHARS)}`;
+  if (createIfMissing(removal, JSON.stringify({ pid: process.pid, nonce: crypto.randomUUID() }))) {
+    const other = readLock(removal);
+    if (other && isStale(other)) removeLockIf(removal, other.text);
+    return false;
+  }
+  try {
+    if (readLock(lock)?.text !== expected) return false;
+    return removeWhenFree(lock);
+  } finally {
+    removeWhenFree(removal);
+  }
+}
+
+/** Deletes a file; on Windows it tries again while a scanner or another process has it open. One left all the same goes stale. */
+function removeWhenFree(file: string): boolean {
+  try {
+    fs.rmSync(file, { force: true, maxRetries: REMOVE_RETRIES, retryDelay: LOCK_RETRY_MS });
+    return true;
+  } catch (err) {
+    if (!isBusyError(err)) throw err;
+    return false;
+  }
+}
+
+/** Lets go of our own lock. Nobody else may take it while we live, so a busy moment must not leave it there. */
+function releaseLock(lock: string, mine: string): void {
+  for (let tries = 1; !removeLockIf(lock, mine) && tries < RELEASE_TRIES; tries++) {
+    if (!fs.existsSync(lock)) return;
+    const owner = readLock(lock);
+    if (owner && owner.text !== mine) return;
+    sleepSync(LOCK_RETRY_MS);
+  }
+}
+
+/**
+ * Runs `critical` while holding agent.json.lock. The lock file names this process plus a nonce;
+ * creating it fails if it exists. A stale lock is removed by one process only, and the lock is
+ * released only if it is still ours.
  */
 function withConfigLock<T>(home: string, critical: () => T, waitMs: number = LOCK_WAIT_MS): T {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const lock = path.join(home, LOCK_FILE);
   const mine = JSON.stringify({ pid: process.pid, nonce: crypto.randomUUID() });
   const deadline = Date.now() + waitMs;
-  for (;;) {
-    const temp = writeOwnerOnlyTemp(home, lock, mine);
-    let taken = false;
-    try {
-      fs.linkSync(temp, lock);
-      taken = true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    } finally {
-      fs.rmSync(temp, { force: true });
-    }
-    if (taken) break;
+  for (let blocked = createIfMissing(lock, mine); blocked; blocked = createIfMissing(lock, mine)) {
     const owner = readLock(lock);
-    if (owner && isStale(owner)) {
-      removeLockIf(lock, owner.text);
-      continue;
-    }
+    if (owner && isStale(owner) && removeLockIf(lock, owner.text)) continue;
     if (Date.now() > deadline) {
+      // Never there and never made: the folder can't be written, which no waiting changes.
+      if (blocked.code !== 'EEXIST' && !fs.existsSync(lock)) throw blocked;
       throw new Error(`Another AuthDeck process is changing ${configPath(home)} right now. Try again in a moment.`);
     }
     sleepSync(LOCK_RETRY_MS);
   }
   try {
+    putBackMovedAside(configPath(home));
     return critical();
   } finally {
-    removeLockIf(lock, mine);
+    releaseLock(lock, mine);
   }
 }
 
@@ -451,13 +480,13 @@ export function loadLinkKey(home: string): LinkKeyPair {
 
 /**
  * Creates the key file only if no other process has: the new key is written beside it and then
- * hard-linked into place, which fails if the file exists. Whoever loses keeps the winner's key.
+ * put in place, which fails if the file exists. Whoever loses keeps the winner's key.
  */
 function createLinkKeyOnce(home: string, file: string): void {
   const created = generateLinkKey((length) => new Uint8Array(crypto.randomBytes(length)));
   const temp = writeOwnerOnlyTemp(home, file, `${toBase64Url(created.secret)}\n`);
   try {
-    fs.linkSync(temp, file);
+    placeNew(temp, file);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   } finally {
@@ -475,5 +504,11 @@ function writeOwnerOnlyTemp(home: string, file: string, text: string): string {
 
 /** Writes atomically with owner-only permissions. */
 export function writeOwnerOnly(home: string, file: string, text: string): void {
-  fs.renameSync(writeOwnerOnlyTemp(home, file, text), file);
+  const temp = writeOwnerOnlyTemp(home, file, text);
+  try {
+    renameOver(temp, file);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    throw err;
+  }
 }

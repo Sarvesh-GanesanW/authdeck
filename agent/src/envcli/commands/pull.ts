@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { EnvPlainValue } from '../../envcore/types';
+import { renameOverAsync } from '../../files';
 import { resolveFromCwd, type EnvCliDeps } from '../context';
 import { writtenWords } from '../codeLoading';
 import { formatDotenv, unportableDotenvValue } from '../dotenv';
@@ -100,7 +101,7 @@ async function writeOwnerOnly(target: string, text: string): Promise<void> {
   try {
     await fs.writeFile(temporary, text, { mode: OWNER_ONLY, flag: 'wx' });
     await fs.chmod(temporary, OWNER_ONLY);
-    await fs.rename(temporary, target);
+    await renameOverAsync(temporary, target);
   } catch (err) {
     await fs.rm(temporary, { force: true });
     throw err;

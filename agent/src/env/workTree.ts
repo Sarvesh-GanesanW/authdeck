@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { ENV_FILE_EXTENSION, ENV_FOLDER, ENV_LIMITS, ENV_REQUESTS_FOLDER, ENV_SET_NAME_PATTERN } from '../envcore/types';
+import { placeNew, renameOver } from '../files';
 import { isId } from '../vault/entry';
 
 /** A join request file is a few hundred bytes; anything far larger isn't one. */
@@ -100,10 +101,10 @@ function replaceFile(target: string, text: string, exclusive: boolean): void {
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
   fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o644 });
   try {
-    if (exclusive) fs.linkSync(temp, target);
+    if (exclusive) placeNew(temp, target);
     else {
       // A link at the target is replaced, never followed; a folder there makes rename fail.
-      fs.renameSync(temp, target);
+      renameOver(temp, target);
       return;
     }
   } finally {

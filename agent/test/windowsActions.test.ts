@@ -69,7 +69,7 @@ describe('Windows action builders', () => {
       {
         kind: 'detach',
         cmd: 'wt.exe',
-        args: ['-d', 'C:\\Users\\Ada\\My Project', 'cmd.exe', '/k', 'C:\\Users\\Ada\\.authdeck\\run\\fixed-id.cmd'],
+        args: ['-d', 'C:\\Users\\Ada\\My Project', 'cmd.exe', '/k', 'call', 'C:\\Users\\Ada\\.authdeck\\run\\fixed-id.cmd'],
         purpose: 'open Windows Terminal',
         cwd: 'C:\\Users\\Ada\\My Project',
       },
@@ -81,13 +81,13 @@ describe('Windows action builders', () => {
     const open = plan[1] as Extract<OsStep, { kind: 'detach' }>;
     assert.equal(open.cmd, 'cmd.exe');
     assert.equal(open.verbatimArgs, true);
-    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\Users\\Ada\\My Project" cmd.exe /k C:\\Users\\Ada\\.authdeck\\run\\fixed-id.cmd');
+    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\Users\\Ada\\My Project" cmd.exe /k call C:\\Users\\Ada\\.authdeck\\run\\fixed-id.cmd');
   });
 
   it('quotes a script path with spaces for the start fallback', () => {
     const spaced = buildContext('windows', { scratchDir: 'C:\\Users\\Ada Lovelace\\.authdeck\\run' });
     const open = windowsActions.terminal('dir', 'C:\\', spaced)[1] as Extract<OsStep, { kind: 'detach' }>;
-    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\" cmd.exe /k "C:\\Users\\Ada Lovelace\\.authdeck\\run\\fixed-id.cmd"');
+    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\" cmd.exe /k call "C:\\Users\\Ada Lovelace\\.authdeck\\run\\fixed-id.cmd"');
   });
 
   it('uses a PowerShell script when the shell setting says powershell or pwsh', () => {
@@ -114,7 +114,7 @@ describe('Windows action builders', () => {
     const cmdPlan = windowsActions.terminal('dir', 'C:\\Users\\Ada\\a;b;c', wtCtx);
     const cmdOpen = cmdPlan[1] as Extract<OsStep, { kind: 'detach' }>;
     assert.equal(cmdOpen.cmd, 'wt.exe');
-    assert.deepEqual(cmdOpen.args, ['-d', 'C:\\Users\\Ada\\a\\;b\\;c', 'cmd.exe', '/k', 'C:\\Users\\Ada\\;1\\.authdeck\\run\\fixed-id.cmd']);
+    assert.deepEqual(cmdOpen.args, ['-d', 'C:\\Users\\Ada\\a\\;b\\;c', 'cmd.exe', '/k', 'call', 'C:\\Users\\Ada\\;1\\.authdeck\\run\\fixed-id.cmd']);
     assert.equal(cmdOpen.cwd, 'C:\\Users\\Ada\\a;b;c');
 
     const psCtx = buildContext('windows', { shell: 'pwsh', tools: ['wt.exe'], scratchDir: 'C:\\Users\\Ada;1\\.authdeck\\run' });
@@ -127,7 +127,7 @@ describe('Windows action builders', () => {
   it('quotes a script path containing semicolons for the cmd start fallback', () => {
     const semiCtx = buildContext('windows', { scratchDir: 'C:\\Users\\Ada;1\\.authdeck\\run' });
     const open = windowsActions.terminal('dir', 'C:\\', semiCtx)[1] as Extract<OsStep, { kind: 'detach' }>;
-    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\" cmd.exe /k "C:\\Users\\Ada;1\\.authdeck\\run\\fixed-id.cmd"');
+    assert.equal(open.args.join(' '), '/d /c start "AuthDeck" /D "C:\\" cmd.exe /k call "C:\\Users\\Ada;1\\.authdeck\\run\\fixed-id.cmd"');
   });
 
   it('opens links with url.dll and verbatim args (no cmd parsing)', () => {
@@ -138,6 +138,7 @@ describe('Windows action builders', () => {
 
   it('opens files with the default app, or hands them to an app exe', () => {
     assert.deepEqual(windowsActions.open('C:\\p', undefined, ctx), [{ kind: 'detach', cmd: 'explorer.exe', args: ['C:\\p'], purpose: 'open it' }]);
+    assert.deepEqual(windowsActions.open('C:\\a,b', undefined, ctx), [{ kind: 'detach', cmd: 'explorer.exe', args: ['"C:\\a,b"'], verbatimArgs: true, purpose: 'open it' }], 'a comma ends an unquoted path');
     assert.deepEqual(windowsActions.open('C:\\p', winCode, ctx), [
       { kind: 'detach', cmd: 'C:\\Users\\Ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe', args: ['C:\\p'], purpose: 'open it in Visual Studio Code' },
     ]);
@@ -147,14 +148,15 @@ describe('Windows action builders', () => {
   });
 
   it('runs background commands with cmd /d /s /c and verbatim quoting', () => {
-    assert.deepEqual(windowsActions.background('git status && echo "ok"', ctx), { cmd: 'cmd.exe', args: ['/d', '/s', '/c', '"git status && echo "ok""'], verbatimArgs: true });
+    assert.deepEqual(windowsActions.background('git status && echo "ok"', ctx), { cmd: 'cmd.exe', args: ['/d', '/v:on', '/s', '/c', '"chcp 65001 >nul & cmd.exe /d /v:off /s /c "!AUTHDECK_COMMAND!""'], verbatimArgs: true, env: { AUTHDECK_COMMAND: 'git status && echo "ok"' } });
   });
 
-  it('runs background commands in PowerShell via -EncodedCommand when configured', () => {
+  it('runs background commands in PowerShell when configured', () => {
     const invocation = windowsActions.background("Get-ChildItem 'C:\\' | Select -First 1", buildContext('windows', { shell: 'powershell' }));
     assert.equal(invocation.cmd, 'powershell.exe');
-    const encoded = invocation.args.at(-1)!;
-    assert.equal(Buffer.from(encoded, 'base64').toString('utf16le'), "Get-ChildItem 'C:\\' | Select -First 1");
-    assert.deepEqual(invocation.args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
+    assert.equal(invocation.args.at(-1), "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; Get-ChildItem 'C:\\' | Select -First 1");
+    const withParam = windowsActions.background('param($a = 1) $a', buildContext('windows', { shell: 'powershell' }));
+    assert.equal(withParam.args.at(-1), 'param($a = 1) $a', 'param has to come first');
+    assert.deepEqual(invocation.args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command']);
   });
 });

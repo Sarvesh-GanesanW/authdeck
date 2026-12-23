@@ -20,6 +20,7 @@ export async function runBackgroundCommand(shell: ShellInvocation, cwd: string, 
       timeoutMs: timeoutSec * 1000,
       tailChars: OUTPUT_TAIL_CHARS,
       verbatimArgs: shell.verbatimArgs,
+      env: shell.env,
     });
   } catch (err) {
     if (isSpawnNotFound(err)) throw missingTool(shell.cmd, 'run commands');

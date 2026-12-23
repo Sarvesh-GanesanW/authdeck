@@ -27,14 +27,8 @@ afterEach(async () => {
 const cli = (argv: string[], env: NodeJS.ProcessEnv = {}) => spawnCli(['env', ...argv], { cwd: repo.root, home: agent.home, env });
 const node = (script: string) => ['run', '--', process.execPath, '-e', script];
 
-/**
- * A known fault on Windows, older than this test: the command is started through cmd.exe without
- * quoting, so a path or an argument with a space is split, and a missing command ends with 1.
- */
-const windowsShell = { todo: process.platform === 'win32' && 'authdeck env run does not quote for cmd.exe on Windows' };
-
 describe('authdeck env run', () => {
-  it("puts the values in the child's environment only, gives it stdout, and exits with its code", windowsShell, async () => {
+  it("puts the values in the child's environment only, gives it stdout, and exits with its code", async () => {
     agent.answer = release('new-grant', { progress: ['Pixel 8'] });
     const run = cli(node('console.log(JSON.stringify({ db: process.env.DATABASE_URL, pem: process.env.PEM, home: !!process.env.HOME })); process.exit(3)'));
     const { code } = await run.exit;
@@ -51,7 +45,7 @@ describe('authdeck env run', () => {
     assert.equal(repo.exists('.env'), false);
   });
 
-  it('skips variables that change how programs start, saying how to allow one', windowsShell, async () => {
+  it('skips variables that change how programs start, saying how to allow one', async () => {
     const values = [
       { name: 'A', value: 'a' },
       { name: 'NODE_OPTIONS', value: '--require ./evil.cjs' },
@@ -67,7 +61,7 @@ describe('authdeck env run', () => {
     );
   });
 
-  it('injects a name the person allows with --allow, and only that one', windowsShell, async () => {
+  it('injects a name the person allows with --allow, and only that one', async () => {
     const values = [
       { name: 'NODE_OPTIONS', value: '--max-old-space-size=64' },
       { name: 'BASH_ENV', value: '/tmp/x' },
@@ -114,7 +108,7 @@ describe('authdeck env run', () => {
     assert.match(run.stdout(), /child got SIGINT/);
   });
 
-  it('exits 127 for a command that does not exist', windowsShell, async () => {
+  it('exits 127 for a command that does not exist', async () => {
     agent.answer = release('once');
     const run = cli(['run', '--', 'authdeck-no-such-command-xyz']);
     assert.equal((await run.exit).code, 127);

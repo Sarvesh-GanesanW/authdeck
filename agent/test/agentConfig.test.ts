@@ -266,7 +266,7 @@ describe('the agent.json lock', () => {
       fs.writeFileSync(lockOf(home), JSON.stringify({ pid: holder.pid, nonce: 'theirs' }));
       // The wait is synchronous, so "fails fast" is measured by the deadline it gives up at, on a
       // clock the test drives (each reading moves it 5 ms), not by wall time, which machine load
-      // stretches. The agent must give up at its own short wait, never the command line's 3 s.
+      // stretches. The agent must give up at its own short wait, never the command line's 10 s.
       const realNow = Date.now;
       const start = realNow();
       let virtual = start;
@@ -291,9 +291,11 @@ describe('the agent.json lock', () => {
       // Once the call returns, the event loop runs again.
       let ticks = 0;
       const ticker = setInterval(() => ticks++, 10);
-      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       clearInterval(ticker);
       assert.ok(ticks > 0, 'the event loop ran after the agent gave up');
+      const longAgo = new Date(Date.now() - 30_000);
+      fs.utimesSync(lockOf(home), longAgo, longAgo);
       assert.equal(agentPairing(home).revoke('stolen-phone'), true, 'a lock held that long is stale');
     } finally {
       holder.kill();
@@ -311,11 +313,7 @@ describe('the agent.json lock', () => {
     fs.rmSync(lockOf(home));
   });
 
-  // A known fault on Windows, older than this test and rare: putting back a lock that was moved
-  // aside can fail there with ENOENT, and that writer gives up.
-  const lockRace = { todo: process.platform === 'win32' && 'taking over a stale lock can fail with ENOENT on Windows' };
-
-  it('several waiters finding one stale lock lose no write (the review PoC)', lockRace, async () => {
+  it('several waiters finding one stale lock lose no write (the review PoC)', async () => {
     for (let round = 0; round < 3; round++) {
       const home = tempHome();
       loadConfig(home);

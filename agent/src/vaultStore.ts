@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AgentError, badRequest } from './errors';
+import { renameOver } from './files';
 import type { VaultEntry, VaultForkProof, VaultHead, VaultLocation, VaultReadResult, VaultSealProof, VaultSummary } from './protocol';
 import { beaconShapeProblem, beaconSignedByMember, MAX_BEACON_BYTES, parseBeacon, type Beacon } from './vault/beacon';
 import { entryHash, isEntryRef, isId, MAX_IDENTITIES, type SignedEntry } from './vault/entry';
@@ -113,7 +114,7 @@ function writeAtomically(file: string, content: string): void {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temp, content, { mode: FILE_MODE });
-    fs.renameSync(temp, file);
+    renameOver(temp, file);
   } catch (err) {
     fs.rmSync(temp, { force: true });
     throw err;
@@ -517,7 +518,7 @@ export class VaultStore {
     const markerFile = path.join(folder.dir, RETIRED_FILE);
     writeAtomically(markerFile, `${JSON.stringify(marker)}\n`);
     try {
-      fs.renameSync(folder.dir, target);
+      renameOver(folder.dir, target);
     } catch (err) {
       fs.rmSync(markerFile, { force: true });
       throw err;
@@ -539,7 +540,7 @@ export class VaultStore {
     } catch {
       // Nothing there: the folder goes back.
     }
-    fs.renameSync(folder.dir, live);
+    renameOver(folder.dir, live);
     fs.rmSync(path.join(live, RETIRED_FILE), { force: true });
     this.caches.delete(folder.dir);
     this.log('A retired vault was restored with its recovery phrase, so it is no longer retired.');

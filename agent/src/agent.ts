@@ -33,9 +33,11 @@ import { describePlan } from './plan';
 import type { AgentEventListener } from './events';
 import { EnvAgent } from './env/envAgent';
 import { EnvCommandFailure, type SocketHandler } from './env/socketServer';
-import { envSocketPath, type EnvAgentControl, type EnvAgentEventListener } from './envSocketContract';
+import type { EnvAgentControl, EnvAgentEventListener } from './envSocketContract';
+import { newEnvSocketPath } from './envSocketPath';
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
+import { putBackAllMovedAside } from './files';
 import { FocusTracker, createFocusProbe, focusSupported } from './focus';
 import { createFocusReturn, type FocusReturn } from './focusReturn';
 import { currentPlatform, type HostContext } from './host';
@@ -98,7 +100,7 @@ export interface AgentOptions {
   transferFaults?: TransferFaults;
   /** Asks at this computer before a marked key runs for a website. Without it such a key is refused. */
   onAsk?: AskHere;
-  /** Another address for the socket of env sets. On Windows it is one per user, so tests give their own and never meet an installed agent. */
+  /** Another address for the socket of env sets; tests give their own. */
   envSocket?: string;
 }
 
@@ -139,14 +141,6 @@ export interface RunningAgent {
 /** What RunningAgent.env does when env sets couldn't start: there are never any grants. */
 const ENV_OFF: EnvAgentControl = { grants: () => [], endGrant: () => false, endAllGrants: () => {} };
 
-function currentUserName(): string {
-  try {
-    return os.userInfo().username;
-  } catch {
-    return 'user';
-  }
-}
-
 /**
  * Starts file transfer (the TLS identity and the transfer port). On failure the agent runs
  * without it, says why in the log, and doesn't list FILE_TRANSFER_FEATURE.
@@ -171,7 +165,7 @@ async function startEnv(home: string, computerName: string, options: AgentOption
   try {
     env = new EnvAgent({
       home,
-      socketPath: options.envSocket ?? envSocketPath(home, process.platform, currentUserName()),
+      socketPath: options.envSocket ?? newEnvSocketPath(home, process.platform),
       platform: process.platform,
       agentVersion: AGENT_VERSION,
       log,
@@ -234,6 +228,7 @@ function removeOldRunScripts(dir: string): void {
 
 export async function startAgent(options: AgentOptions, log: (line: string) => void = console.log): Promise<RunningAgent> {
   const home = authdeckHome();
+  putBackAllMovedAside(home);
   const config = loadConfig(home);
   const port = options.port ?? config.port;
   // launchd starts the agent without SHELL; commands should still get the user's login shell.

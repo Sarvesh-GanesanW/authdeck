@@ -62,7 +62,7 @@ describe('settings', () => {
     assert.equal(config.transferPort, DEFAULT_TRANSFER_PORT);
     assert.equal(DEFAULT_TRANSFER_PORT, 47475);
     assert.equal(receiveDirFor({}, '/Users/ada'), path.join('/Users/ada', 'Downloads', 'AuthDeck'));
-    assert.equal(receiveDirFor({ receiveDir: 'Desktop/In' }, '/Users/ada'), path.join('/Users/ada', 'Desktop', 'In'));
+    assert.equal(receiveDirFor({ receiveDir: 'Desktop/In' }, '/Users/ada'), path.resolve('/Users/ada', 'Desktop', 'In'));
   });
 });
 

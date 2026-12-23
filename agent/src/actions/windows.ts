@@ -1,12 +1,29 @@
 import path from 'node:path';
 import type { InstalledApp } from '../apps/types';
+import { AgentError } from '../errors';
 import { FOCUS_SETTLE_MS, type OsStep, type Plan } from '../plan';
 import { expectApp, type BuildContext, type PlatformActions, type ShellInvocation } from './context';
 import { VK_RETURN, WIN_MODIFIER_VK, mapModifiers, winKeyCode } from './keys';
-import { cmdQuotePath, encodePowerShellCommand, psQuote } from './quote';
+import { cmdQuotePath, psQuote } from './quote';
 
 const win = path.win32;
 const TERMINAL_TITLE = 'AuthDeck';
+/** cmd takes lines of 8191 characters; a longer one filled in from a variable it drops without a word. */
+const CMD_MAX_COMMAND = 8100;
+/**
+ * A hidden console starts in the old code page of the country, which has no letters of other
+ * languages, and the output is read as UTF-8. cmd's own commands (echo, dir) only follow a
+ * change made before cmd started, so a first cmd makes it and starts the second. The command
+ * goes over in a variable filled in after the first has read its line, and so is read once.
+ */
+const COMMAND_VARIABLE = 'AUTHDECK_COMMAND';
+const CMD_IN_UTF8 = `"chcp 65001 >nul & cmd.exe /d /v:off /s /c "!${COMMAND_VARIABLE}!""`;
+const POWERSHELL_UTF8_OUTPUT = '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false';
+
+function withUtf8Output(command: string): string {
+  // `using` and `param` have to come first in a script, so such a command stays as it is.
+  return /^\s*(using|param)\b/i.test(command) ? command : `${POWERSHELL_UTF8_OUTPUT}; ${command}`;
+}
 
 function powerShellExe(ctx: BuildContext): string | null {
   if (ctx.shell === 'powershell') return 'powershell.exe';
@@ -18,7 +35,12 @@ function launchStep(app: InstalledApp): OsStep {
   const winApp = expectApp(app, 'windows');
   // explorer.exe returns exit code 1 even on success, so it is started, not awaited.
   const target = winApp.kind === 'lnk' ? winApp.lnkPath : `shell:AppsFolder\\${winApp.aumid}`;
-  return { kind: 'detach', cmd: 'explorer.exe', args: [target], purpose: `open ${winApp.entry.name}` };
+  return { kind: 'detach', cmd: 'explorer.exe', ...explorerArgs(target), purpose: `open ${winApp.entry.name}` };
+}
+
+/** explorer.exe takes a comma for the end of a path unless the path stands in quotes, which Node adds only around spaces. */
+function explorerArgs(target: string): { args: string[]; verbatimArgs?: true } {
+  return /[,;=]/.test(target) && !/[\s"]/.test(target) ? { args: [cmdQuotePath(target)], verbatimArgs: true } : { args: [target] };
 }
 
 /** Script file for a terminal window: cd to the folder, then the command as typed. */
@@ -65,7 +87,9 @@ export const windowsActions: PlatformActions = {
     const psExe = powerShellExe(ctx);
     const script = terminalScript(command, cwd, psExe !== null);
     const scriptPath = win.join(ctx.scratchDir, `${ctx.newId()}${script.ext}`);
-    const inner = psExe ? [psExe, '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', scriptPath] : ['cmd.exe', '/k', scriptPath];
+    // With `call` in front cmd leaves the quotes around the path; it takes them off a path that
+    // comes first and has a bracket or an & in it, as a user's folder may.
+    const inner = psExe ? [psExe, '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', scriptPath] : ['cmd.exe', '/k', 'call', scriptPath];
     const open: OsStep = ctx.hasTool('wt.exe')
       ? { kind: 'detach', cmd: 'wt.exe', args: ['-d', wtEscape(cwd), ...inner.map(wtEscape)], purpose: 'open Windows Terminal', cwd }
       : {
@@ -89,16 +113,18 @@ export const windowsActions: PlatformActions = {
     if (withApp?.platform === 'windows' && withApp.kind === 'lnk' && isExePath(withApp.targetPath)) {
       return [{ kind: 'detach', cmd: withApp.targetPath, args: [target], purpose: `open it in ${withApp.entry.name}` }];
     }
-    return [{ kind: 'detach', cmd: 'explorer.exe', args: [target], purpose: 'open it' }];
+    return [{ kind: 'detach', cmd: 'explorer.exe', ...explorerArgs(target), purpose: 'open it' }];
   },
 
   background(command, ctx): ShellInvocation {
     const psExe = powerShellExe(ctx);
     if (psExe) {
-      return { cmd: psExe, args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShellCommand(command)] };
+      // Not -EncodedCommand: with it Windows PowerShell writes progress and errors as XML into the output.
+      return { cmd: psExe, args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', withUtf8Output(command)] };
     }
+    if (command.length > CMD_MAX_COMMAND) throw new AgentError('bad_request', `Windows takes commands of up to ${CMD_MAX_COMMAND} characters.`, 'Put it into a .cmd file and run that.');
     // Same shape Node uses for `shell: true`: /s strips exactly the outer quotes we add.
-    return { cmd: 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`], verbatimArgs: true };
+    return { cmd: 'cmd.exe', args: ['/d', '/v:on', '/s', '/c', CMD_IN_UTF8], verbatimArgs: true, env: { [COMMAND_VARIABLE]: command } };
   },
 };
 
