@@ -7,7 +7,7 @@
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#F5F2EB",
+    "backgroundColor": "#F4F6F2",
     "ios": {
       "supportsTablet": true,
       "requireFullScreen": false,
@@ -56,7 +56,7 @@
       "package": "dev.authdeck.app",
       "versionCode": 9,
       "adaptiveIcon": {
-        "backgroundColor": "#22262E",
+        "backgroundColor": "#0F4A38",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -80,7 +80,7 @@
     "web": {
       "favicon": "./assets/favicon.png",
       "name": "AuthDeck",
-      "backgroundColor": "#F5F2EB"
+      "backgroundColor": "#F4F6F2"
     },
     "plugins": [
       "expo-font",
@@ -121,10 +121,10 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 180,
           "resizeMode": "contain",
-          "backgroundColor": "#F5F2EB",
+          "backgroundColor": "#F4F6F2",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#111922"
+            "backgroundColor": "#0F1713"
           }
         }
       ],
