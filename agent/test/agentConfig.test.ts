@@ -293,7 +293,7 @@ describe('the agent.json lock', () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
       clearInterval(ticker);
       assert.ok(ticks > 0, 'the event loop ran after the agent gave up');
-      const longAgo = new Date(Date.now() - 10_000);
+      const longAgo = new Date(Date.now() - 30_000);
       fs.utimesSync(lockOf(home), longAgo, longAgo);
       assert.equal(agentPairing(home).revoke('stolen-phone'), true, 'a lock held that long is stale');
     } finally {

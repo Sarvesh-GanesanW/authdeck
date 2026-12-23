@@ -37,6 +37,7 @@ import type { EnvAgentControl, EnvAgentEventListener } from './envSocketContract
 import { newEnvSocketPath } from './envSocketPath';
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
+import { putBackAllMovedAside } from './files';
 import { FocusTracker, createFocusProbe, focusSupported } from './focus';
 import { createFocusReturn, type FocusReturn } from './focusReturn';
 import { currentPlatform, type HostContext } from './host';
@@ -197,6 +198,7 @@ function removeOldRunScripts(dir: string): void {
 
 export async function startAgent(options: AgentOptions, log: (line: string) => void = console.log): Promise<RunningAgent> {
   const home = authdeckHome();
+  putBackAllMovedAside(home);
   const config = loadConfig(home);
   const port = options.port ?? config.port;
   // launchd starts the agent without SHELL; commands should still get the user's login shell.

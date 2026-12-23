@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PORT, DEFAULT_TRANSFER_PORT, type DeviceForm } from './protocol';
 import { toBase64Url, fromBase64Url } from './vault/bytes';
-import { isBusyError, placeNew, renameOver, sleepSync } from './files';
+import { isBusyError, placeNew, putBackMovedAside, renameOver, sleepSync } from './files';
 import { generateLinkKey, linkKeyFromSecret, LINK_KEY_BYTES, type LinkKeyPair } from './link/keys';
 
 export interface PairedDevice {
@@ -63,7 +63,7 @@ const PAIR_SECRET_BYTES = 16;
 const LINK_KEY_FILE = 'link-key';
 const LOCK_FILE = 'agent.json.lock';
 /** How long a command-line writer waits for another to finish before giving up. */
-const LOCK_WAIT_MS = 10_000;
+const LOCK_WAIT_MS = 30_000;
 /**
  * The running agent waits at most this long, so a stuck lock never freezes it for seconds; the
  * change then fails and the caller says so. A live writer holds the lock for milliseconds.
@@ -71,10 +71,10 @@ const LOCK_WAIT_MS = 10_000;
 export const AGENT_LOCK_WAIT_MS = 400;
 /**
  * A lock older than this was left by a writer that hung, or its pid now belongs to another process;
- * one whose writer is gone is stale at once. Longer than a live writer can take on a busy computer
- * (files.ts BUSY_WAIT_MS), and shorter than LOCK_WAIT_MS, so a waiting command can always take it over.
+ * one whose writer is gone is stale at once. Much longer than a live writer can take on a busy
+ * computer (files.ts BUSY_WAIT_MS), and shorter than LOCK_WAIT_MS, so a waiting command can always take it over.
  */
-const LOCK_STALE_MS = 6000;
+const LOCK_STALE_MS = 20_000;
 const LOCK_RETRY_MS = 5;
 /** How often agent.json is read again when Windows says another process has it, LOCK_RETRY_MS apart. */
 const READ_TRIES = 40;
@@ -82,6 +82,8 @@ const READ_TRIES = 40;
 const REMOVAL_NAME_CHARS = 16;
 /** Tries to delete a lock Windows calls busy; the waits between them grow by LOCK_RETRY_MS. */
 const REMOVE_RETRIES = 10;
+/** How often a writer that is done tries to let go of its lock. */
+const RELEASE_TRIES = 20;
 /** Bursts of file events from one write are handled once. */
 const WATCH_DEBOUNCE_MS = 50;
 /** How often agent.json is checked when the folder can't be watched. */
@@ -311,19 +313,30 @@ function removeLockIf(lock: string, expected: string): boolean {
   }
   try {
     if (readLock(lock)?.text !== expected) return false;
-    removeWhenFree(lock);
-    return true;
+    return removeWhenFree(lock);
   } finally {
     removeWhenFree(removal);
   }
 }
 
 /** Deletes a file; on Windows it tries again while a scanner or another process has it open. One left all the same goes stale. */
-function removeWhenFree(file: string): void {
+function removeWhenFree(file: string): boolean {
   try {
     fs.rmSync(file, { force: true, maxRetries: REMOVE_RETRIES, retryDelay: LOCK_RETRY_MS });
+    return true;
   } catch (err) {
     if (!isBusyError(err)) throw err;
+    return false;
+  }
+}
+
+/** Lets go of our own lock. Nobody else may take it while we live, so a busy moment must not leave it there. */
+function releaseLock(lock: string, mine: string): void {
+  for (let tries = 1; !removeLockIf(lock, mine) && tries < RELEASE_TRIES; tries++) {
+    if (!fs.existsSync(lock)) return;
+    const owner = readLock(lock);
+    if (owner && owner.text !== mine) return;
+    sleepSync(LOCK_RETRY_MS);
   }
 }
 
@@ -348,9 +361,10 @@ function withConfigLock<T>(home: string, critical: () => T, waitMs: number = LOC
     sleepSync(LOCK_RETRY_MS);
   }
   try {
+    putBackMovedAside(configPath(home));
     return critical();
   } finally {
-    removeLockIf(lock, mine);
+    releaseLock(lock, mine);
   }
 }
 
