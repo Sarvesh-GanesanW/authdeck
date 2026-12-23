@@ -18,6 +18,9 @@ export const COMMAND_NOT_RUNNABLE_EXIT = 126;
 
 const DEFAULT_WIN_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const BATCH_EXTENSION = /\.(cmd|bat)$/i;
+const PROGRAM_EXTENSION = /\.(cmd|bat|exe|com)$/i;
+/** Windows starts no program in a folder with a path longer than this. */
+const WINDOWS_MAX_CWD = 258;
 const WINDOWS_PATH_PREFIX = /^[A-Za-z]:|[\\/]/;
 /** Commands built into cmd.exe. There's no file for them, so they can't be started directly. */
 const CMD_BUILT_INS = new Set(
@@ -27,7 +30,7 @@ const CMD_BUILT_INS = new Set(
 /** Characters cmd.exe interprets specially when parsing command lines and batch %* expansion. */
 const CMD_META_CHARS = /([()[\]%!^"`<>&|;, \t*?=])/g;
 /** Arguments that need no quotes. cmd still splits %1 at a `=`, same as when you type it. */
-const CMD_PLAIN = /^[\p{L}\p{M}\p{N}_./:\\@+=~%#$'*?!`{}[\]-]+$/u;
+const CMD_PLAIN = /^(?!=+$)[\p{L}\p{M}\p{N}_./:\\@+=~%#$'*?!`{}[\]-]+$/u;
 /** Characters that chain or redirect commands, or change how the rest of the line is parsed. */
 const CMD_OPERATORS = /["&|<>^]/;
 /** Characters that do damage if an unbalanced quote leaves them unquoted. A `)` can close a block. */
@@ -46,6 +49,14 @@ const CMD_KEYWORDS = new RegExp(
 const CMD_PERCENT = '%%cd:~,%';
 const CMD_UNESCAPABLE = /[\r\n\0]/;
 const CMD_PATH_UNESCAPABLE = /[\r\n\0"]/;
+/** One argument as a batch file names it: %1, or %~1 and its relatives (%~f1), which take the quotes off. %~dp0 is the file itself. */
+const BATCH_ARGUMENT = /%(~(?:\$\w+:)?[a-z]*)?[1-9]/giy;
+/** `call` reads its line a second time: it expands every % again and doubles every ^. */
+const BATCH_CALLS_WITH_ARGUMENTS = /\bcall\b.*%(?:\*|~?[a-z]*[1-9])/i;
+const BATCH_DELAYED_EXPANSION = /\benabledelayedexpansion\b/i;
+/** The longest line cmd.exe takes is 8191 characters; a little is kept for the program's own path in front. */
+const CMD_MAX_LINE = 8150;
+const MAX_BATCH_FILE_BYTES = 1024 * 1024;
 
 /** Signals passed on to the child. */
 const FORWARDED: NodeJS.Signals[] = ['SIGTERM', 'SIGHUP', 'SIGUSR2'];
@@ -79,6 +90,8 @@ export interface SpawnTargetDeps {
   platform?: NodeJS.Platform;
   /** Returns true when `filePath` is an existing non-directory file. */
   isFile?: (filePath: string) => boolean;
+  /** The text of a batch file, '' when it can't be read. */
+  readBatch?: (filePath: string) => string;
   /** Parent process environment used to locate ComSpec, separate from child set overrides. */
   hostEnv?: NodeJS.ProcessEnv;
 }
@@ -132,23 +145,79 @@ export function escapeCmdCommand(command: string): string {
  * With `doubleQuotes` a quote is written as "" instead of \". That keeps every operator on the line
  * inside quotes when the batch file forwards its arguments again (set ARGS=%*, or another batch file).
  *
- * This can't help a batch file that drops the quotes and reuses the value (set "X=%~1"), or one
- * that passes an argument with a % through `call`, which expands it a second time.
+ * A batch file that takes the quotes off (%~1) would see those carets; `batchEscaper` looks for
+ * that and for what no escaping survives.
  */
 export function escapeCmdArg(arg: string, doubleQuotes = CMD_UNSAFE_UNQUOTED.test(arg)): string {
   if (!CMD_OPERATORS.test(arg) && !CMD_KEYWORDS.test(arg)) {
     const kept = arg.replace(/%/g, CMD_PERCENT);
-    return CMD_PLAIN.test(arg) ? kept : `"${kept.replace(/(\\*)$/, '$1$1')}"`;
+    return CMD_PLAIN.test(arg) ? kept : plainQuotes(arg);
   }
   const quote = doubleQuotes ? '""' : '\\"';
   const crtQuoted = `"${arg.replace(/(\\*)"/g, `$1$1${quote}`).replace(/(\\*)$/, '$1$1')}"`;
   return crtQuoted.replace(CMD_META_CHARS, '^$1').replace(CMD_META_CHARS, '^$1');
 }
 
+/** How a batch file uses its arguments, as far as its own text shows. */
+interface BatchUse {
+  /** "%1": quotes around an argument that has its own, which leaves it outside them. */
+  addsQuotes: boolean;
+  /** %~1 somewhere. */
+  stripsQuotes: boolean;
+  /** %~1 outside quotes: nothing protects the argument there. */
+  stripsBare: boolean;
+  callsAgain: boolean;
+  delayedExpansion: boolean;
+}
+
+function batchUse(text: string): BatchUse {
+  const use: BatchUse = { addsQuotes: false, stripsQuotes: false, stripsBare: false, callsAgain: false, delayedExpansion: BATCH_DELAYED_EXPANSION.test(text) };
+  for (const line of text.split(/\r?\n/)) {
+    use.callsAgain ||= BATCH_CALLS_WITH_ARGUMENTS.test(line);
+    let inQuotes = false;
+    for (let at = 0; at < line.length; at++) {
+      if (line[at] === '"') inQuotes = !inQuotes;
+      if (line[at] !== '%') continue;
+      BATCH_ARGUMENT.lastIndex = at;
+      const argument = BATCH_ARGUMENT.exec(line);
+      if (!argument) continue;
+      if (argument[1] === undefined) use.addsQuotes ||= inQuotes;
+      else {
+        use.stripsQuotes = true;
+        use.stripsBare ||= !inQuotes;
+      }
+      at += argument[0].length - 1;
+    }
+  }
+  return use;
+}
+
+/**
+ * How to write the arguments for the batch file with this text: `escapeCmdArg`, or plain quotes
+ * where the file takes them off again. Null when an argument could not arrive as typed, or part of
+ * it could run as a command: such a command is not started. Only the file itself is read, not the
+ * ones it starts.
+ */
+export function batchEscaper(text: string, args: readonly string[]): ((arg: string) => string) | null {
+  const use = batchUse(text);
+  if (use.callsAgain && args.some((arg) => /[%^]/.test(arg))) return null;
+  if (use.delayedExpansion && args.some((arg) => arg.includes('!'))) return null;
+  const isRisky = (arg: string) => CMD_OPERATORS.test(arg) || CMD_KEYWORDS.test(arg);
+  if (!use.stripsQuotes || !args.some(isRisky)) {
+    const doubleQuotes = args.some((arg) => CMD_UNSAFE_UNQUOTED.test(arg));
+    return (arg) => escapeCmdArg(arg, doubleQuotes);
+  }
+  if (use.addsQuotes || use.stripsBare || args.some((arg) => arg.includes('"'))) return null;
+  return (arg) => (isRisky(arg) ? plainQuotes(arg) : escapeCmdArg(arg, false));
+}
+
+const plainQuotes = (arg: string): string => `"${arg.replace(/%/g, CMD_PERCENT).replace(/(\\*)$/, '$1$1')}"`;
+
 /**
  * Resolves a command on Windows using PATH and PATHEXT so direct executables (.exe, .com) spawn
- * without cmd.exe, and only .cmd/.bat shims run through cmd.exe with escaped arguments. Batch files
- * in the current folder don't start by bare name; the error says to type .\name instead.
+ * without cmd.exe, and only .cmd/.bat shims run through cmd.exe with escaped arguments. Programs
+ * in the current folder don't start by bare name (a repo could bring its own "git.exe", and would
+ * get the values); the error says to type .\name instead.
  */
 export function prepareSpawn(
   command: readonly [string, ...string[]],
@@ -165,8 +234,14 @@ export function prepareSpawn(
     if (CMD_PATH_UNESCAPABLE.test(resolved) || args.some((arg) => CMD_UNESCAPABLE.test(arg))) {
       return { kind: 'error', code: 'EINVAL', message: `Could not start ${file} (arguments to .cmd/.bat files cannot contain newlines).` };
     }
-    const doubleQuotes = args.some((arg) => CMD_UNSAFE_UNQUOTED.test(arg));
-    const cmdLine = [escapeCmdCommand(resolved), ...args.map((arg) => escapeCmdArg(arg, doubleQuotes))].join(' ');
+    const escape = batchEscaper((deps.readBatch ?? readBatchFile)(resolved), args);
+    if (!escape) {
+      return { kind: 'error', code: 'EINVAL', message: `Could not start ${file}. It is a batch file, and Windows would change one of the arguments on the way to it, or run part of it.\n  Start the program behind ${file} itself.` };
+    }
+    const cmdLine = [escapeCmdCommand(resolved), ...args.map(escape)].join(' ');
+    if (cmdLine.length > CMD_MAX_LINE) {
+      return { kind: 'error', code: 'EINVAL', message: `Could not start ${file} (its arguments are longer than Windows allows for .cmd/.bat files).` };
+    }
     const comspec = getEnvCaseInsensitive(deps.hostEnv ?? env, 'COMSPEC') || 'cmd.exe';
     return { kind: 'spawn', file: comspec, args: ['/d', '/e:on', '/v:off', '/s', '/c', `"${cmdLine}"`], verbatimArgs: true };
   }
@@ -217,7 +292,7 @@ function resolveWindowsCommand(
 function notFoundHint(file: string, cwd: string, env: NodeJS.ProcessEnv, isFile: (filePath: string) => boolean): string | null {
   if (WINDOWS_PATH_PREFIX.test(file)) return null;
   const here = `.\\${file}`;
-  if (BATCH_EXTENSION.test(resolveWindowsCommand(here, cwd, env, isFile) ?? '')) return `${file} is in this folder. Type ${here}`;
+  if (PROGRAM_EXTENSION.test(resolveWindowsCommand(here, cwd, env, isFile) ?? '')) return `${file} is in this folder. Type ${here}`;
   return CMD_BUILT_INS.has(file.toLowerCase()) ? `${file} is built into cmd. Type cmd /c ${file} …` : null;
 }
 
@@ -227,6 +302,15 @@ function getEnvCaseInsensitive(env: NodeJS.ProcessEnv, target: string): string |
     if (key.toUpperCase() === upper) return value;
   }
   return undefined;
+}
+
+function readBatchFile(filePath: string): string {
+  try {
+    if (fs.statSync(filePath).size > MAX_BATCH_FILE_BYTES) return '';
+    return fs.readFileSync(filePath, 'latin1');
+  } catch {
+    return '';
+  }
 }
 
 function isWindowsFile(filePath: string): boolean {
@@ -264,6 +348,10 @@ export function runChild(options: ChildOptions): Promise<number> {
       resolve(code);
     };
     const onSpawnError = (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT' && process.platform === 'win32' && options.cwd.length > WINDOWS_MAX_CWD) {
+        options.stderr.write(`✗ Could not start ${file}: the path of this folder is too long for Windows to start a program in it.\n`);
+        return done(COMMAND_NOT_RUNNABLE_EXIT);
+      }
       const notFound = err.code === 'ENOENT';
       options.stderr.write(`✗ ${notFound ? `${file}: command not found.` : `Could not start ${file} (${err.code ?? err.message}).`}\n`);
       done(notFound ? COMMAND_NOT_FOUND_EXIT : COMMAND_NOT_RUNNABLE_EXIT);
