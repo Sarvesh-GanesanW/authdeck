@@ -40,7 +40,7 @@ export const readYes = (s: string | null | undefined): { at: string; code: strin
 /* ---- the words, the same in every app ---- */
 const WHERE: Record<Near, string> = { phone: 'the network this phone is in', known: 'your account was used there before', inside: 'inside your own network', server: 'the computer that Groundwork runs on', new: 'new for your account' };
 /** A request in words. `warn` is what deserves a second look. */
-export const inWords = (a: Asked) => ({ title: 'Are you signing in to Groundwork?', device: a.device, place: `${a.ip}, ${WHERE[a.near]}`, warn: [a.near === 'new' && 'Your account was not used from this address lately.', a.times > 1 && `You were asked ${a.times} times in the last hour. If that was not you, press No and change your password.`].filter(Boolean).join(' '), ask: 'Type the number that the page shows.', no: 'No, this is not me' });
+export const inWords = (a: Asked) => ({ title: 'Are you signing in to Groundwork?', device: a.device, place: a.ip ? `${a.ip}, ${WHERE[a.near]}` : 'An unknown address', warn: [a.near === 'new' && 'Your account was not used from this address lately.', a.times > 1 && `You were asked ${a.times} times in the last hour. If that was not you, press No and change your password.`].filter(Boolean).join(' '), ask: 'Type the number that the page shows.', no: 'No, this is not me' });
 export const AFTER_NO = 'Nobody was signed in. Somebody may know your password, so change it.';
 
 /* ---- the side of the phone ---- */
