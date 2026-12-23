@@ -19,6 +19,7 @@ What is included
 barcode-detector 3.2.4 (MIT)
 css-in-js-utils 3.1.0 (MIT)
 Electron 45.3.3 (MIT)
+electron-builder (the installer scripts and the start script of the AppImage) 26.18.0 (MIT)
 expo 58.0.25 (MIT)
 expo-asset 58.0.21 (MIT)
 expo-audio 58.0.12 (MIT)
@@ -82,6 +83,8 @@ Unicode Character Database (tables) 16.0.0 (Unicode-3.0)
 Windows installer: 7-Zip plug-in (nsis7z) (LGPL-2.1-or-later)
 Windows installer: NSIS and its plug-ins 3.0.4.1 (Zlib AND bzip2 AND CPL-1.0 WITH LZMA-exception)
 Windows installer: StdUtils plug-in (LGPL-2.1-or-later)
+Windows installer: UAC plug-in (Zlib)
+Windows installer: WinShell plug-in (Freeware)
 ws 8.23.0 (MIT)
 zustand 5.1.0 (MIT)
 zxing-wasm (inside barcode-detector) 3.1.7 (MIT)
@@ -362,6 +365,31 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+electron-builder (the installer scripts and the start script of the AppImage) 26.18.0 (MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Loopline Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 expo 58.0.25 (MIT)
@@ -1824,6 +1852,33 @@ StdUtils, Copyright (C) LoRd_MuldeR.
 Source code: https://github.com/lordmulder/stdutils
 
 The full text is further down: GNU Lesser General Public License, version 2.1.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Windows installer: UAC plug-in (Zlib)
+
+UAC plug-in for NSIS, written by Anders.
+https://nsis.sourceforge.io/UAC_plug-in
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the
+authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial
+applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the
+original software. If you use this software in a product, an acknowledgment in the product
+documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being
+the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Windows installer: WinShell plug-in (Freeware)
+
+WinShell plug-in for NSIS, written by Anders, who gives it away as freeware.
+https://nsis.sourceforge.io/WinShell_plug-in
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ws 8.23.0 (MIT)

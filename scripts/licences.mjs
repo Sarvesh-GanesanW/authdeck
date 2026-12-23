@@ -407,6 +407,7 @@ const GNU = {
 /** Electron and what the installers add to AuthDeck Agent. */
 function desktopExtras() {
   const electron = path.join(desktopDir, 'node_modules', 'electron');
+  const builder = path.join(desktopDir, 'node_modules', 'electron-builder');
   const source = (name) => `Source code: https://packages.ubuntu.com/source/focal/${name} and https://launchpad.net/ubuntu/+source/${name}`;
   const entry = (name, version, licence, text, full = []) => ({
     name,
@@ -418,9 +419,12 @@ function desktopExtras() {
   const notes = (...parts) => parts.join('\n\n');
   return [
     entry('Electron', readJson(path.join(electron, 'package.json')).version, 'MIT', tidy(read(path.join(electron, 'LICENSE')))),
+    entry('electron-builder (the installer scripts and the start script of the AppImage)', readJson(path.join(builder, 'package.json')).version, 'MIT', tidy(read(path.join(builder, 'LICENSE')))),
     entry('Windows installer: NSIS and its plug-ins', '3.0.4.1', 'Zlib AND bzip2 AND CPL-1.0 WITH LZMA-exception', licenceText('nsis.txt')),
     entry('Windows installer: 7-Zip plug-in (nsis7z)', '', 'LGPL-2.1-or-later', '7-Zip, Copyright (C) Igor Pavlov.\nSource code: https://www.7-zip.org/download.html', ['lgpl-2.1.txt']),
     entry('Windows installer: StdUtils plug-in', '', 'LGPL-2.1-or-later', 'StdUtils, Copyright (C) LoRd_MuldeR.\nSource code: https://github.com/lordmulder/stdutils', ['lgpl-2.1.txt']),
+    entry('Windows installer: UAC plug-in', '', 'Zlib', licenceText('uac-plugin.txt')),
+    entry('Windows installer: WinShell plug-in', '', 'Freeware', 'WinShell plug-in for NSIS, written by Anders, who gives it away as freeware.\nhttps://nsis.sourceforge.io/WinShell_plug-in'),
     entry('Linux AppImage: AppImage runtime', '12', 'MIT', licenceText('appimage-runtime.txt')),
     entry('Linux AppImage: squashfuse', '', 'BSD-2-Clause', licenceText('squashfuse.txt')),
     entry('Linux AppImage: libXss', '', 'MIT', licenceText('libxss.txt')),
