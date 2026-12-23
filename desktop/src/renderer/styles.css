@@ -348,7 +348,8 @@ svg { display: block; flex-shrink: 0; }
 .part-head .address-row { width: 100%; max-width: 560px; margin-top: 6px; }
 .part-head > .btn { margin-top: 6px; }
 .part-head > .field-problem { color: var(--red); }
-.field-problem:empty { display: none; }
+/* Empty it takes no room, and a screen reader still knows it, so that it reads out what comes. */
+.field-problem:empty { position: absolute; }
 input.address { color: var(--ink); }
 input.address::placeholder { color: var(--ink3); }
 input.address[aria-invalid='true'] { border-color: var(--red); }
