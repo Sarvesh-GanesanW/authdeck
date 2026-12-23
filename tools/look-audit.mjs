@@ -1,4 +1,46 @@
 /**
+ * The row at the top of the deck's window, also run inside the page: there and in the colour of the paper,
+ * over everything else, with no word or button of the page under it.
+ */
+export function auditWindowBar() {
+  const problems = new Set();
+  const bar = document.querySelector('[data-window-bar]');
+  const framed = !navigator.windowControlsOverlay || !navigator.windowControlsOverlay.visible;
+  if (framed) return bar ? ['the window has its frame twice'] : [];
+  if (!bar) return ['the window has no row for its buttons'];
+  const { height, width, top, left } = bar.getBoundingClientRect();
+  if (height !== 36 || top !== 0 || left !== 0 || width !== innerWidth) problems.add(`the row of the window is ${width} by ${height} at ${left}, ${top}`);
+  const hex = (text) => '#' + /rgba?\((\d+), (\d+), (\d+)/.exec(text).slice(1).map((n) => Number(n).toString(16).padStart(2, '0')).join('');
+  const papers = [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => m.content.toLowerCase());
+  if (papers.length !== 1 || papers[0] !== hex(getComputedStyle(bar).backgroundColor)) problems.add(`the row is ${hex(getComputedStyle(bar).backgroundColor)}, the page names ${papers.join(', ') || 'no colour'}`);
+  if (getComputedStyle(bar).getPropertyValue('app-region') !== 'drag' && getComputedStyle(bar).getPropertyValue('-webkit-app-region') !== 'drag') problems.add('the window cannot be dragged by its row');
+  for (const x of [2, innerWidth * 0.25, innerWidth / 2, innerWidth * 0.75, innerWidth - 2]) {
+    const all = document.elementsFromPoint(x, 18).filter((e) => !bar.contains(e));
+    const own = getComputedStyle(bar).pointerEvents === 'none' || document.elementFromPoint(x, 18) === null || bar.contains(document.elementFromPoint(x, 18));
+    if (!own) problems.add(`the row lies under ${all[0]?.getAttribute('aria-label') ?? all[0]?.tagName}`);
+  }
+  const area = navigator.windowControlsOverlay.getTitlebarAreaRect();
+  for (const e of bar.querySelectorAll('svg, [dir]')) {
+    const r = e.getBoundingClientRect();
+    if (r.left < area.left || r.right > area.right) problems.add('the name lies under the buttons of the window');
+  }
+  for (const e of document.querySelectorAll('[role="button"],[role="tab"],[role="menuitem"],[role="switch"],button,input,textarea,a,[dir]')) {
+    if (bar.contains(e) || e.closest('[inert],[aria-hidden="true"]') || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const r = e.getBoundingClientRect();
+    let from = r.top;
+    let to = r.bottom;
+    for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (getComputedStyle(n).overflowY === 'visible') continue;
+      const c = n.getBoundingClientRect();
+      from = Math.max(from, c.top);
+      to = Math.min(to, c.bottom);
+    }
+    if (r.width > 1 && to - from > 1 && r.right > 0 && r.left < innerWidth && from < height - 0.5 && to > 0) problems.add(`under the row of the window: "${(e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 50)}"`);
+  }
+  return [...problems];
+}
+
+/**
  * Runs inside the page (tools/try-look.mjs hands it over as text, so it uses nothing from outside).
  * Looks at everything visible and gives back what is wrong with it. `more` is true after it has
  * scrolled further down and there is something new to look at. With `back` it only scrolls up again.

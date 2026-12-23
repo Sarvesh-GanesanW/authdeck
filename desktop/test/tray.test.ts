@@ -1,6 +1,7 @@
 /** AgentTray: memoization of native menu/tooltip updates, transfer-off hiding, and non-macOS & escaping. */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { buildSync } from 'esbuild';
@@ -9,11 +10,13 @@ import type { ViewState } from '../src/shared/state.ts';
 import type { TrayActions } from '../src/main/tray.ts';
 
 interface FakeTrayHarness {
-  AgentTray: new (resources: string, platform: ViewState['platform'], actions: TrayActions) => {
+  AgentTray: new (resources: string, platform: ViewState['platform'], actions: TrayActions, barIsDark?: boolean) => {
     update(state: ViewState): void;
+    lieOn(barIsDark: boolean): void;
   };
   tooltips: string[];
   menus: MenuItemConstructorOptions[][];
+  images: string[];
   setContextMenuCalls: () => number;
 }
 
@@ -38,9 +41,16 @@ function loadAgentTray(): FakeTrayHarness {
 
   const tooltips: string[] = [];
   const menus: MenuItemConstructorOptions[][] = [];
+  const images: string[] = [];
   let contextMenuCalls = 0;
 
   class FakeTray {
+    constructor(image: { file: string }) {
+      images.push(path.basename(image.file));
+    }
+    setImage(image: { file: string }): void {
+      images.push(path.basename(image.file));
+    }
     setToolTip(text: string): void {
       tooltips.push(text);
     }
@@ -57,7 +67,7 @@ function loadAgentTray(): FakeTrayHarness {
       buildFromTemplate: (template: MenuItemConstructorOptions[]) => ({ template }),
     },
     nativeImage: {
-      createFromPath: () => ({ setTemplateImage: () => {} }),
+      createFromPath: (file: string) => ({ file, setTemplateImage: () => {} }),
     },
   };
 
@@ -74,6 +84,7 @@ function loadAgentTray(): FakeTrayHarness {
     AgentTray: (mod.exports as { AgentTray: FakeTrayHarness['AgentTray'] }).AgentTray,
     tooltips,
     menus,
+    images,
     setContextMenuCalls: () => contextMenuCalls,
   };
 }
@@ -112,6 +123,26 @@ const noopActions: TrayActions = {
 };
 
 describe('AgentTray', () => {
+  it('lies on the taskbar of Windows in one colour, dark on a light bar and light on a dark one', () => {
+    const { AgentTray, images } = loadAgentTray();
+    const tray = new AgentTray('/resources', 'windows', noopActions, false);
+    for (const dark of [false, true, true, false]) tray.lieOn(dark);
+    assert.deepEqual(images, ['trayOnLight.png', 'trayOnDark.png', 'trayOnLight.png']);
+  });
+
+  it('leaves the colour to a Mac, and brings its own ground on Linux', () => {
+    for (const [platform, file] of [['macos', 'trayTemplate.png'], ['linux', 'tray.png']] as const) {
+      const { AgentTray, images } = loadAgentTray();
+      new AgentTray('/resources', platform, noopActions, false).lieOn(true);
+      assert.deepEqual(images, [file]);
+    }
+  });
+
+  it('has a drawing of its own for every size of the taskbar', () => {
+    const files = readdirSync(new URL('../resources/tray', import.meta.url));
+    for (const name of ['trayOnLight', 'trayOnDark']) for (const size of ['', '@1.25x', '@1.5x', '@2x']) assert.ok(files.includes(`${name}${size}.png`), name + size);
+  });
+
   it('memoizes menu and tooltip so transfer progress / activity churn does not rebuild the native menu', () => {
     const harness = loadAgentTray();
     const tray = new harness.AgentTray('/resources', 'windows', noopActions);

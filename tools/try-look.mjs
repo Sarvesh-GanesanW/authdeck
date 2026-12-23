@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { audit } from './look-audit.mjs';
+import { audit, auditWindowBar } from './look-audit.mjs';
 import { fakeDeck } from './look-deck.mjs';
 import { filesParts } from './look-files.mjs';
 import { windowParts } from './look-window.mjs';
@@ -287,7 +287,7 @@ class Tour {
         if (value !== null) localStorage.setItem('authdeck-v1', value);
         for (const [name, note] of Object.entries(beside)) localStorage.setItem(name, note);
       },
-      [saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved), marks, this.inWindow ? JSON.stringify(deck) : null],
+      [saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved), marks, this.inWindow ? JSON.stringify({ platform: this.scheme === 'graphite' ? 'macos' : 'windows', ...deck }) : null],
     );
     await this.page.goto(`http://127.0.0.1:${WEB_PORT}/${query}`);
     await this.page.waitForFunction(() => document.querySelector('#root')?.textContent, null, { timeout: PATIENCE });
@@ -385,6 +385,7 @@ class Tour {
     for (let part = 0; part < 14; part++) {
       const { problems: seen, more } = await this.page.evaluate(audit, { first: part === 0, cut: cut.map(String), press: this.inWindow ? 32 : 44 });
       for (const text of seen) found.add(text);
+      if (this.inWindow) for (const text of await this.page.evaluate(auditWindowBar)) found.add(text);
       checked++;
       if (!more) break;
       await this.page.waitForTimeout(120);

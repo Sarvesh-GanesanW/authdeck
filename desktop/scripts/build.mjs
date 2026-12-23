@@ -28,6 +28,7 @@ cpSync('src/renderer/lucide-LICENSE.txt', `${outdir}/renderer/lucide-LICENSE.txt
 cpSync('src/cli', `${outdir}/cli`, { recursive: true });
 cpSync('resources/tray', `${outdir}/resources`, { recursive: true });
 cpSync('resources/icon.png', `${outdir}/resources/icon.png`);
+cpSync('resources/icon.ico', `${outdir}/resources/icon.ico`);
 exportDeck(path.resolve(outdir, 'deck'));
 console.log(`built ${outdir}/`);
 

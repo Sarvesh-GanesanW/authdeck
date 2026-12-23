@@ -6,6 +6,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type HostInstance, Modal, StyleSheet, View } from 'react-native';
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '../lib/haptics';
@@ -65,6 +66,7 @@ export function ContextMenu({
 }) {
   const cw = useColorway();
   const screen = useScreen();
+  const insets = useSafeAreaInsets();
   const [shown, setShown] = useState<{ rect: Rect; at: Point | null } | null>(anchor ? { rect: anchor, at: at ?? null } : null);
   const p = useSharedValue(0);
   const list = useRef<HostInstance>(null);
@@ -99,7 +101,7 @@ export function ContextMenu({
   const start = shown.at ?? { x: rect.x, y: rect.y + rect.height + m.away };
   const over = shown.at ? shown.at.y : rect.y - m.away;
   const below = start.y + menuH < screen.height - (mouse ? 8 : 16);
-  const top = Math.max(mouse ? 8 : 16, below ? start.y : over - menuH);
+  const top = Math.max(mouse ? insets.top + 8 : 16, below ? start.y : over - menuH);
   const wanted = mouse ? start.x : rect.x + rect.width / 2 - m.width / 2;
   const left = Math.min(Math.max(12, wanted), screen.width - m.width - 12);
 

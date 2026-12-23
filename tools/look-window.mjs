@@ -214,6 +214,44 @@ export function windowParts(h) {
       await t.button('Edit').waitFor({ timeout: PATIENCE });
     },
 
+    /** The row with the window buttons: other colours, another size, full screen, and a Linux with its own frame. */
+    async 'window frame'(t) {
+      const bar = t.page.locator('[data-window-bar]');
+      const paper = () => t.page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.content);
+      await t.open(savedState(t.scheme));
+      await t.button(/^Stop/, false).waitFor({ timeout: PATIENCE });
+      await t.look('The frame of the deck', cutKeys);
+      const before = await paper();
+      await t.press('Settings');
+      const other = t.scheme === 'tide' ? 'Paper' : 'Tide';
+      await t.page.getByRole('radio', { name: other }).filter({ visible: true }).first().click();
+      await t.look(`The frame in other colours: ${other}`, cutKeys);
+      t.expect((await paper()) !== before, 'the frame keeps its colour when others are chosen');
+      await type(t, 'Escape');
+      await t.settle();
+
+      await t.page.evaluate(() => window.lookDeck.setFullScreen(true));
+      await bar.waitFor({ state: 'detached', timeout: PATIENCE });
+      await t.look('The deck on the full screen', cutKeys);
+      await t.page.evaluate(() => window.lookDeck.setFullScreen(false));
+      await bar.waitFor({ timeout: PATIENCE });
+      const size = t.page.viewportSize();
+      await t.page.setViewportSize({ width: size.width + 60, height: size.height });
+      await t.look('The deck, wider', cutKeys);
+      await t.page.setViewportSize(size);
+
+      // A menu right under the row stays below it.
+      const edge = await t.button('Settings').boundingBox();
+      await t.page.mouse.click(edge.x - 6, 39, { button: 'right' });
+      if (await menu(t).waitFor({ timeout: 3000 }).then(() => true, () => false)) await t.look('A menu at the top', cutKeys);
+      else t.problem('the right mouse button under the row opens no menu');
+
+      await t.open(savedState(t.scheme), '', {}, { platform: 'linux' });
+      await t.button(/^Stop/, false).waitFor({ timeout: PATIENCE });
+      t.expect((await bar.count()) === 0, 'Linux gets a second frame');
+      await t.look('The deck on Linux', cutKeys);
+    },
+
     'window editing': (t) => PARTS.edit(t),
     'window notices': (t) => PARTS.notices(t),
 

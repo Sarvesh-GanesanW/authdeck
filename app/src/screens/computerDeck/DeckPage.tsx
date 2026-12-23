@@ -11,6 +11,7 @@ import { Art, type Pose } from '../../ui/art';
 import { DottedPaper, LINE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
+import { useWindowBar } from '../../ui/WindowBar';
 import { BrandMark } from '../pair/ComputerTile';
 
 /** From this window width on the page has two halves. */
@@ -22,6 +23,7 @@ export function DeckPage({ art, title, children, actions }: { art: Pose; title: 
   const cw = useColorway();
   const { width, height } = useScreen();
   const insets = useSafeAreaInsets();
+  const named = useWindowBar();
   const halves = width >= TWO_HALVES;
   const pad = halves ? 40 : width < 480 ? 20 : 32;
   return (
@@ -35,7 +37,7 @@ export function DeckPage({ art, title, children, actions }: { art: Pose; title: 
           paddingHorizontal: pad,
         }}
       >
-        <BrandMark large={false} />
+        {named ? null : <BrandMark large={false} />}
         <View style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 24 }}>
           <View style={{ width: '100%', maxWidth: TEXT_WIDTH, alignSelf: 'center', gap: 14 }}>
             {/* A low window has no room for a drawing. */}

@@ -34,6 +34,7 @@ describe("the window's look", () => {
   it('opens on the same paper and ink the page is drawn with', () => {
     assert.deepEqual(WINDOW_LOOK.light, { paper: COLORWAYS.paper.page, ink: COLORWAYS.paper.text });
     assert.deepEqual(WINDOW_LOOK.dark, { paper: COLORWAYS.graphite.page, ink: COLORWAYS.graphite.text });
+    assert.deepEqual(WINDOW_LOOK.tide, { paper: COLORWAYS.tide.page, ink: COLORWAYS.tide.text });
   });
 
   it('draws its signs from the same set as the app', () => {

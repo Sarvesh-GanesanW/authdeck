@@ -6,6 +6,7 @@ import { loadLinkKey, type AgentConfig } from '../../../../agent/src/config.ts';
 import type { DeckAgentAddress, DeckPlatform, DeckSecretProtection } from '../../shared/deckBridge.ts';
 import { DECK_IPC } from '../../shared/deckIpc.ts';
 import { isComputerDeck } from '../../shared/state.ts';
+import type { WindowLook } from '../../shared/windowLook.ts';
 import { ClipboardSecrets, type TextClipboard } from './clipboardSecret.ts';
 import { registerDeckIpc } from './deckIpcHandlers.ts';
 import { agentForUnpairing, checkAgentRunningForDeckPage, DeckResetCoordinator, RESET_DECK_CONFIRMATION, unpairComputerDecks, type DeckResetSteps } from './deckReset.ts';
@@ -93,7 +94,7 @@ export interface ComputerDeckOptions {
   agentWindowServesPairing: () => boolean;
   isQuitting: () => boolean;
   onShownOrHidden: () => void;
-  backgroundColor: () => string;
+  look: () => WindowLook;
   /** A reset from the deck page closed the deck: the agent window shows its devices list. */
   showAgentWindow: () => void;
   system?: DeckSystem;
@@ -118,7 +119,7 @@ export const safeStorageSealer: Sealer = {
   },
 };
 
-function electronSystem(platform: DeckPlatform): DeckSystem {
+function electronSystem(platform: DeckPlatform, icon?: string): DeckSystem {
   // Kept until clicked or closed, so a notification isn't collected while it is on screen.
   const live = new Set<Notification>();
   return {
@@ -135,7 +136,7 @@ function electronSystem(platform: DeckPlatform): DeckSystem {
     },
     notify: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
-      const notification = new Notification(notificationOptions({ title, body }));
+      const notification = new Notification(notificationOptions({ title, body }, process.platform, icon));
       live.add(notification);
       notification.on('click', () => {
         live.delete(notification);
@@ -173,7 +174,7 @@ export class ComputerDeck {
 
   constructor(options: ComputerDeckOptions) {
     this.options = options;
-    const system = options.system ?? electronSystem(options.platform);
+    const system = options.system ?? electronSystem(options.platform, options.icon);
     this.system = system;
     this.openStorage();
     this.clipboard = new ClipboardSecrets({ clipboard: system.clipboard });
@@ -195,7 +196,7 @@ export class ComputerDeck {
       exportRoot: path.join(options.outDir, 'deck'),
       agentPort: () => this.agentPort(),
       computerName: () => options.agentHost.config().name,
-      backgroundColor: options.backgroundColor,
+      look: options.look,
       icon: options.icon,
       isQuitting: options.isQuitting,
       onShownOrHidden: options.onShownOrHidden,

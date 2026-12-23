@@ -3,9 +3,9 @@ import path from 'node:path';
 import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
-import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type ReceiverView, type ViewState } from '../shared/state';
+import { IPC, isComputerDeck, showsPairing, type AnchorRect, type CliPathState, type MenuPoint, type MenuTarget, type ReceiverView, type ViewState } from '../shared/state';
 import type { TransferNotice } from '../shared/transfers';
-import { HEADER_HEIGHT, WINDOW_LOOK } from '../shared/windowLook';
+import { HEADER_HEIGHT, WINDOW_LOOK, type WindowLook } from '../shared/windowLook';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
@@ -17,17 +17,20 @@ import { PairingSync, type PairingControl } from './pairingSync';
 import { settingsMenuItems } from './settingsMenu';
 import { diskFiles, FileSending, type SendingUi } from './fileSending';
 import { endGrantsOnLockAndSleep } from './powerEvents';
-import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden } from './startAtSignIn';
+import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden, WINDOWS_APP_ID } from './startAtSignIn';
 import { Throttle } from './throttle';
 import { notificationOptions } from './notificationText';
 import { registerTransferIpc } from './transferIpc';
 import { AgentTray } from './tray';
 import { escapeMenuLabel } from './trayTransfers';
+import { windowMenuItems } from './windowMenu';
 
 const platform = currentPlatform();
 const isMac = platform === 'macos';
 const isWindows = platform === 'windows';
 const resources = path.join(__dirname, 'resources');
+/** Windows picks the drawing made for each size out of the .ico; a Mac takes the icon of the app itself. */
+const windowIcon = isMac ? undefined : path.join(resources, isWindows ? 'icon.ico' : 'icon.png');
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 /** Transfer progress redraws the window at most this often. */
 const PROGRESS_PUBLISH_MS = 250;
@@ -62,18 +65,22 @@ const host = new AgentHost(
 );
 const progressPublish = new Throttle(() => publishState({ updateTray: false }), PROGRESS_PUBLISH_MS);
 
+// The name the installer gives the shortcuts and the sign-in entry: with it Windows shows the app's own name
+// and icon on notifications, and one button for both in the taskbar.
+if (isWindows && app.isPackaged) app.setAppUserModelId(WINDOWS_APP_ID);
+
 // Before the app is ready, as Electron requires: the deck's page gets a real, secure origin.
 protocol.registerSchemesAsPrivileged([DECK_SCHEME_PRIVILEGES]);
 const deck = new ComputerDeck({
   home,
   platform,
   outDir: __dirname,
-  icon: isMac ? undefined : path.join(resources, 'icon.png'),
+  icon: windowIcon,
   agentHost: host,
   agentWindowServesPairing: () => windowOnScreen() && showsPairing(viewState()),
   isQuitting: () => quitting,
   onShownOrHidden: () => syncDock(),
-  backgroundColor: () => windowLook().paper,
+  look: () => windowLook(),
   showAgentWindow: () => deckRouting.deckLeft(),
 });
 const deckRouting = new DeckRouting({
@@ -163,7 +170,7 @@ function checkAccessibility(): void {
   needsAccessibility = isMac && !systemPreferences.isTrustedAccessibilityClient(false);
 }
 
-function windowLook(): (typeof WINDOW_LOOK)[keyof typeof WINDOW_LOOK] {
+function windowLook(): WindowLook {
   return nativeTheme.shouldUseDarkColors ? WINDOW_LOOK.dark : WINDOW_LOOK.light;
 }
 
@@ -195,7 +202,7 @@ function createWindow(): BrowserWindow {
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 20, y: 20 } } : {}),
     // Linux keeps the frame of its window manager.
     ...(isWindows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlay() } : {}),
-    icon: isMac ? undefined : path.join(resources, 'icon.png'),
+    icon: windowIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -416,6 +423,21 @@ function openSettings(anchor: AnchorRect): void {
   Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
 }
 
+function openMenu(target: MenuTarget, at: MenuPoint): void {
+  if (!window || window.isDestroyed()) return;
+  const failed = (what: string) => (err: unknown) => console.error(`${what} failed: ${(err as Error).message}`);
+  const items = windowMenuItems(target, viewState(), {
+    sendFiles: (deviceId) => void sending.pickAndSend(deviceId).catch(failed('File transfer: pickAndSend')),
+    unpair: (deviceId) => void confirmUnpair(deviceId).catch(failed('Unpairing')),
+    pairAnother: showPairing,
+    openDeck: () => deckRouting.openFromAgentWindow(),
+    resetDeck: () => void confirmResetDeck().catch(failed('Resetting the deck')),
+    cancelTransfer: (rowId) => void sending.cancel(rowId).catch(failed('File transfer: cancel')),
+    showReceived: (rowId) => void sending.showReceived(rowId).catch(failed('File transfer: showReceived')),
+  });
+  if (items.length > 0) Menu.buildFromTemplate(items).popup({ window, x: Math.round(at.x), y: Math.round(at.y) });
+}
+
 function chooseCliPath(anchor: AnchorRect): void {
   if (!window || window.isDestroyed() || !cliPath) return;
   Menu.buildFromTemplate(cliPathMenu(cliPath)).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
@@ -433,6 +455,18 @@ function isAnchorRect(value: unknown): value is AnchorRect {
   if (typeof value !== 'object' || value === null) return false;
   const { left, bottom } = value as { left?: unknown; bottom?: unknown };
   return typeof left === 'number' && Number.isFinite(left) && typeof bottom === 'number' && Number.isFinite(bottom);
+}
+
+function isMenuPoint(value: unknown): value is MenuPoint {
+  if (typeof value !== 'object' || value === null) return false;
+  const { x, y } = value as { x?: unknown; y?: unknown };
+  return typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y);
+}
+
+function isMenuTarget(value: unknown): value is MenuTarget {
+  if (typeof value !== 'object' || value === null) return false;
+  const { deviceId, rowId } = value as { deviceId?: unknown; rowId?: unknown };
+  return [deviceId, rowId].every((id) => id === undefined || isNonEmptyId(id));
 }
 
 function registerIpc(): void {
@@ -495,6 +529,9 @@ function registerIpc(): void {
   });
   on(IPC.openSettings, (anchor) => {
     if (isAnchorRect(anchor)) openSettings(anchor);
+  });
+  on(IPC.openMenu, (target, at) => {
+    if (isMenuTarget(target) && isMenuPoint(at)) openMenu(target, at);
   });
   registerTransferIpc(ipcMain, {
     sending,
@@ -562,7 +599,7 @@ function chooseReceiverFromMenu(receivers: ReceiverView[], fileCount: number): P
 /** A finished transfer's notification; a received file's opens its folder when clicked. */
 function showTransferNotice(notice: TransferNotice): void {
   if (!Notification.isSupported()) return;
-  const shown = new Notification(notificationOptions(notice));
+  const shown = new Notification(notificationOptions(notice, process.platform, windowIcon));
   liveNotifications.add(shown);
   const release = () => {
     liveNotifications.delete(shown);
@@ -584,6 +621,11 @@ function showTransferNotice(notice: TransferNotice): void {
     release();
     console.error(`Could not show transfer notification: ${(err as Error).message}`);
   }
+}
+
+/** Windows: whether the taskbar is dark, which a person sets apart from the colours of windows. */
+function barIsDark(): boolean {
+  return nativeTheme.shouldUseDarkColorsForSystemIntegratedUI;
 }
 
 function setApplicationMenu(): void {
@@ -608,6 +650,7 @@ if (!app.requestSingleInstanceLock()) {
     void Promise.allSettled([host.stop(), deck.clearClipboardOnQuit()]).finally(() => app.exit(0));
   });
   nativeTheme.on('updated', () => {
+    tray?.lieOn(barIsDark());
     if (!window || window.isDestroyed()) return;
     window.setBackgroundColor(windowLook().paper);
     if (isWindows) window.setTitleBarOverlay(titleBarOverlay());
@@ -629,7 +672,7 @@ if (!app.requestSingleInstanceLock()) {
           console.error(`File transfer: pickAndSend failed: ${(err as Error).message}`);
         }),
       quit,
-    });
+    }, barIsDark());
     endGrantsOnLockAndSleep(powerMonitor, (reason) => host.endAllGrants(reason));
     // The same events that end grants end the deck's unlock.
     powerMonitor.on('lock-screen', () => deck.relockFromSystem());

@@ -222,6 +222,8 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const sidePad = bottomSheet ? 18 : IN_DECK ? (screen.compact ? 16 : 22) : 26;
   // Between a panel and the edge of the window, its frame included.
   const around = IN_DECK && screen.compact ? 14 : 24;
+  // In the window of the deck a panel also keeps clear of the row with the window buttons.
+  const above = IN_DECK ? Math.max(around, insets.top + 12) : around;
   const sides = bottomSheet ? { paddingLeft: sidePad + insets.left, paddingRight: sidePad + insets.right } : { paddingHorizontal: sidePad };
 
   if (!mounted || coveredBySecureSheet) return null;
@@ -261,7 +263,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           StyleSheet.absoluteFill,
-          bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: around },
+          bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: around, paddingTop: above },
           inWindow && keyboard.overlap > 0 ? { paddingBottom: keyboard.overlap + (bottomSheet ? 0 : around) } : null,
         ]}
         pointerEvents="box-none"
@@ -282,8 +284,8 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
               : {
                   width: '100%',
                   maxWidth,
-                  maxHeight: Math.min(screen.height * 0.88, room - 2 * around),
-                  height: tall ? Math.min(screen.height * 0.84, room - 2 * around, IN_DECK ? 860 : Infinity) : undefined,
+                  maxHeight: Math.min(screen.height * 0.88, room - around - above),
+                  height: tall ? Math.min(screen.height * 0.84, room - around - above, IN_DECK ? 860 : Infinity) : undefined,
                   paddingBottom: IN_DECK ? sidePad - 4 : 24,
                 },
             styles.quietFocus,

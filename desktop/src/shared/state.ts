@@ -110,6 +110,18 @@ export interface ReceiverView {
   connected: boolean;
 }
 
+/** What the right mouse button was pressed on: a device's row, a file's row, or neither. */
+export interface MenuTarget {
+  deviceId?: string;
+  rowId?: string;
+}
+
+/** Where it was pressed, in the window. */
+export interface MenuPoint {
+  x: number;
+  y: number;
+}
+
 export interface ReceiveDirView {
   /** "~/Downloads/AuthDeck". */
   short: string;
@@ -162,6 +174,8 @@ export interface DesktopApi {
   showReceivedFile(rowId: string): void;
   /** The settings menu by the status: Save received files to (a folder picker for agent.json's receiveDir). */
   openSettings(anchor: AnchorRect): void;
+  /** The right mouse button: the menu of what lies under it. */
+  openMenu(target: MenuTarget, at: MenuPoint): void;
 }
 
 export const IPC = {
@@ -185,6 +199,7 @@ export const IPC = {
   cancelTransfer: 'authdeck:cancel-transfer',
   showReceivedFile: 'authdeck:show-received-file',
   openSettings: 'authdeck:open-settings',
+  openMenu: 'authdeck:open-menu',
 } as const;
 
 /** The computer deck pairs as form 'computer', and nothing else does. */

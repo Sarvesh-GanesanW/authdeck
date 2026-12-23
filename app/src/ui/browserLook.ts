@@ -1,6 +1,8 @@
 /**
  * What a browser draws by itself, in the colours of the app: the ring around what the keyboard is on
- * (fields draw their own, ui/controls), marked text, and in the computer deck its scrollbars.
+ * (fields draw their own, ui/controls), marked text, and in the computer deck its scrollbars and the row
+ * its window is dragged by. The page also names its paper: AuthDeck Agent paints the frame of the deck's
+ * window in it.
  */
 import { useEffect } from 'react';
 
@@ -19,6 +21,7 @@ export function useBrowserLook(): void {
       `::selection{background:${cw.primary.fill};color:${cw.primary.ink}}`,
       ...(IN_DECK
         ? [
+            '[data-window-bar]{-webkit-app-region:drag;user-select:none}',
             '::-webkit-scrollbar{width:12px;height:12px}',
             '::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}',
             // The clear border leaves a slim bar in a wide place to catch it.
@@ -27,7 +30,13 @@ export function useBrowserLook(): void {
           ]
         : []),
     ].join('');
-    document.head.appendChild(style);
-    return () => style.remove();
+    const paper = document.createElement('meta');
+    paper.name = 'theme-color';
+    paper.content = cw.page;
+    document.head.append(style, paper);
+    return () => {
+      style.remove();
+      paper.remove();
+    };
   }, [cw]);
 }

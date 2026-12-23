@@ -116,6 +116,10 @@ class FakeBrowserWindow extends EventEmitter {
   setBackgroundColor(color: string): void {
     this.backgroundColors.push(color);
   }
+  overlays: unknown[] = [];
+  setTitleBarOverlay(overlay: unknown): void {
+    this.overlays.push(overlay);
+  }
   setContentProtection(): void {}
 }
 
@@ -136,6 +140,9 @@ class FakeNotification extends EventEmitter {
     this.shown++;
   }
 }
+
+/** A phone seen just now with an app that takes files. */
+const DEVICES_THAT_RECEIVE = [{ deviceId: 'pixel', deviceName: 'Pixel 8', form: 'phone', linkKey: 'k1', pairedAt: '2026-01-01T00:00:00.000Z', lastSeenAt: new Date().toISOString() }];
 
 interface MainHarnessOptions {
   platform?: Platform;
@@ -186,6 +193,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
   const ipcListeners = new Map<string, (event: unknown, ...args: unknown[]) => void>();
   const ipcHandlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
   const agentWindows: FakeBrowserWindow[] = [];
+  const deckWindows: { window: FakeBrowserWindow; opts: Record<string, unknown> }[] = [];
   const trayMenus: MenuItemConstructorOptions[][] = [];
   const popupCalls: { template: MenuItemConstructorOptions[]; opts: unknown }[] = [];
   const messageBoxCalls: { parent: unknown; options: unknown }[] = [];
@@ -209,6 +217,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
     constructor(opts?: { title?: string }) {
       super();
       if (opts?.title === 'AuthDeck Agent') agentWindows.push(this);
+      else deckWindows.push({ window: this, opts: { ...opts } });
     }
   }
 
@@ -466,6 +475,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
     appEvents,
     ipcListeners,
     windows: agentWindows,
+    deckWindows,
     mainWindow,
     fromMainFrame,
     trayMenus,
@@ -618,6 +628,87 @@ describe('main.ts unhandled rejections on void sending.* (Bug 2)', () => {
       assert.equal(unhandled, false);
       assert.ok(h.errors.some((line) => line.includes('chooseReceiveDir failed')));
       assert.ok(h.errors.some((line) => line.includes('pickAndSend failed')));
+    } finally {
+      h.restoreConsole();
+    }
+  });
+});
+
+describe('the right mouse button in the agent window', () => {
+  it('sends picked files to the device whose row was pressed', async () => {
+    const file = path.join(tempRoot, 'picked.txt');
+    fs.writeFileSync(file, 'made up');
+    const h = await bootMain({ platform: 'windows', openDialogPaths: [file], config: { devices: DEVICES_THAT_RECEIVE } });
+    try {
+      h.mainWindow().emit('ready-to-show');
+      h.ipcListeners.get(IPC.openMenu)!(h.fromMainFrame(), { deviceId: 'pixel' }, { x: 40.4, y: 80.6 });
+      const { template, opts } = h.popupCalls.at(-1)!;
+      assert.deepEqual([(opts as { x: number }).x, (opts as { y: number }).y], [40, 81]);
+      const send = template.find((item) => item.label === 'Send files to Pixel 8…')!;
+      assert.equal(send.enabled, true);
+      (send.click as () => void)();
+      await h.waitFor(() => h.agentCalls.offerToDevice.length === 1);
+      assert.equal(h.agentCalls.offerToDevice[0]!.deviceId, 'pixel');
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('asks before it unpairs', async () => {
+    const h = await bootMain({ messageBoxResponse: 1 });
+    try {
+      h.ipcListeners.get(IPC.openMenu)!(h.fromMainFrame(), { deviceId: 'pixel' }, { x: 1, y: 1 });
+      (h.popupCalls.at(-1)!.template.find((item) => item.label === 'Unpair Pixel 8…')!.click as () => void)();
+      await h.settle();
+      assert.equal(h.messageBoxCalls.length, 1);
+      assert.deepEqual(h.agentCalls.revokeDevice, []);
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('opens for the agent window alone, and for nothing that is no place in it', async () => {
+    const h = await bootMain();
+    try {
+      const listener = h.ipcListeners.get(IPC.openMenu)!;
+      const other = new FakeWebContents();
+      listener({ sender: other, senderFrame: other.mainFrame }, {}, { x: 1, y: 1 });
+      for (const [target, at] of [[null, { x: 1, y: 1 }], [{ deviceId: 7 }, { x: 1, y: 1 }], [{ rowId: '' }, { x: 1, y: 1 }], [{}, { x: Number.NaN, y: 1 }], [{}, null], [{}, {}]]) listener(h.fromMainFrame(), target, at);
+      assert.equal(h.popupCalls.length, 0);
+      listener(h.fromMainFrame(), {}, { x: 1, y: 1 });
+      assert.equal(h.popupCalls.length, 1);
+    } finally {
+      h.restoreConsole();
+    }
+  });
+});
+
+describe("the deck's window", () => {
+  it('opens without a frame of its own on Windows and follows the colours of the page', async () => {
+    const h = await bootMain({ platform: 'windows' });
+    try {
+      await h.waitFor(() => h.deckWindows.length === 1);
+      const { window, opts } = h.deckWindows[0]!;
+      assert.equal(opts.titleBarStyle, 'hidden');
+      assert.equal(opts.backgroundColor, '#F4F6F2');
+      window.webContents.emit('did-change-theme-color', {}, '#deebf0');
+      assert.deepEqual(window.backgroundColors, ['#DEEBF0']);
+      assert.deepEqual(window.overlays, [{ color: '#DEEBF0', symbolColor: '#132227', height: 36 }]);
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('has a menu for text in its fields and nowhere else', async () => {
+    const h = await bootMain();
+    try {
+      await h.waitFor(() => h.deckWindows.length === 1);
+      const contents = h.deckWindows[0]!.window.webContents;
+      const editFlags = { canCut: true, canCopy: true, canPaste: true, canSelectAll: true };
+      contents.emit('context-menu', {}, { isEditable: false, editFlags });
+      assert.equal(h.popupCalls.length, 0);
+      contents.emit('context-menu', {}, { isEditable: true, editFlags });
+      assert.deepEqual(h.popupCalls[0]!.template.map((item) => item.label ?? '-'), ['Cut', 'Copy', 'Paste', '-', 'Select All']);
     } finally {
       h.restoreConsole();
     }
@@ -918,6 +1009,7 @@ describe('renderer.ts dragover dropEffect when file transfer is off (Bug 9)', ()
         cancelTransfer: () => {},
         showReceivedFile: () => {},
         openSettings: () => {},
+        openMenu: () => {},
       },
     };
     const fakeDocument = {

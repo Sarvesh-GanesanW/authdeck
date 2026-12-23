@@ -1,12 +1,15 @@
-import { BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { BrowserWindow, Menu, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { COMPUTER_DECK_ORIGIN } from '../../../../agent/src/protocol.ts';
 import type { DeckPlatform } from '../../shared/deckBridge.ts';
 import { DECK_IPC, isDeckSender } from '../../shared/deckIpc.ts';
+import type { WindowLook } from '../../shared/windowLook.ts';
 import { attentionNotice } from './attention.ts';
 import { computerNameArgument } from './computerNameArgument.ts';
+import { deckFrame, paintDeckFrame } from './deckFrame.ts';
 import { deckSession } from './deckSession.ts';
 import { DeckError } from './errors.ts';
 import { DECK_INDEX_URL } from './scheme.ts';
+import { textMenuItems } from './textMenu.ts';
 import { WindowReadiness } from './windowLifecycle.ts';
 
 export interface DeckWindowDeps {
@@ -15,7 +18,8 @@ export interface DeckWindowDeps {
   exportRoot: string;
   agentPort: () => number;
   computerName: () => string;
-  backgroundColor: () => string;
+  /** The paper and ink the window opens with; the page then says which ones a person chose. */
+  look: () => WindowLook;
   icon?: string;
   /** Closing hides the window unless the app is quitting. */
   isQuitting: () => boolean;
@@ -116,14 +120,16 @@ export class DeckWindow {
 
   private create(): BrowserWindow {
     const deps = this.deps;
+    const look = deps.look();
     const created = new BrowserWindow({
       width: 1024,
       height: 720,
-      minWidth: 640,
+      minWidth: 360,
       minHeight: 480,
       show: false,
-      title: 'AuthDeck Deck',
-      backgroundColor: deps.backgroundColor(),
+      title: 'AuthDeck',
+      backgroundColor: look.paper,
+      ...deckFrame(deps.platform, look),
       icon: deps.icon,
       webPreferences: {
         preload: deps.preload,
@@ -156,6 +162,11 @@ export class DeckWindow {
       if (!isDeckUrl(event.url)) event.preventDefault();
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
+    contents.on('did-change-theme-color', (_event, paper) => paintDeckFrame(created, deps.platform, paper));
+    contents.on('context-menu', (_event, params) => {
+      const items = textMenuItems(params, deps.platform === 'macos');
+      if (items.length > 0 && !created.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: created });
+    });
     const visibility = () => {
       this.send(DECK_IPC.windowVisibility, this.isVisible());
       deps.onShownOrHidden();

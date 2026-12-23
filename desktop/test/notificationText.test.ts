@@ -15,6 +15,12 @@ describe('notification text', () => {
     for (const platform of ['darwin', 'win32'] as const) assert.equal(notificationText('<i>a & b</i>', platform), '<i>a & b</i>');
   });
 
+  it('takes the icon along only on Linux, where the desktop may not know the app', () => {
+    const notice = { title: 'AuthDeck', body: 'Pixel 8 sent photo.jpg' };
+    assert.deepEqual(notificationOptions(notice, 'linux', '/app/icon.png'), { ...notice, icon: '/app/icon.png' });
+    for (const platform of ['darwin', 'win32'] as const) assert.deepEqual(notificationOptions(notice, platform, '/app/icon.png'), notice);
+  });
+
   it('escapes both title and body', () => {
     assert.deepEqual(notificationOptions({ title: 'Got <a href="x">', body: 'from Ada & Co' }, 'linux'), { title: 'Got &lt;a href="x"&gt;', body: 'from Ada &amp; Co' });
   });

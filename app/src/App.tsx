@@ -38,6 +38,7 @@ import { GhostButton, LinkButton, PrimaryButton } from './ui/controls';
 import { KeyWords } from './ui/KeyWords';
 import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
+import { WindowBar } from './ui/WindowBar';
 import { PanelFace } from './ui/Panel';
 import { useColorway } from './ui/theme';
 
@@ -59,17 +60,19 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        {storageDamaged ? (
-          <DeckStorageDamaged bridge={deckBridge!} />
-        ) : screen === 'app' ? (
-          <RecoverFromCrash>
-            <Root />
-          </RecoverFromCrash>
-        ) : screen === 'recovery' ? (
-          <SavedStateRecovery />
-        ) : (
-          <Splash />
-        )}
+        <WindowBar>
+          {storageDamaged ? (
+            <DeckStorageDamaged bridge={deckBridge!} />
+          ) : screen === 'app' ? (
+            <RecoverFromCrash>
+              <Root />
+            </RecoverFromCrash>
+          ) : screen === 'recovery' ? (
+            <SavedStateRecovery />
+          ) : (
+            <Splash />
+          )}
+        </WindowBar>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

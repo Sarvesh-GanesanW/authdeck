@@ -44,8 +44,14 @@ function deviceLines(state: ViewState): string[] {
   return connected.map((device) => `${device.deviceName} connected`);
 }
 
-function trayImage(resources: string, isMac: boolean): Electron.NativeImage {
-  if (!isMac) return nativeImage.createFromPath(path.join(resources, 'tray.png'));
+/**
+ * The sign for the bar it lies on. A Mac colours the one-colour sign itself. On Windows there is a dark and
+ * a light one, for the two colours of the taskbar. On Linux nothing says what colour the panel has, so the
+ * sign brings its own ground.
+ */
+function trayImage(resources: string, platform: ViewState['platform'], barIsDark: boolean): Electron.NativeImage {
+  if (platform === 'linux') return nativeImage.createFromPath(path.join(resources, 'tray.png'));
+  if (platform === 'windows') return nativeImage.createFromPath(path.join(resources, barIsDark ? 'trayOnDark.png' : 'trayOnLight.png'));
   const image = nativeImage.createFromPath(path.join(resources, 'trayTemplate.png'));
   image.setTemplateImage(true);
   return image;
@@ -58,15 +64,23 @@ export class AgentTray {
   private lastMenuKey: string | null = null;
 
   constructor(
-    resources: string,
-    platform: ViewState['platform'],
+    private readonly resources: string,
+    private readonly platform: ViewState['platform'],
     private readonly actions: TrayActions,
+    private barIsDark = true,
   ) {
     this.isMac = platform === 'macos';
-    this.tray = new Tray(trayImage(resources, this.isMac));
+    this.tray = new Tray(trayImage(resources, platform, barIsDark));
     this.tray.setToolTip(this.lastTooltip);
     // On macOS a click opens the menu; on Windows a click opens the window and right-click the menu.
     if (!this.isMac) this.tray.on('click', () => this.actions.open());
+  }
+
+  /** Windows: takes the sign for a dark or a light taskbar. */
+  lieOn(barIsDark: boolean): void {
+    if (this.platform !== 'windows' || barIsDark === this.barIsDark) return;
+    this.barIsDark = barIsDark;
+    this.tray.setImage(trayImage(this.resources, this.platform, barIsDark));
   }
 
   /** A live grant shows in the tooltip and as status lines, with an item to end it. */

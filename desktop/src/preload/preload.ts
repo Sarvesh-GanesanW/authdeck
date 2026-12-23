@@ -28,6 +28,7 @@ const api: DesktopApi = {
   cancelTransfer: (rowId) => ipcRenderer.send(IPC.cancelTransfer, rowId),
   showReceivedFile: (rowId) => ipcRenderer.send(IPC.showReceivedFile, rowId),
   openSettings: (anchor) => ipcRenderer.send(IPC.openSettings, anchor),
+  openMenu: (target, at) => ipcRenderer.send(IPC.openMenu, target, at),
 };
 
 contextBridge.exposeInMainWorld('authdeck', api);

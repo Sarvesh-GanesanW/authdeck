@@ -452,6 +452,24 @@ async function behaviour(page, look, all) {
   await show(page, all['files, nobody to send to']);
   expect(await page.getByRole('button', { name: 'Send files…' }).isDisabled(), where, look, 'files can be sent to nobody');
 
+  // The right mouse button names what it was pressed on; AuthDeck Agent opens the menu (windowMenu.ts).
+  await show(page, all['files, every state']);
+  const menuOf = async (what, open) => {
+    await page.evaluate(() => (window.__calls.length = 0));
+    await open();
+    const [call, ...more] = await page.evaluate(() => window.__calls);
+    expect(call?.[0] === 'openMenu' && more.length === 0 && call[2]?.x > 0 && call[2]?.y > 0, where, look, `${what}: the right mouse button asked for ${JSON.stringify([call, ...more])}`);
+    return JSON.stringify(call?.[1]);
+  };
+  const rows = await page.evaluate(() => ({ devices: [...document.querySelectorAll('[data-device]')].map((e) => e.dataset.device), files: [...document.querySelectorAll('[data-file]')].map((e) => e.dataset.file) }));
+  const state = all['files, every state'];
+  expect(JSON.stringify(rows.devices) === JSON.stringify(state.devices.map((d) => d.deviceId)) && rows.files.length === state.transfers.length, where, look, `the rows are ${JSON.stringify(rows)}`);
+  for (const id of rows.devices) expect((await menuOf(id, () => page.locator(`[data-device="${id}"]`).click({ button: 'right' }))) === JSON.stringify({ deviceId: id }), where, look, `the row of ${id} opens another menu`);
+  for (const id of rows.files) expect((await menuOf(id, () => page.locator(`[data-file="${id}"]`).click({ button: 'right' }))) === JSON.stringify({ rowId: id }), where, look, `the row of ${id} opens another menu`);
+  expect((await menuOf('the header', () => page.locator('#status-text').click({ button: 'right' }))) === '{}', where, look, 'the header opens the menu of a row');
+  await page.locator(`[data-focus-key="unpair-${rows.devices[0]}"]`).focus();
+  expect((await menuOf('the keyboard', () => page.keyboard.press('Shift+F10'))) === JSON.stringify({ deviceId: rows.devices[0] }), where, look, 'the keyboard opens no menu of the row it is on');
+
   // The keyboard: a ring on what has the focus, and the focus stays when a new state arrives.
   await show(page, all['paired, activity']);
   await page.keyboard.press('Tab');

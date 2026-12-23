@@ -190,7 +190,7 @@ function deviceTitle(device: DeviceView): string {
 
 function deviceRow(device: DeviceView): HTMLLIElement {
   const deck = isComputerDeck(device);
-  return h('li', { class: 'device' }, [
+  return h('li', { class: 'device', attrs: { 'data-device': device.deviceId } }, [
     icon(deviceIcon(device), 20),
     h('div', { class: 'device-text' }, [
       h('span', { class: 'device-name', attrs: { title: deck ? `The deck on ${device.deviceName}` : device.deviceName } }, [deviceTitle(device)]),
@@ -297,7 +297,7 @@ function transferRow(row: TransferRowView, state: ViewState): HTMLLIElement {
     ...(row.state === 'moving' ? [progressBar(row)] : []),
     h('span', { class: 'what-detail', attrs: { title: detail.title } }, [detail.text]),
   ];
-  return h('li', { class: 'row' }, [h('span', { class: 'time' }, [clockTime(row.at)]), h('span', { class: 'what' }, what), transferResult(row, state)]);
+  return h('li', { class: 'row', attrs: { 'data-file': row.rowId } }, [h('span', { class: 'time' }, [clockTime(row.at)]), h('span', { class: 'what' }, what), transferResult(row, state)]);
 }
 
 /** "9:12 left", kept current by the countdown tick without redrawing the view. */
@@ -553,6 +553,14 @@ document.getElementById('settings')!.addEventListener('click', (event) => {
   api.openSettings({ left: rect.left, bottom: rect.bottom + 4 });
 });
 watchDrops();
+// The keyboard's menu key comes here too, with the place of what has the focus.
+document.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  const on = event.target as Element;
+  const deviceId = on.closest<HTMLElement>('[data-device]')?.dataset.device;
+  const rowId = on.closest<HTMLElement>('[data-file]')?.dataset.file;
+  api.openMenu({ ...(deviceId ? { deviceId } : {}), ...(rowId ? { rowId } : {}) }, { x: event.clientX, y: event.clientY });
+});
 setInterval(() => {
   const clock = document.getElementById('pairing-clock');
   if (clock && latest?.agent.state === 'running') clock.textContent = pairingClock(latest.agent.pairing?.closesAt ?? null);

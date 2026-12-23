@@ -7,7 +7,8 @@ import { runProcess } from '../../../agent/src/proc';
 import type { Platform } from '../../../agent/src/protocol';
 import { HIDDEN_FLAG } from './launchArguments';
 
-const WINDOWS_RUN_NAME = 'dev.authdeck.agent';
+/** `appId` in package.json: the shortcuts of the installer carry it, and the sign-in entry is saved under it. */
+export const WINDOWS_APP_ID = 'dev.authdeck.agent';
 const LINUX_AUTOSTART_NAME = 'authdeck-agent-app.desktop';
 
 /**
@@ -91,7 +92,7 @@ export function setStartAtSignIn(platform: Platform, enabled: boolean): void {
       app.setLoginItemSettings({ openAtLogin: enabled });
       return;
     case 'windows':
-      app.setLoginItemSettings({ openAtLogin: enabled, args: [HIDDEN_FLAG], name: WINDOWS_RUN_NAME });
+      app.setLoginItemSettings({ openAtLogin: enabled, args: [HIDDEN_FLAG], name: WINDOWS_APP_ID });
       return;
     case 'linux': {
       const file = linuxAutostartFile(LINUX_AUTOSTART_NAME);

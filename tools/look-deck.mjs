@@ -35,6 +35,21 @@ export function fakeDeck() {
     visible: new Set(),
   };
   window.lookDeck = deck;
+
+  // The window buttons of the system, as the browser tells a page about them (desktop/src/main/deck/deckFrame.ts).
+  if (deck.platform !== 'linux') {
+    const buttons = new EventTarget();
+    deck.fullScreen = false;
+    const taken = deck.platform === 'macos' ? { left: 76, right: 0 } : { left: 0, right: 138 };
+    Object.assign(buttons, { getTitlebarAreaRect: () => (deck.fullScreen ? new DOMRect() : new DOMRect(taken.left, 0, innerWidth - taken.left - taken.right, 36)) });
+    Object.defineProperty(buttons, 'visible', { get: () => !deck.fullScreen });
+    Object.defineProperty(navigator, 'windowControlsOverlay', { value: buttons });
+    addEventListener('resize', () => buttons.dispatchEvent(new Event('geometrychange')));
+    deck.setFullScreen = (on) => {
+      deck.fullScreen = on;
+      buttons.dispatchEvent(new Event('geometrychange'));
+    };
+  }
   let wrong = 0;
 
   const fail = (code, message = 'Made up for the look.') => {
