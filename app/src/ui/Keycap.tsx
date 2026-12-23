@@ -1,10 +1,11 @@
 /**
- * A key: a flat plate of paper with a line of ink around it, standing on a hard edge of ink on its
- * lower left. Icon and label lie on the plate, and big keys have a line of small text along the bottom.
+ * A key: a flat plate with a thin line around it. Icon and label lie on the plate, and big keys have
+ * a line of small text along the bottom.
  *
- * Motion: a press moves the plate down onto its edge and it springs back; a running command walks a
- * thin blue line around the key; a finished one leaves a small dot, green or red, and a failed one
- * shakes once. Offline the plates lie flat on the tray, and `wave` staggers them standing up again.
+ * Motion: a press shades the plate and moves it one point down; a running command walks a thin line
+ * around the key; a finished one leaves a small dot, green or red, and a failed one shakes once.
+ * Offline the plates go pale, and `wave` staggers them coming back. A key being dragged lifts inside
+ * the double frame of a printed map.
  */
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -34,7 +35,7 @@ import { fonts } from '../theme/type';
 import { appIconSize, KeyIconView } from './Icon';
 import { layoutKeyFace } from './keyLabel';
 import { bottomPad, keyMetrics, type KeyMetrics } from './keySize';
-import { Dot, Outline, Plate } from './paper';
+import { Dot, Frame, MENU_FRAME, Outline, Plate, RADIUS } from './paper';
 import { Text } from './Text';
 import { useColorway } from './theme';
 
@@ -49,6 +50,8 @@ export interface KeycapProps {
   tone: CapTone;
   label: string;
   sublegend?: string;
+  /** The sublegend is a shortcut or a command, set as code. */
+  sublegendCode?: boolean;
   icon: KeyIcon;
   /** Drawn large in the middle of the plate instead of icon and label (keypad digits). */
   centerLegend?: ReactNode;
@@ -62,9 +65,9 @@ export interface KeycapProps {
   state?: KeyRunState | null;
   /** Increment to shake the key once. */
   failTick?: number;
-  /** The computer is offline: the plate lies flat and its colours step back. */
+  /** The computer is offline: the plate's colours step back. */
   dimmed?: boolean;
-  /** Delay before standing up again when the computer returns, for a wave across the deck. */
+  /** Delay before the colours return when the computer does, for a wave across the deck. */
   wave?: number;
   selected?: boolean;
   /** Picked up while being dragged. */
@@ -79,8 +82,6 @@ export interface KeycapProps {
 
 /** Least space kept between the icon and the label. */
 const LABEL_GAP = 4;
-/** A dragged key stands this much higher. */
-const LIFT = 4;
 
 /** The room on the plate, inside its padding, that the icon and the label share. */
 function faceRoom(m: KeyMetrics, icon: KeyIcon, fontScale: number) {
@@ -97,6 +98,7 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
     tone,
     label,
     sublegend,
+    sublegendCode,
     icon,
     centerLegend,
     face,
@@ -123,7 +125,6 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
     [label, m.w, m.capH, icon.kind, fontScale],
   );
   const fitted = faceLayout.label;
-  const { edge } = m;
 
   const press = useSharedValue(0);
   const flat = useSharedValue(dimmed ? 1 : 0);
@@ -211,17 +212,10 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
     firstRun.current = false;
   }, []);
 
-  const keyStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: shake.value + drag.value * LIFT }, { translateY: -drag.value * LIFT }],
-  }));
-  const plateStyle = useAnimatedStyle(() => {
-    const down = Math.max(press.value, flat.value, nudge.value * 0.6);
-    return { transform: [{ translateX: -down * edge }, { translateY: down * edge }] };
-  });
-  // The edge grows with the height a dragged key stands at.
-  const edgeStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -drag.value * LIFT }, { translateY: drag.value * LIFT }],
-  }));
+  const keyStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.value }] }));
+  const plateStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(press.value, nudge.value * 0.6) }] }));
+  const shade = useAnimatedStyle(() => ({ opacity: press.value * 0.09 }));
+  const lift = useAnimatedStyle(() => ({ opacity: drag.value }));
 
   const interactive = !!onPress || !!onLongPress;
   const tap = useTapGesture({
@@ -277,10 +271,15 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
       // The browser reads only this name of it.
       aria-busy={state === 'run'}
     >
-      <Animated.View pointerEvents="none" style={[styles.edge, { width: m.w, height: m.faceH, top: edge, backgroundColor: tone.line }, edgeStyle]} />
+      {lifted ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, lift]}>
+          <Frame strip={MENU_FRAME} />
+        </Animated.View>
+      ) : null}
 
-      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: edge, top: 0, width: m.w, height: m.faceH }, plateStyle]}>
+      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, width: m.w, height: m.faceH }, plateStyle]}>
         <Plate fill={tone.fill} line={tone.line} />
+        {interactive ? <Animated.View style={[StyleSheet.absoluteFill, styles.shade, { backgroundColor: cw.text }, shade]} /> : null}
         {offLayer.shown ? (
           <FadeLayer opacity={flat}>
             <Plate fill={offFill(cw.soft)} line={cw.lineQuiet} />
@@ -313,7 +312,7 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
                     numberOfLines={1}
                     ellipsizeMode="clip"
                     style={{
-                      fontFamily: fonts.mono.medium,
+                      fontFamily: fonts.sans.medium,
                       fontSize: fitted.fontSize,
                       lineHeight: fitted.lineHeight,
                       letterSpacing: fitted.fontSize * LABEL_TRACKING,
@@ -332,7 +331,14 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
         {m.foot ? (
           <View style={[styles.abs, styles.foot, { left: m.pad, right: m.pad, height: m.footH, bottom: Math.round(m.pad * 0.35) }]}>
             {foot ?? (
-              <Text variant="caption" family="mono" numberOfLines={1} ellipsizeMode="tail" style={{ fontSize: 12, lineHeight: 16 }} color={sub}>
+              <Text
+                variant="caption"
+                family={sublegendCode ? 'mono' : 'sans'}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={{ fontSize: 12, lineHeight: 16 }}
+                color={sub}
+              >
                 {sublegend}
               </Text>
             )}
@@ -362,7 +368,7 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
 });
 
 /** The label is measured at the font's full width and drawn slightly tighter, so it always fits. */
-const LABEL_TRACKING = -0.02;
+const LABEL_TRACKING = -0.006;
 
 /** An offline key keeps a breath of its own colour under the paper laid over it. */
 export function offFill(soft: string): string {
@@ -406,7 +412,7 @@ const RUN_SHARE = 0.24;
 /** Once around takes this long, whatever the key's size. */
 const RUN_MS = 1700;
 
-/** A thin blue line walking around the key while its command runs; all the way round when motion is reduced. */
+/** A thin line walking around the key while its command runs; all the way round when motion is reduced. */
 function RunLine({ w, h, color, still }: { w: number; h: number; color: string; still: boolean }) {
   const way = 2 * (w + h - 2 * RUN_LINE);
   const offset = useSharedValue(0);
@@ -433,7 +439,7 @@ function RunLine({ w, h, color, still }: { w: number; h: number; color: string; 
 
 const styles = StyleSheet.create({
   abs: { position: 'absolute' },
-  edge: { position: 'absolute', left: 0, borderRadius: 2 },
+  shade: { borderRadius: RADIUS },
   center: { alignItems: 'center', justifyContent: 'center' },
   apart: { justifyContent: 'space-between' },
   foot: { justifyContent: 'center' },

@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { sublegend, summary } from '../../lib/describe';
+import { sublegend, sublegendIsCode, summary } from '../../lib/describe';
 import { haptics } from '../../lib/haptics';
 import type { Platform } from '../../protocol';
 import { useLive } from '../../state/live';
@@ -173,6 +173,7 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
             tone={tone}
             label={label}
             sublegend={sub || undefined}
+            sublegendCode={sublegendIsCode(data.action)}
             icon={data.icon}
             face={otp?.face}
             foot={otp?.foot}

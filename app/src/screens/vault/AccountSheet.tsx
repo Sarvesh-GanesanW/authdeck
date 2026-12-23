@@ -87,7 +87,7 @@ function LiveCode({ account }: { account: AccountView }) {
       >
         {code ? spacedCode(code.code) : '– – –'}
       </Text>
-      {code && code.period > 0 ? <CountdownBar fraction={code.secondsLeft / code.period} color={runningOut ? cw.warn : cw.blue} /> : null}
+      {code && code.period > 0 ? <CountdownBar fraction={code.secondsLeft / code.period} color={runningOut ? cw.warn : cw.ring} /> : null}
       <Text variant="caption" tone="dim" accessibilityLiveRegion="polite">
         {countdown}
       </Text>

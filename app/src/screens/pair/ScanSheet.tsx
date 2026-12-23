@@ -13,7 +13,7 @@ import { useColorway, useScreen } from '../../ui/theme';
 import { LINE, Outline, Plate } from '../../ui/paper';
 
 
-/** How long a "not a AuthDeck code" message stays before the same code may trigger it again. */
+/** How long a "not an AuthDeck code" message stays before the same code may trigger it again. */
 const WRONG_CODE_COOLDOWN_MS = 2500;
 
 export function ScanSheet({
@@ -131,7 +131,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
         {wrongCode === 'older'
           ? 'That QR code is from an older AuthDeck agent. Update the agent on the computer, then scan its new code.'
           : wrongCode === 'other'
-            ? "That QR code isn't a AuthDeck pairing code. Scan the one the agent prints when it starts."
+            ? "That QR code isn't an AuthDeck pairing code. Scan the one the agent prints when it starts."
             : 'AuthDeck shows the computer the code names before anything is paired.'}
       </Text>
     </View>

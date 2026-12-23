@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { MIN_LABEL_SCALE, fitLabel, layoutKeyFace, lineHeightFor } from '../src/ui/keyLabel';
+import { MIN_LABEL_SCALE, fitLabel, layoutKeyFace, lineHeightFor, textWidth } from '../src/ui/keyLabel';
 
-/** A 11-px label in Geist Mono is 6.6 px a character: 30 px holds 4 characters, 40 px holds 6. */
+/** At 11 px, Geist Medium sets "Step" 23 px wide and "Step over" 51 px. */
 const room = (width: number, lines = 2, fontSize = 11) => ({ width, height: lines * lineHeightFor(fontSize), fontSize, maxLines: 2 });
 
 function noWordSplit(label: string, lines: string[]) {
@@ -27,7 +27,7 @@ describe('fitting a key label', () => {
   });
 
   it('shrinks before it would break a word', () => {
-    // "Command" is 7 characters: 46.2 px at 11, 42 px at 10, 37.8 px at 9.
+    // "Command" is 51.2 px wide at 11, 46.6 px at 10 and 41.9 px at 9.
     const f = fitLabel('Command palette', room(44, 2, 11));
     noWordSplit('Command palette', f.lines);
     assert.ok(f.fontSize < 11 && f.fontSize >= Math.round(11 * MIN_LABEL_SCALE));
@@ -38,7 +38,7 @@ describe('fitting a key label', () => {
     assert.equal(f.fontSize, Math.round(11 * MIN_LABEL_SCALE));
     noWordSplit('Rename symbol', f.lines);
     assert.ok(f.lines.some((l) => l.endsWith('…')));
-    for (const line of f.lines) assert.ok(line.length * f.fontSize * 0.6 <= 28.5, `"${line}" is wider than the key`);
+    for (const line of f.lines) assert.ok(textWidth(line, f.fontSize) <= 28.5, `"${line}" is wider than the key`);
   });
 
   it('uses one line when only one fits, ending it in an ellipsis', () => {
@@ -93,8 +93,8 @@ describe('a larger system font', () => {
     const room = { width: 47, height: 60, iconHeight: 0, gap: 4, fontSize: 11 };
     assert.deepEqual(layoutKeyFace('Command palette', room).label?.lines, ['Command', 'palette']);
     const scaled = layoutKeyFace('Command palette', { ...room, fontScale: 1.3 }).label!;
-    // At 1.3x every line, drawn, must still fit 47 px: characters x size x 0.6 x scale.
-    for (const line of scaled.lines) assert.ok(line.length * scaled.fontSize * 0.6 * 1.3 <= 47.5, line);
+    // At 1.3x every line, drawn, must still fit 47 px.
+    for (const line of scaled.lines) assert.ok(textWidth(line, scaled.fontSize) * 1.3 <= 47.5, line);
   });
 
   it('drops the icon sooner, since the label needs more room under it', () => {

@@ -11,7 +11,6 @@ import { Outline, Plate } from '../../ui/paper';
 
 /** Keys stay key-shaped however wide the swatch is. */
 const MINI_KEY = { maxWidth: 26, maxHeight: 26 };
-const MINI_EDGE = 2;
 const SWATCH_HEIGHT = 76;
 /** The outline of the chosen one lies this far outside the preview. */
 const RING_GAP = 4;
@@ -85,7 +84,7 @@ function MiniPlate({ colorway }: { colorway: Colorway }) {
       <Plate fill={colorway.page} line={colorway.pen} />
       {CAP_COLORS.map((cap) => (
         <View key={cap} style={{ flex: 1, height: '100%', ...MINI_KEY }}>
-          <Plate fill={colorway.caps[cap].fill} line={colorway.caps[cap].line} edge={MINI_EDGE} />
+          <Plate fill={colorway.caps[cap].fill} line={colorway.caps[cap].line} />
         </View>
       ))}
     </View>

@@ -25,7 +25,7 @@ They talk to each other over your own network. There's no account and no server 
 
 You start with four pages (Code, Git, Run and Apps) set up for VS Code on your platform. Tap Edit to move keys around, change what they do or add your own. Long-press a key for its menu. AuthDeck can also switch pages on its own when you change apps on your computer.
 
-Keys click when you press them (you can turn that off), a small dot on each key shows how its last run went, and a running command walks a thin blue line around its key. There are three colour schemes: Paper, Ink and Tide.
+Keys click when you press them (you can turn that off), a small dot on each key shows how its last run went, and a running command walks a thin line around its key. There are three colour schemes: Paper, Ink and Tide.
 
 ## Env sets
 

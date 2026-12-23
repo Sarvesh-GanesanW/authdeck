@@ -12,7 +12,7 @@ import { fonts } from '../../theme/type';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
 import { whole } from '../../ui/keySize';
-import { HardEdge, Plate } from '../../ui/paper';
+import { Plate } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { PIN_LENGTH } from './pairing';
@@ -153,8 +153,7 @@ function PinSlot({ digit, next, paired, sizes }: { digit: string | null; next: b
 
   return (
     <View style={{ width: whole(sizes.slotWidth), height: whole(sizes.slotHeight), alignItems: 'center', justifyContent: 'center' }}>
-      {next ? <HardEdge size={3} color={cw.blue} /> : null}
-      <Plate fill={paired ? cw.okTint : cw.card} line={paired ? cw.ok : next ? cw.blue : filled ? cw.lineStrong : cw.lineQuiet} />
+      <Plate fill={paired ? cw.okTint : cw.card} line={paired ? cw.ok : next ? cw.ring : filled ? cw.lineStrong : cw.lineQuiet} width={next ? 2 : 1} />
       {filled ? (
         <Animated.View style={popStyle}>
           <Text style={{ fontFamily: fonts.mono.regular, fontSize: sizes.slotHeight * 0.38, lineHeight: sizes.slotHeight * 0.5 }}>{digit}</Text>

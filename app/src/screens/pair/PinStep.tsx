@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptics } from '../../lib/haptics';
 import { GhostButton, IconButton } from '../../ui/controls';
 import { PanelFace } from '../../ui/Panel';
-import { SHEET_EDGE } from '../../ui/paper';
+import { LINE, PANEL_FRAME } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { computerDetail, OsTile } from './ComputerTile';
@@ -21,8 +21,8 @@ import type { PairFlow } from './usePairFlow';
 
 const TABLET_PIN: PinSizes = { slotWidth: 60, slotHeight: 68, keyWidth: 88, keyHeight: 72, gap: 12 };
 const PHONE_GUTTER = 22;
-/** Room for the sheet behind the card, so a scrolling list doesn't clip it. */
-const PANEL_ROOM = SHEET_EDGE + 1;
+/** Room for the card's frame, so a scrolling list doesn't clip it. */
+const PANEL_ROOM = PANEL_FRAME + LINE;
 /** Room the phone step needs above the keypad (header, title, slots, message). */
 const PHONE_CHROME_HEIGHT = 340;
 
@@ -105,7 +105,7 @@ export function InlinePinCard({ flow, target, onCancel }: { flow: PairFlow; targ
   return (
     <Animated.View
       entering={FadeInDown.duration(200)}
-      style={{ padding: 20, marginLeft: PANEL_ROOM, marginBottom: PANEL_ROOM, gap: 20 }}
+      style={{ padding: 20, margin: PANEL_ROOM, gap: 20 }}
     >
       <PanelFace />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>

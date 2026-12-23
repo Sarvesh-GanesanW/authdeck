@@ -25,7 +25,7 @@ import { useColorway } from '../../ui/theme';
 import { useKeyCode } from './otpClock';
 import { CODE_TRACKING, codeLineHeight, otpLayout } from './otpLayout';
 
-/** The ring and the code turn amber this many seconds before the code changes. */
+/** The ring and the code turn copper this many seconds before the code changes. */
 export const WARN_SECONDS = 5;
 
 export interface OtpFaceProps {
@@ -65,7 +65,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
       <Text
         numberOfLines={2}
         adjustsFontSizeToFit
-        style={{ fontFamily: fonts.mono.medium, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, textAlign: center ? 'center' : 'left' }}
+        style={{ fontFamily: fonts.sans.medium, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, textAlign: center ? 'center' : 'left' }}
       >
         {accountId ? 'Not in the vault' : 'Pick an account'}
       </Text>
@@ -81,7 +81,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
     ) : (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap }}>
         <Glyph name="lock" size={s.icon} color={tone.ink} />
-        <Text numberOfLines={1} style={{ fontFamily: fonts.mono.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}>
+        <Text numberOfLines={1} style={{ fontFamily: fonts.sans.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}>
           {vault.status === 'none' ? 'No vault' : 'Locked'}
         </Text>
       </View>
@@ -98,7 +98,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
               key={i}
               numberOfLines={1}
               ellipsizeMode="clip"
-              style={{ fontFamily: fonts.mono.medium, fontSize: s.title!.fontSize, lineHeight: s.title!.lineHeight, color: tone.ink, textAlign: 'center' }}
+              style={{ fontFamily: fonts.sans.medium, fontSize: s.title!.fontSize, lineHeight: s.title!.lineHeight, color: tone.ink, textAlign: 'center' }}
             >
               {line}
             </Text>
@@ -110,7 +110,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
             <KeyIconView icon={icon} size={s.icon} color={tone.ink} />
             <Text
               numberOfLines={1}
-              style={{ flexShrink: 1, fontFamily: fonts.mono.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}
+              style={{ flexShrink: 1, fontFamily: fonts.sans.medium, fontSize: s.issuer, lineHeight: Math.round(s.issuer * 1.3), color: tone.ink }}
             >
               {title}
             </Text>
@@ -119,7 +119,7 @@ export const OtpFace = memo(function OtpFace({ accountId, fallbackTitle, icon, t
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={{ fontFamily: fonts.mono.regular, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, marginTop: 2 }}
+              style={{ fontFamily: fonts.sans.regular, fontSize: s.label, lineHeight: Math.round(s.label * 1.35), color: tone.sub, marginTop: 2 }}
             >
               {subtitle}
             </Text>
@@ -229,7 +229,8 @@ export const Countdown = memo(function Countdown({
       <TimeRing left={left} size={small ? 11 : 16} color={warn ? cw.warn : cw.link} track={`${tone.ink}2E`} />
       <Text
         style={{
-          fontFamily: fonts.mono.regular,
+          fontFamily: fonts.sans.regular,
+          fontVariant: ['tabular-nums'],
           fontSize: small ? 10 : 12,
           lineHeight: small ? 12 : 16,
           color: warn ? cw.warn : tone.sub,

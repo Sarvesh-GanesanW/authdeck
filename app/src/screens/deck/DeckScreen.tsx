@@ -23,7 +23,7 @@ import { springs } from '../../theme/motion';
 import { ContextMenu, type MenuItem, type Rect } from '../../ui/ContextMenu';
 import { PrimaryButton } from '../../ui/controls';
 import { Keycap } from '../../ui/Keycap';
-import { DeckArt, Pictured, Sign } from '../../ui/art';
+import { Art, Pictured, Sign } from '../../ui/art';
 import { Panel } from '../../ui/Panel';
 import { DottedPaper, LINE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
@@ -705,7 +705,7 @@ function SettingUp({ name }: { name: string }) {
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, paddingTop: insets.top + 24 }}>
       <DottedPaper />
-      <Pictured gap={24} art={height < TIGHT_PLATE ? null : <DeckArt state="waiting" />}>
+      <Pictured gap={24} art={height < TIGHT_PLATE ? null : <Art name="wait" />}>
         <Text variant="heading" center>
           {waiting ? `Waiting for ${name}` : 'Setting up your deck'}
         </Text>

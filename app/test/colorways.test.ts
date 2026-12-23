@@ -64,10 +64,10 @@ describe('colour schemes', () => {
           ['warn on its tint', cw.warn, cw.warnTint],
           ['danger on its tint', cw.danger, cw.dangerTint],
           ['ok on its tint', cw.ok, cw.okTint],
-          ['text on the amber tint', cw.text, cw.warnTint],
+          ['text on the copper tint', cw.text, cw.warnTint],
           ['text on the red tint', cw.text, cw.dangerTint],
           ['text on the green tint', cw.text, cw.okTint],
-          ['dim text on the amber tint', cw.textDim, cw.warnTint],
+          ['dim text on the copper tint', cw.textDim, cw.warnTint],
           ['dim text on the red tint', cw.textDim, cw.dangerTint],
           ['main button', cw.primary.ink, cw.primary.fill],
           ['button', cw.control.ink, cw.control.fill],
@@ -87,7 +87,7 @@ describe('colour schemes', () => {
           const tone = cw.caps[cap];
           readable(cw, `label on ${tone.name}`, tone.ink, tone.fill, 4.5);
           readable(cw, `second line on ${tone.name}`, tone.sub, tone.fill, 4.5);
-          for (const [what, ink] of Object.entries({ 'running line': cw.link, 'green dot': cw.ok, 'red dot': cw.danger, 'amber time': cw.warn })) {
+          for (const [what, ink] of Object.entries({ 'running line': cw.link, 'green dot': cw.ok, 'red dot': cw.danger, 'copper time': cw.warn })) {
             readable(cw, `${what} on ${tone.name}`, ink, tone.fill, 3);
           }
           // An offline key has pale paper laid over it, 65 in 100 (offFill in ui/Keycap).
@@ -100,8 +100,8 @@ describe('colour schemes', () => {
       it('has lines that show where a control is, and the ring of the keyboard', () => {
         readable(cw, 'line of a control', cw.lineStrong, cw.card, 3);
         readable(cw, 'line of a control on the page', cw.lineStrong, cw.page, 3);
-        readable(cw, 'ring', cw.blue, cw.page, 3);
-        readable(cw, 'ring on a sheet', cw.blue, cw.card, 3);
+        readable(cw, 'ring', cw.ring, cw.page, 3);
+        readable(cw, 'ring on a sheet', cw.ring, cw.card, 3);
       });
     });
   }

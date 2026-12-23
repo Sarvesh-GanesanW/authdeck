@@ -7,7 +7,6 @@ import { View } from 'react-native';
 
 import { Press, PressPlate, TOUCH } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
-import { EDGE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 
@@ -84,7 +83,6 @@ export function HeaderPlateButton({ label, onPress, filled }: { label: string; o
   return (
     <PressPlate
       tone={tone}
-      edge={filled ? EDGE : 0}
       onPress={onPress}
       accessibilityLabel={label}
       style={{ height: TOUCH, flexShrink: 0 }}

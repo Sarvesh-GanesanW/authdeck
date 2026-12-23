@@ -1,12 +1,12 @@
 /**
- * Large surfaces: sheets and panels, and the quiet areas inside them. A panel lies on the page with a
- * second sheet looking out behind it; a sheet at the bottom of the screen only has its line on top.
+ * Large surfaces: sheets and panels, and the quiet areas inside them. A panel lies on the page inside
+ * a double frame; a sheet at the bottom of the screen has that frame's two lines along its top.
  */
 import type { ReactNode } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
 
 import { useColorway } from './theme';
-import { HardEdge, LINE, Plate, SHEET_EDGE } from './paper';
+import { Frame, LINE, PANEL_FRAME, Plate, RADIUS } from './paper';
 
 /**
  * Draws a panel behind its siblings, filling the parent.
@@ -19,14 +19,16 @@ export function PanelFace({ attached }: { attached?: boolean }) {
       <View
         pointerEvents="none"
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: cw.card, borderTopWidth: LINE, borderTopColor: cw.pen }}
-      />
+      >
+        <View style={{ height: LINE, marginTop: PANEL_FRAME, backgroundColor: cw.pen }} />
+      </View>
     );
   }
   return (
-    <>
-      <HardEdge size={SHEET_EDGE} color={cw.card} line={cw.pen} />
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: RADIUS }}>
+      <Frame />
       <Plate fill={cw.card} line={cw.pen} />
-    </>
+    </View>
   );
 }
 

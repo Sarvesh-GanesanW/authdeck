@@ -6,7 +6,7 @@
  * keeps one line and the code shrinks to CODE_FLOOR, splitting in two halves only there. The
  * code is never cut.
  */
-import { type FittedLabel, MIN_LABEL_SCALE, fitLabel, layoutKeyFace, lineHeightFor } from '../../ui/keyLabel';
+import { type FittedLabel, MIN_LABEL_SCALE, fitLabel, layoutKeyFace, lineHeightFor, textWidth } from '../../ui/keyLabel';
 import { bottomPad, type KeyMetrics } from '../../ui/keySize';
 
 /** Geist Mono's advance width, as a share of the font size. */
@@ -115,8 +115,8 @@ export function otpLayout(m: OtpKeyMetrics, title: string, digits: number, group
   const nameH = faceH - codeH - barH - m.unit;
   const withIcon = layoutKeyFace(title, { width: inner, height: nameH, iconHeight: icon, gap: ICON_GAP, fontSize: issuer, fontScale: scale });
   const besideIcon = inner - (m.dot + 2 * m.unit) - icon - ICON_GAP;
-  const nameChars = Math.min(MIN_TITLE_CHARS, Math.max(1, title.trim().length));
-  const showIcon = withIcon.showIcon && besideIcon >= nameChars * issuer * MONO_ADVANCE * scale;
+  const nameStart = title.trim().slice(0, MIN_TITLE_CHARS) || 'M';
+  const showIcon = withIcon.showIcon && besideIcon >= textWidth(nameStart, issuer) * scale;
   const base = { showIcon, code, grouped: pick.grouped, split: pick.split, bleed: pick.bleed, issuer, label, icon };
   if (showIcon) return { ...base, title: null, countdown: !m.foot, nameTop: 0, nameInset: 0 };
 
@@ -125,13 +125,13 @@ export function otpLayout(m: OtpKeyMetrics, title: string, digits: number, group
   // height, else narrower; the ring with its seconds takes what room is left.
   const bottom = open ? codeH : icon;
   const room = faceH - bottom - m.unit;
-  const fitName = (inset: number) =>
-    fitLabel(title || ' ', {
-      width: (inner - 2 * inset) / scale,
-      height: Math.max(room, nameLine) / scale,
-      fontSize: m.label,
-      maxLines: room >= 2 * nameLine ? 2 : 1,
-    });
+  const fitName = (inset: number) => {
+    const fit = (maxLines: number) =>
+      fitLabel(title || ' ', { width: (inner - 2 * inset) / scale, height: Math.max(room, nameLine) / scale, fontSize: m.label, maxLines });
+    const two = room >= 2 * nameLine ? fit(2) : null;
+    // Two lines only where the first can be read whole: "A… / W…" says less than one line.
+    return two && !(two.lines.length > 1 && two.lines[0]!.endsWith('…')) ? two : fit(1);
+  };
   const clear = m.dot + m.unit;
   let name = fitName(0);
   let nameTop = 0;

@@ -13,7 +13,7 @@ export const ROW_PAD = 14;
 export function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
   return (
     <View style={{ gap: 9 }}>
-      <Text variant="label" family="mono" tone="dim" accessibilityRole="header">
+      <Text variant="label" weight="medium" tone="dim" accessibilityRole="header">
         {title}
       </Text>
       {children}

@@ -264,7 +264,7 @@ function Variables({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
               title={variable.name}
               mono
               lines={[
-                shown ? { text: shown.value, selectable: true, numberOfLines: 4 } : { text: MASKED_VALUE },
+                shown ? { text: shown.value, selectable: true, numberOfLines: 4, code: true } : { text: MASKED_VALUE },
                 { text: variableMeta(variable, now, shown ? reveal.secondsLeft : null) },
                 ...(variable.loadsCode ? [{ text: LOADS_CODE_LINE, color: warn }] : []),
               ]}
@@ -401,7 +401,6 @@ function History({ env, set }: { env: EnvApi; set: EnvSetView }) {
 
 function HistoryRow({ item, first, now }: { item: EnvHistoryItemView; first: boolean; now: number }) {
   const cw = useColorway();
-  const byline = `${item.by}, ${item.commit.slice(0, 7)}`;
   return (
     <View
       accessible
@@ -416,8 +415,8 @@ function HistoryRow({ item, first, now }: { item: EnvHistoryItemView; first: boo
       </Text>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text weight="medium">{item.text}</Text>
-        <Text variant="caption" tone="dim" style={{ fontFamily: fonts.mono.regular }}>
-          {byline}
+        <Text variant="caption" tone="dim">
+          {item.by}, <Text variant="caption" tone="dim" family="mono">{item.commit.slice(0, 7)}</Text>
         </Text>
         {item.signed ? null : (
           <Text variant="caption" weight="medium" color={cw.warn}>

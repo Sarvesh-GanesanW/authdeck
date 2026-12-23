@@ -273,7 +273,7 @@ function Step({ number, large, children }: { number: number; large: boolean; chi
     <View style={{ flexDirection: 'row', gap: large ? 18 : 14 }}>
       <View importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
         <Plate fill={cw.card} line={cw.lineStrong} />
-        <Text variant="label" family="mono">
+        <Text variant="label" weight="medium">
           {number}
         </Text>
       </View>

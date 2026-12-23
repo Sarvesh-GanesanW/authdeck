@@ -250,7 +250,7 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
         onChangeText={onChange}
         placeholder={placeholder}
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.blue}
+        selectionColor={cw.ring}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         accessibilityLabel={placeholder}

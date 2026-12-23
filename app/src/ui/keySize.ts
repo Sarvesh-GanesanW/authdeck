@@ -18,10 +18,8 @@ export function keyMetrics(width: number, height: number, withFoot: boolean) {
   const boxH = whole(height);
   const short = Math.min(boxW, boxH);
   const big = short >= BIG_KEY;
-  /** The hard edge of ink the plate stands on, and how far it moves when pressed. */
-  const edge = big ? 5 : short >= 64 ? 4 : short >= 48 ? 3 : 2;
-  const w = boxW - edge;
-  const faceH = boxH - edge;
+  const w = boxW;
+  const faceH = boxH;
   const foot = withFoot && big;
   const footH = foot ? FOOT : 0;
   /** What icon and label share: the plate without the line along its bottom. */
@@ -30,7 +28,6 @@ export function keyMetrics(width: number, height: number, withFoot: boolean) {
     big,
     boxW,
     boxH,
-    edge,
     /** The plate itself. */
     w,
     faceH,

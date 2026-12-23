@@ -9,7 +9,7 @@ import { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import type { Platform } from '../../protocol';
 import type { Page } from '../../state/model';
 import { useStore } from '../../state/store';
-import { DeckArt, Pictured } from '../../ui/art';
+import { Art, Pictured } from '../../ui/art';
 import { Press } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { BIG_KEY } from '../../ui/keySize';
@@ -119,7 +119,7 @@ export const PageGrid = memo(function PageGrid(props: Props) {
 function BlankPage() {
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
-      <Pictured art={<DeckArt state="empty" />}>
+      <Pictured art={<Art name="empty" />}>
         <Text variant="heading">No keys on this page</Text>
         <Text tone="dim" center>
           Tap Edit to add some.
@@ -156,7 +156,7 @@ const EmptyPlace = memo(function EmptyPlace({
       <Plate line={cw.textFaint} dashed />
       <Glyph name="plus" size={big ? 22 : 18} color={cw.textDim} />
       {addsAccount ? (
-        <Text numberOfLines={1} family="mono" color={cw.textDim} style={{ fontSize: big ? 13 : 10.5, lineHeight: big ? 18 : 14 }}>
+        <Text numberOfLines={1} weight="medium" color={cw.textDim} style={{ fontSize: big ? 13 : 10.5, lineHeight: big ? 18 : 14 }}>
           Add account
         </Text>
       ) : null}

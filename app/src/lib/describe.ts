@@ -89,6 +89,11 @@ export function sublegend(action: Action | null, platform: Platform): string {
   }
 }
 
+/** True when a key's bottom line is read as code: the keys of a shortcut, or a command. */
+export function sublegendIsCode(action: Action | null): boolean {
+  return action?.type === 'hotkey' || action?.type === 'command';
+}
+
 /** One line describing what the key does, for menus and screen readers. */
 export function summary(action: Action | null, platform: Platform): string {
   if (!action) return 'Does nothing yet';

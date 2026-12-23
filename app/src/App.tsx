@@ -324,7 +324,7 @@ function Root() {
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(cw.page).catch(() => undefined);
   }, [cw.page]);
-  useKeyboardRing(cw.blue);
+  useKeyboardRing(cw.ring);
 
   useEffect(() => {
     if (!keepAwake) return;
@@ -355,7 +355,7 @@ function Root() {
   );
 }
 
-/** In a browser, what the keyboard is on gets a blue ring; fields draw their own (ui/controls). */
+/** In a browser, what the keyboard is on gets an evergreen ring; fields draw their own (ui/controls). */
 function useKeyboardRing(color: string) {
   useEffect(() => {
     if (Platform.OS !== 'web') return;

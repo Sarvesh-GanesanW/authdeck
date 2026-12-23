@@ -11,7 +11,6 @@ import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
-import { fonts } from '../../theme/type';
 import { showFailure } from '../vault/feedback';
 import { EnvRow, FactTable } from './parts';
 import { envSheets, useEnvSheets } from './sheetState';
@@ -97,7 +96,7 @@ function Steps({ steps }: { steps: string[] }) {
         <View key={step} style={{ flexDirection: 'row', gap: 12 }} accessible accessibilityLabel={`Step ${i + 1}: ${step}`}>
           <View style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
             <Plate fill={cw.card} line={cw.lineStrong} />
-            <Text variant="label" family="mono">
+            <Text variant="label" weight="medium">
               {String(i + 1)}
             </Text>
           </View>
@@ -136,7 +135,7 @@ export function RotateSheet() {
             ))}
           </View>
           {shown.after ? (
-            <Text variant="caption" tone="dim" style={{ fontFamily: fonts.mono.regular }}>
+            <Text variant="caption" tone="dim">
               {shown.after}
             </Text>
           ) : null}

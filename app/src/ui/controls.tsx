@@ -1,6 +1,6 @@
 /**
- * Shared controls: flat plates with a line of ink. The main button of a view is filled and stands on
- * a small hard edge, onto which it is pressed; the others lie flat and answer with their colour.
+ * Shared controls: flat plates with a thin line. The main button of a view is filled; the others are
+ * card with a line. A press shades a control and moves it one point down; nothing else moves.
  */
 import { type ReactNode, useEffect, useState } from 'react';
 import { Pressable, type StyleProp, StyleSheet, TextInput, type TextInputProps, View, type ViewStyle } from 'react-native';
@@ -12,7 +12,7 @@ import { CAP_COLORS, type CapColor, type PlateTone } from '../theme/colorways';
 import { springs, timings } from '../theme/motion';
 import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
-import { EDGE, HardEdge, Outline, Plate } from './paper';
+import { Outline, Plate, RADIUS } from './paper';
 import { Text } from './Text';
 import { useColorway } from './theme';
 
@@ -72,17 +72,12 @@ export function Press({
   );
 }
 
-/**
- * A plate you can press. `style` sizes it; `contentStyle` lays out what lies on it. With `edge` it
- * stands on a hard edge (drawn outside its box, on the lower left) and moves onto it when pressed;
- * without, it lies flat and only its colour answers.
- */
+/** A plate you can press. `style` sizes it; `contentStyle` lays out what lies on it. */
 export function PressPlate({
   tone,
   onPress,
   disabled,
   busy,
-  edge = 0,
   style,
   contentStyle,
   children,
@@ -96,7 +91,6 @@ export function PressPlate({
   disabled?: boolean;
   /** Can't be pressed because its work is going on: it keeps its colours. */
   busy?: boolean;
-  edge?: number;
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   children?: ReactNode;
@@ -107,7 +101,7 @@ export function PressPlate({
 }) {
   const cw = useColorway();
   const p = useSharedValue(0);
-  const travel = useAnimatedStyle(() => ({ transform: [{ translateX: -p.value * edge }, { translateY: p.value * edge }] }));
+  const travel = useAnimatedStyle(() => ({ transform: [{ translateY: p.value }] }));
   const shade = useAnimatedStyle(() => ({ opacity: p.value * 0.09 }));
   return (
     <Pressable
@@ -119,7 +113,7 @@ export function PressPlate({
         sounds.tick();
       }}
       onPressOut={() => {
-        p.value = edge > 0 ? withSpring(0, springs.pressOut) : withTiming(0, timings.fade);
+        p.value = withTiming(0, timings.fade);
       }}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
@@ -127,20 +121,19 @@ export function PressPlate({
       {...ariaState(accessibilityState, busy)}
       style={style}
     >
-      {edge > 0 && !disabled ? <HardEdge size={edge} color={tone.line} /> : null}
       <Animated.View style={[{ flexGrow: 1 }, travel]}>
         <Plate fill={disabled ? cw.soft : tone.fill} line={disabled ? cw.lineQuiet : tone.line} />
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text }, shade]} />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text, borderRadius: RADIUS }, shade]} />
         <View style={[{ flexGrow: 1 }, contentStyle]}>{children}</View>
       </Animated.View>
     </Pressable>
   );
 }
 
-/** The words of a button: Geist Mono, a little tighter. */
+/** The words of a button. */
 function ButtonText({ children, color, small }: { children: string; color: string; small?: boolean }) {
   return (
-    <Text variant={small ? 'label' : 'subhead'} family="mono" color={color} numberOfLines={1} style={{ flexShrink: 1 }}>
+    <Text variant={small ? 'label' : 'subhead'} weight="medium" color={color} numberOfLines={1} style={{ flexShrink: 1 }}>
       {children}
     </Text>
   );
@@ -171,7 +164,6 @@ export function PrimaryButton({
       onPress={onPress}
       disabled={disabled && !busy}
       busy={busy}
-      edge={EDGE}
       accessibilityLabel={label}
       style={{ height: 48, flexGrow: grow ? 1 : 0 }}
       contentStyle={[styles.row, { paddingHorizontal: 20, gap: 10 }]}
@@ -251,9 +243,9 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
-      style={[styles.center, { width: TOUCH, height: TOUCH, borderRadius: 2 }]}
+      style={[styles.center, { width: TOUCH, height: TOUCH, borderRadius: RADIUS }]}
     >
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.sel, borderRadius: 2 }, rest]} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.sel, borderRadius: RADIUS }, rest]} />
       <Glyph name={icon} size={20} color={disabled ? cw.lineQuiet : (tint ?? cw.text)} />
     </Pressable>
   );
@@ -268,17 +260,17 @@ export function LinkButton({ label, onPress }: { label: string; onPress: () => v
       hitSlop={8}
       style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}
     >
-      <Text variant="label" family="mono" tone="link" style={{ textDecorationLine: 'underline' }}>
+      <Text variant="label" weight="medium" tone="link" style={{ textDecorationLine: 'underline' }}>
         {label}
       </Text>
     </Press>
   );
 }
 
-const SWITCH = { width: 46, height: 26, knob: 16, inset: 4 };
+const SWITCH = { width: 44, height: 24, knob: 16, inset: 3 };
 const SWITCH_TRAVEL = SWITCH.width - SWITCH.knob - 2 * SWITCH.inset - 2;
 
-/** A flat track with a square knob that slides across it. */
+/** A flat rounded track with a round knob that slides across it. */
 export function Switch({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
   const cw = useColorway();
   const v = useSharedValue(value ? 1 : 0);
@@ -306,9 +298,9 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
       style={{ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center' }}
     >
       <Animated.View
-        style={[{ width: SWITCH.width, height: SWITCH.height, borderRadius: 2, borderWidth: 1, borderColor: cw.lineStrong, justifyContent: 'center' }, track]}
+        style={[{ width: SWITCH.width, height: SWITCH.height, borderRadius: SWITCH.height / 2, borderWidth: 1, borderColor: value ? cw.primary.fill : cw.lineStrong, justifyContent: 'center' }, track]}
       >
-        <Animated.View style={[{ marginLeft: SWITCH.inset, width: SWITCH.knob, height: SWITCH.knob, borderRadius: 1 }, knob]} />
+        <Animated.View style={[{ marginLeft: SWITCH.inset, width: SWITCH.knob, height: SWITCH.knob, borderRadius: SWITCH.knob / 2 }, knob]} />
       </Animated.View>
     </Pressable>
   );
@@ -359,16 +351,11 @@ export function Choice<T extends string>({
   );
 }
 
-/** How a field looks around what is written in it: ink at rest, blue while writing, red with a mistake. */
+/** How a field looks around what is written in it: a thin line, a clear evergreen ring while writing, red with a mistake. */
 export function FieldFace({ focused, wrong, quiet }: { focused?: boolean; wrong?: boolean; quiet?: boolean }) {
   const cw = useColorway();
-  const line = wrong ? cw.danger : focused ? cw.blue : quiet ? cw.lineQuiet : cw.lineStrong;
-  return (
-    <>
-      {wrong || focused ? <HardEdge size={3} color={wrong ? cw.dangerEdge : cw.blue} /> : null}
-      <Plate fill={quiet ? cw.soft : cw.card} line={line} />
-    </>
-  );
+  const line = wrong ? cw.danger : focused ? cw.ring : quiet ? cw.lineQuiet : cw.lineStrong;
+  return <Plate fill={quiet ? cw.soft : cw.card} line={line} width={wrong || focused ? 2 : 1} />;
 }
 
 /** Style of the text inside a field, whoever draws it. What people write is set in Geist. */
@@ -400,7 +387,7 @@ export function Field({ label, ...input }: TextInputProps & { label: string }) {
         <FieldFace focused={focused} quiet={input.editable === false} />
         <TextInput
           placeholderTextColor={cw.textFaint}
-          selectionColor={cw.blue}
+          selectionColor={cw.ring}
           accessibilityLabel={label}
           autoCorrect={false}
           {...input}
@@ -432,7 +419,6 @@ export function CapSwatches({ value, onChange }: { value: CapColor; onChange: (c
             {on ? <Outline color={cw.pen} gap={4} width={1.5} /> : null}
             <PressPlate
               tone={t}
-              edge={EDGE}
               accessibilityRole="radio"
               accessibilityLabel={t.name}
               accessibilityState={{ selected: on, checked: on }}

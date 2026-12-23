@@ -7,7 +7,7 @@ import { Sign } from '../../ui/art';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Dot, EDGE, LINE, Plate } from '../../ui/paper';
+import { Dot, LINE, Plate } from '../../ui/paper';
 import { headerMetrics } from '../deck/HeaderButton';
 
 /** Space between a section's rows, and between its parts. */
@@ -42,7 +42,7 @@ export function SectionWell({
 export function SectionHeading({ title, accessory, style }: { title: string; accessory?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 28 }, style]}>
-      <Text variant="subhead" family="mono" accessibilityRole="header" style={{ flex: 1 }}>
+      <Text variant="subhead" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </Text>
       {accessory}
@@ -201,7 +201,6 @@ export function HeaderAddButton({ label, icon, onPress, compact }: { label: stri
   return (
     <PressPlate
       tone={tone}
-      edge={EDGE}
       onPress={onPress}
       accessibilityLabel={label}
       style={{ height: m.control }}
@@ -225,7 +224,7 @@ export function HeaderAddButton({ label, icon, onPress, compact }: { label: stri
 export function EmptyNote({ icon, title, children }: { icon: GlyphName; title: string; children?: ReactNode }) {
   return (
     <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24, paddingHorizontal: 12 }}>
-      <Sign name={icon} width={104} />
+      <Sign name={icon} size={104} />
       <Text variant="subhead" center>
         {title}
       </Text>

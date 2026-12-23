@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import { platformName } from '../../lib/describe';
 import type { Platform } from '../../protocol';
-import { Plates } from '../../ui/art';
+import { AuthDeckMark } from '../../ui/art';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Plate } from '../../ui/paper';
 import { Text } from '../../ui/Text';
@@ -27,17 +27,11 @@ export function computerDetail(platform: Platform | null, host: string | null): 
   return [platform ? platformName(platform) : null, host].filter(Boolean).join(', ');
 }
 
-/** The AuthDeck mark, a key of paper on blue, and the name. */
+/** The AuthDeck logo and the name. */
 export function BrandMark({ large }: { large: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} accessibilityRole="header" accessibilityLabel="AuthDeck">
-      <Plates
-        width={large ? 42 : 36}
-        plates={[
-          { w: 4, d: 4, h: 0.7, z: 0, face: 'blue' },
-          { w: 2.6, d: 2.6, h: 0.7, z: 0.7 },
-        ]}
-      />
+      <AuthDeckMark width={large ? 34 : 30} />
       <Text variant="heading">AuthDeck</Text>
     </View>
   );

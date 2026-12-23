@@ -1,5 +1,5 @@
 /**
- * Result banner: a dark slip of paper that comes in from the top.
+ * Result banner: a slip in the page's opposite colours that comes in from the top.
  * Close it with its × button, or swipe it up or sideways; tap "Show output" for command results.
  */
 import { useEffect, useState } from 'react';
@@ -23,7 +23,7 @@ import { useInWindowSheets } from './Sheet';
 import { Glyph, type GlyphName } from './Icon';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
-import { HardEdge, Plate } from './paper';
+import { Plate } from './paper';
 
 /** Where the banner sits while hidden, above the top edge. */
 const HIDDEN_Y = -80;
@@ -156,8 +156,7 @@ export function ToastHost() {
             style,
           ]}
         >
-          <HardEdge size={4} color={cw.card} line={cw.pen} />
-          <Plate fill={paper.fill} line={cw.pen} />
+          <Plate fill={paper.fill} />
           <Glyph name={sign} size={18} color={shown.tone === 'ok' ? paper.ok : shown.tone === 'fail' ? paper.danger : paper.dim} />
           <View style={{ flex: 1, gap: 1, paddingVertical: 6 }}>
             <Text variant="subhead" color={paper.ink} numberOfLines={2}>
@@ -178,7 +177,7 @@ export function ToastHost() {
               style={{ height: TOUCH, paddingHorizontal: 8, justifyContent: 'center', flexShrink: 0 }}
               accessibilityLabel={button.label}
             >
-              <Text variant="label" family="mono" color={paper.link} style={{ textDecorationLine: 'underline' }}>
+              <Text variant="label" weight="medium" color={paper.link} style={{ textDecorationLine: 'underline' }}>
                 {button.label}
               </Text>
             </Press>

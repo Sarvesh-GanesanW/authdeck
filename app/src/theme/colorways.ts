@@ -1,13 +1,13 @@
 /**
- * Colorways: every colour the app draws with. Paper, ink, and a few flat colours with one job each:
- * blue carries, amber asks, green is done, red only for danger and mistakes.
- * Keys pick one of five tones; the rest of the app uses the paper and ink tokens.
+ * Colorways: every colour the app draws with, the survey-map colours of Groundwork: cool paper with
+ * pine ink, evergreen for the one thing to do, copper where something waits for an answer, brick for
+ * danger and green for done. Keys pick one of five tones; the rest of the app uses these tokens.
  */
 
 export type CapColor = 'alpha' | 'mod' | 'a' | 'b' | 'c';
 export const CAP_COLORS: CapColor[] = ['alpha', 'mod', 'a', 'b', 'c'];
 
-/** A flat plate: its paper, the line around it (also the colour of its hard edge), and what is written on it. */
+/** A flat plate: its paper, the line around it, and what is written on it. */
 export interface PlateTone {
   fill: string;
   line: string;
@@ -15,7 +15,7 @@ export interface PlateTone {
 }
 
 export interface CapTone extends PlateTone {
-  /** Swatch name shown to the user (e.g. "Amber"). */
+  /** Swatch name shown to the user (e.g. "Copper"). */
   name: string;
   /** The quieter second line on a key. */
   sub: string;
@@ -51,7 +51,7 @@ export interface Colorway {
   lineStrong: string;
   /** Lines around things switched off, and dashed empty places. */
   lineQuiet: string;
-  /** Lines around plates and sheets, and their hard edge. */
+  /** The outer line of what lifts (menus, boxes, panels), and of a chosen key. */
   pen: string;
 
   /** The one filled button of a view. */
@@ -62,10 +62,10 @@ export interface Colorway {
   destroy: PlateTone;
   /** Chosen things: a tab, an option, a row. */
   tint: string;
-  /** Links and signs that carry the blue; the line around a key that runs. */
+  /** Links, and the line that walks around a running key. */
   link: string;
-  /** The ring of the keyboard, a field being written in, the edge of a chart. */
-  blue: string;
+  /** The ring of the keyboard and of a field being written in. */
+  ring: string;
 
   ok: string;
   okTint: string;
@@ -73,148 +73,148 @@ export interface Colorway {
   warnTint: string;
   danger: string;
   dangerTint: string;
-  /** The hard edge of a field with a mistake in it. */
-  dangerEdge: string;
-
   /** Messages lie on the opposite of the page. */
   message: { fill: string; ink: string; dim: string; link: string; ok: string; danger: string };
 
-  /** The three visible sides of the plates in pictures. */
-  art: { top: string; sheet: string; side: string };
+  /** The drawings: a hill's rings from the outside in, their line, the way across and its finished flag. */
+  art: { hills: [string, string, string, string]; line: string; way: string; done: string };
 
   caps: Record<CapColor, CapTone>;
 }
 
-const INK = '#1B2530';
+const INK = '#14231C';
+const INK_2 = '#42534A';
+/** The line around a key and a control: dark enough to show where it is, thin enough to stay quiet. */
+const RULE = '#6B8175';
 
 const paper: Colorway = {
   id: 'paper',
   name: 'Paper',
-  about: 'Warm paper with ink.',
+  about: 'Cool paper with pine ink.',
   dark: false,
-  page: '#F5F2EB',
-  dot: '#D6CFBF',
+  page: '#F4F6F2',
+  dot: '#CBD5CB',
   card: '#FFFFFF',
-  soft: '#FAF8F3',
-  sel: '#EBE6DA',
-  veil: 'rgba(236,231,220,0.8)',
+  soft: '#F9FAF7',
+  sel: '#E7ECE5',
+  veil: 'rgba(226,233,225,0.84)',
   text: INK,
-  textDim: '#46525E',
-  textFaint: '#58616B',
-  line: '#DFD9CC',
-  lineStrong: INK,
-  lineQuiet: '#CDC5B4',
-  pen: INK,
-  primary: { fill: '#6ABEEA', line: INK, ink: INK },
-  control: { fill: '#FFFFFF', line: INK, ink: INK },
-  destroy: { fill: '#EE9C8A', line: INK, ink: INK },
-  tint: '#D6ECF8',
-  link: '#026AA3',
-  blue: '#037DBF',
-  ok: '#276B32',
-  okTint: '#CFE6CE',
-  warn: '#754C00',
-  warnTint: '#FDE7B5',
-  danger: '#A62F1E',
-  dangerTint: '#F9D5CC',
-  dangerEdge: '#EE9C8A',
-  message: { fill: INK, ink: '#F5F2EB', dim: '#BFC7CF', link: '#8ACDF0', ok: '#8FD699', danger: '#FF9D8A' },
-  art: { top: '#FFFFFF', sheet: '#E7E1D4', side: INK },
+  textDim: INK_2,
+  textFaint: '#596A61',
+  line: '#DEE4DB',
+  lineStrong: RULE,
+  lineQuiet: '#C3CEC5',
+  pen: '#2F4A3E',
+  primary: { fill: '#14533F', line: '#14533F', ink: '#FFFFFF' },
+  control: { fill: '#FFFFFF', line: RULE, ink: INK },
+  destroy: { fill: '#A8361F', line: '#A8361F', ink: '#FFFFFF' },
+  tint: '#E0EBE3',
+  link: '#0F6148',
+  ring: '#14533F',
+  ok: '#226846',
+  okTint: '#D3E6D8',
+  warn: '#7A4315',
+  warnTint: '#F5E6D6',
+  danger: '#A2321D',
+  dangerTint: '#F7DFD7',
+  message: { fill: INK, ink: '#F4F6F2', dim: '#BAC8C0', link: '#A5DDBF', ok: '#8FD3AF', danger: '#F2A08C' },
+  art: { hills: ['#F0F5EF', '#E1ECE3', '#CEE1D3', '#B6D2C0'], line: '#6E9480', way: '#B4532A', done: '#2F8159' },
   caps: {
-    alpha: { name: 'White', fill: '#FFFFFF', line: INK, ink: INK, sub: '#46525E' },
-    mod: { name: 'Sand', fill: '#E7E1D4', line: INK, ink: INK, sub: '#46525E' },
-    a: { name: 'Amber', fill: '#FCDD9A', line: INK, ink: INK, sub: '#46525E' },
-    b: { name: 'Green', fill: '#CFE6CE', line: INK, ink: INK, sub: '#46525E' },
-    c: { name: 'Blue', fill: '#A6D7F2', line: INK, ink: INK, sub: '#3B4854' },
+    alpha: { name: 'White', fill: '#FFFFFF', line: RULE, ink: INK, sub: INK_2 },
+    mod: { name: 'Sand', fill: '#EDE6D6', line: RULE, ink: INK, sub: INK_2 },
+    a: { name: 'Copper', fill: '#F3DFCB', line: RULE, ink: INK, sub: INK_2 },
+    b: { name: 'Green', fill: '#D3E6D8', line: RULE, ink: INK, sub: INK_2 },
+    c: { name: 'Blue', fill: '#D2E5EC', line: RULE, ink: INK, sub: INK_2 },
   },
 };
 
-const NIGHT_LINE = '#8598AB';
-const NIGHT_INK = '#F1EEE6';
+const NIGHT_INK = '#EAF1EC';
+const NIGHT_INK_2 = '#BAC8C0';
+const NIGHT_RULE = '#5D7468';
 
 const graphite: Colorway = {
   id: 'graphite',
   name: 'Ink',
   about: 'Dark and calm next to a monitor.',
   dark: true,
-  page: '#111922',
-  dot: '#263341',
-  card: '#19232E',
-  soft: '#151E28',
-  sel: '#233140',
-  veil: 'rgba(10,15,21,0.8)',
+  page: '#0F1713',
+  dot: '#24332B',
+  card: '#16211B',
+  soft: '#131C17',
+  sel: '#203029',
+  veil: 'rgba(7,12,10,0.82)',
   text: NIGHT_INK,
-  textDim: '#BFC7CF',
-  textFaint: '#ADB9C5',
-  line: '#2B3947',
-  lineStrong: '#64768A',
-  lineQuiet: '#3F5062',
-  pen: NIGHT_LINE,
-  primary: { fill: '#6ABEEA', line: NIGHT_LINE, ink: '#111922' },
-  control: { fill: '#19232E', line: '#64768A', ink: NIGHT_INK },
-  destroy: { fill: '#B9503D', line: NIGHT_LINE, ink: '#FFFFFF' },
-  tint: '#1F3D52',
-  link: '#8ACDF0',
-  blue: '#6ABEEA',
-  ok: '#8FD699',
-  okTint: '#24452D',
-  warn: '#FFD27A',
-  warnTint: '#3A2F16',
-  danger: '#FF9D8A',
-  dangerTint: '#46231F',
-  dangerEdge: '#B9503D',
-  message: { fill: '#F1EEE6', ink: INK, dim: '#46525E', link: '#026AA3', ok: '#2C7638', danger: '#A62F1E' },
-  art: { top: '#22303E', sheet: '#2C3B4B', side: '#0B1118' },
+  textDim: NIGHT_INK_2,
+  textFaint: '#9FB0A7',
+  line: '#25342C',
+  lineStrong: NIGHT_RULE,
+  lineQuiet: '#3B4E45',
+  pen: '#7F978B',
+  primary: { fill: '#7FCBA4', line: '#7FCBA4', ink: '#0D2018' },
+  control: { fill: '#16211B', line: NIGHT_RULE, ink: NIGHT_INK },
+  destroy: { fill: '#D5745D', line: '#D5745D', ink: '#1C0B06' },
+  tint: '#1F3C30',
+  link: '#8FD3B3',
+  ring: '#7FCBA4',
+  ok: '#8FD3AF',
+  okTint: '#214736',
+  warn: '#F0BB8E',
+  warnTint: '#3B2A1B',
+  danger: '#F2A08C',
+  dangerTint: '#45251D',
+  message: { fill: NIGHT_INK, ink: INK, dim: INK_2, link: '#14533F', ok: '#226846', danger: '#A8361F' },
+  art: { hills: ['#17241D', '#1B2C23', '#21372B', '#284435'], line: '#5C8671', way: '#E39A6B', done: '#5FB287' },
   caps: {
-    alpha: { name: 'Slate', fill: '#22303E', line: NIGHT_LINE, ink: NIGHT_INK, sub: '#BFC7CF' },
-    mod: { name: 'Sand', fill: '#454238', line: NIGHT_LINE, ink: NIGHT_INK, sub: '#D3D2CB' },
-    a: { name: 'Amber', fill: '#5A4413', line: NIGHT_LINE, ink: NIGHT_INK, sub: '#DAD3C2' },
-    b: { name: 'Green', fill: '#24452D', line: NIGHT_LINE, ink: NIGHT_INK, sub: '#C6D3C9' },
-    c: { name: 'Blue', fill: '#1F4A66', line: NIGHT_LINE, ink: NIGHT_INK, sub: '#C6D2DB' },
+    alpha: { name: 'Slate', fill: '#1D2B23', line: NIGHT_RULE, ink: NIGHT_INK, sub: NIGHT_INK_2 },
+    mod: { name: 'Sand', fill: '#393526', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#CFCEC2' },
+    a: { name: 'Copper', fill: '#46301F', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#D8CCC2' },
+    b: { name: 'Green', fill: '#214736', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#C3D5CA' },
+    c: { name: 'Blue', fill: '#1B3A48', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#C2D3DA' },
   },
 };
 
-const SEA_INK = '#14293B';
+const SEA_INK = '#132227';
+const SEA_INK_2 = '#405257';
+const SEA_RULE = '#5F7880';
 
 const tide: Colorway = {
   id: 'tide',
   name: 'Tide',
   about: 'Pale blue paper with ink.',
   dark: false,
-  page: '#DDECF5',
-  dot: '#AFCBDD',
+  page: '#DEEBF0',
+  dot: '#B4CBD3',
   card: '#FFFFFF',
-  soft: '#EFF6FA',
-  sel: '#CDE2EF',
-  veil: 'rgba(205,224,236,0.8)',
+  soft: '#F2F7F9',
+  sel: '#D8E7ED',
+  veil: 'rgba(212,229,236,0.84)',
   text: SEA_INK,
-  textDim: '#3C5264',
-  textFaint: '#4B6071',
-  line: '#C9DCE8',
-  lineStrong: SEA_INK,
-  lineQuiet: '#A3BFD1',
-  pen: SEA_INK,
-  primary: { fill: '#6ABEEA', line: SEA_INK, ink: SEA_INK },
-  control: { fill: '#FFFFFF', line: SEA_INK, ink: SEA_INK },
-  destroy: { fill: '#EE9C8A', line: SEA_INK, ink: SEA_INK },
-  tint: '#C5E3F4',
-  link: '#025D8F',
-  blue: '#0373B0',
-  ok: '#256A31',
-  okTint: '#CBE6CF',
-  warn: '#6B4500',
-  warnTint: '#FCE5B0',
-  danger: '#A02C1B',
-  dangerTint: '#F9D5CC',
-  dangerEdge: '#EE9C8A',
-  message: { fill: SEA_INK, ink: '#F1F7FA', dim: '#BCCBD6', link: '#8ACDF0', ok: '#8FD699', danger: '#FF9D8A' },
-  art: { top: '#FFFFFF', sheet: '#C5E3F4', side: SEA_INK },
+  textDim: SEA_INK_2,
+  textFaint: '#4D5F65',
+  line: '#D2E1E6',
+  lineStrong: SEA_RULE,
+  lineQuiet: '#B7CBD2',
+  pen: '#2B4852',
+  primary: { fill: '#024F61', line: '#024F61', ink: '#FFFFFF' },
+  control: { fill: '#FFFFFF', line: SEA_RULE, ink: SEA_INK },
+  destroy: { fill: '#A8361F', line: '#A8361F', ink: '#FFFFFF' },
+  tint: '#CFE3EA',
+  link: '#005369',
+  ring: '#024F61',
+  ok: '#1F5E40',
+  okTint: '#D3E6D8',
+  warn: '#723E12',
+  warnTint: '#F5E6D6',
+  danger: '#98301B',
+  dangerTint: '#F7DFD7',
+  message: { fill: SEA_INK, ink: '#F2F7F9', dim: '#B8CACF', link: '#9BD6E6', ok: '#8FD3AF', danger: '#F2A08C' },
+  art: { hills: ['#EDF5F7', '#D3E7EE', '#C3DCE4', '#AFD0DC'], line: '#5E8C9A', way: '#B4532A', done: '#2F8159' },
   caps: {
-    alpha: { name: 'White', fill: '#FFFFFF', line: SEA_INK, ink: SEA_INK, sub: '#3C5264' },
-    mod: { name: 'Sand', fill: '#EBE4D3', line: SEA_INK, ink: SEA_INK, sub: '#3C5264' },
-    a: { name: 'Amber', fill: '#FCDD9A', line: SEA_INK, ink: SEA_INK, sub: '#3C5264' },
-    b: { name: 'Green', fill: '#C6E5CB', line: SEA_INK, ink: SEA_INK, sub: '#3C5264' },
-    c: { name: 'Blue', fill: '#8FCDEF', line: SEA_INK, ink: SEA_INK, sub: '#2E4456' },
+    alpha: { name: 'White', fill: '#FFFFFF', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    mod: { name: 'Sand', fill: '#EDE6D6', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    a: { name: 'Copper', fill: '#F3DFCB', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    b: { name: 'Green', fill: '#D3E6D8', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    c: { name: 'Blue', fill: '#C3DEE8', line: SEA_RULE, ink: SEA_INK, sub: '#33454A' },
   },
 };
 

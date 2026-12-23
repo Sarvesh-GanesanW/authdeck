@@ -39,7 +39,8 @@ export function EnvRow({
   title: string;
   /** Set the title in the code face, for variable names. */
   mono?: boolean;
-  lines: { text: string; color?: string; selectable?: boolean; numberOfLines?: number }[];
+  /** `code` sets a line in the code face, for a variable's value. */
+  lines: { text: string; color?: string; selectable?: boolean; numberOfLines?: number; code?: boolean }[];
   trailing?: ReactNode;
   onPress?: () => void;
   accessibilityLabel?: string;
@@ -62,7 +63,7 @@ export function EnvRow({
           </Text>
         </View>
         {lines.map((line, i) => (
-          <Text key={i} variant="caption" color={line.color ?? cw.textDim} selectable={line.selectable} numberOfLines={line.numberOfLines}>
+          <Text key={i} variant="caption" family={line.code ? 'mono' : 'sans'} color={line.color ?? cw.textDim} selectable={line.selectable} numberOfLines={line.numberOfLines}>
             {line.text}
           </Text>
         ))}
@@ -98,6 +99,9 @@ export function SubHeading({ title, action, accessory }: { title: string; action
   );
 }
 
+/** Facts whose value is a command or a path, set as code. The others are words. */
+const CODE_FACTS = new Set(['Command', 'Folder', 'File', 'Started in']);
+
 /** Label and value pairs in a quiet box: "Command   npm run dev". */
 export function FactTable({ facts }: { facts: { label: string; value: string }[] }) {
   const cw = useColorway();
@@ -113,7 +117,7 @@ export function FactTable({ facts }: { facts: { label: string; value: string }[]
           <Text variant="caption" tone="dim" style={{ width: 96, paddingTop: 1 }}>
             {fact.label}
           </Text>
-          <Text variant="label" style={{ flex: 1, minWidth: 0, fontFamily: fonts.mono.medium }}>
+          <Text variant="label" weight="medium" family={CODE_FACTS.has(fact.label) ? 'mono' : 'sans'} style={{ flex: 1, minWidth: 0 }}>
             {fact.value}
           </Text>
         </View>

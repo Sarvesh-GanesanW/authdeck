@@ -11,7 +11,7 @@ import { SecureSheet } from '../../ui/SecureSheet';
 import { InModalWindowContext, Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { EDGE, Plate } from '../../ui/paper';
+import { Plate } from '../../ui/paper';
 import { fonts } from '../../theme/type';
 import { useSurfaceVisible } from '../../auth/surfaceVisibility';
 
@@ -114,7 +114,7 @@ export function CheckCode({ code, large }: { code: string; large?: boolean }) {
         <View key={i} style={{ flexDirection: 'row', gap: big ? 8 : 6 }}>
           {i === half ? <View style={{ width: big ? 16 : 12 }} /> : null}
           <View style={{ width: cell.width, height: cell.height, alignItems: 'center', justifyContent: 'center' }}>
-            <Plate fill={cw.card} line={cw.lineStrong} edge={EDGE} />
+            <Plate fill={cw.card} line={cw.lineStrong} />
             <Text style={{ fontFamily: fonts.mono.regular, fontSize: cell.font, lineHeight: cell.font * 1.2, color: cw.text }}>{d}</Text>
           </View>
         </View>
@@ -195,7 +195,7 @@ export function WordField({ number, flagged, ref, ...input }: TextInputProps & {
       <TextInput
         ref={ref}
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.blue}
+        selectionColor={cw.ring}
         accessibilityLabel={`Word ${number}`}
         autoCapitalize="none"
         autoCorrect={false}
@@ -222,7 +222,7 @@ export function WordField({ number, flagged, ref, ...input }: TextInputProps & {
             color: flagged ? cw.danger : cw.text,
             paddingLeft: 10,
             paddingRight: 12,
-            fontFamily: fonts.mono.regular,
+            fontFamily: fonts.sans.regular,
           },
         ]}
       />

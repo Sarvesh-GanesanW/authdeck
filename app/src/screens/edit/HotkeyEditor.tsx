@@ -13,9 +13,6 @@ import { useColorway, useScreen } from '../../ui/theme';
 import { AppChoice } from './AppPicker';
 import { Section, SettingRow, useEnv } from './parts';
 
-/** The hard edge of a mini key; it moves onto it when pressed. */
-const MINI_EDGE = 3;
-
 /**
  * Modifiers shown per platform. On macOS meta is the same key as mod (⌘);
  * on Windows and Linux ctrl is the same key as mod (Ctrl). Each pair shows as one toggle.
@@ -77,12 +74,12 @@ function MiniCap({
   role?: 'switch' | 'button' | 'radio';
 }) {
   const cw = useColorway();
-  const tone = on ? cw.primary : cw.caps.alpha;
+  // Chosen is tint with an evergreen line: the filled colour stays with the view's one main button.
+  const tone = on ? { fill: cw.tint, line: cw.primary.fill, ink: cw.text } : cw.caps.alpha;
   const checked = role === 'switch' ? { checked: on } : role === 'radio' ? { selected: on } : undefined;
   return (
     <PressPlate
       tone={tone}
-      edge={MINI_EDGE}
       onPress={onPress}
       accessibilityRole={role}
       accessibilityState={checked}

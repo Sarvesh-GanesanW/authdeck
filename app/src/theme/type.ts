@@ -9,9 +9,9 @@ export const fontAssets = {
 export type FontWeight = 'regular' | 'medium';
 
 /**
- * Geist Mono for what the app says and for anything read character by character (codes, names of
- * variables, output); Geist for running text and for what people write. Each weight is a real font
- * file, so nothing is synthetically bolded.
+ * Geist for everything the app says and everything people write; Geist Mono only for what a machine
+ * reads or what must line up: codes, PINs, commands, paths, variable names, keys of the keyboard,
+ * output. Each weight is a real font file, so nothing is synthetically bolded.
  */
 export const fonts = {
   mono: { regular: 'GeistMono_400Regular', medium: 'GeistMono_500Medium' },
@@ -52,10 +52,10 @@ export type TypeVariant = keyof typeof typeScale.regular;
 
 /** What each step of the scale is set in unless a screen says otherwise. */
 export const variantFamily: Record<TypeVariant, FontFamily> = {
-  display: 'mono',
-  title: 'mono',
-  heading: 'mono',
-  subhead: 'mono',
+  display: 'sans',
+  title: 'sans',
+  heading: 'sans',
+  subhead: 'sans',
   lead: 'sans',
   body: 'sans',
   label: 'sans',
@@ -63,5 +63,23 @@ export const variantFamily: Record<TypeVariant, FontFamily> = {
   mono: 'mono',
 };
 
-/** Geist Mono is set a little tighter than it comes, as a share of its size. */
-export const MONO_TRACKING = -0.03;
+/** Headings are medium and the rest runs regular. */
+export const variantWeight: Record<TypeVariant, FontWeight> = {
+  display: 'medium',
+  title: 'medium',
+  heading: 'medium',
+  subhead: 'medium',
+  lead: 'regular',
+  body: 'regular',
+  label: 'regular',
+  caption: 'regular',
+  mono: 'regular',
+};
+
+/** Letters stand a little closer the larger they are set, as a share of the size. */
+export const variantTracking: Partial<Record<TypeVariant, number>> = {
+  display: -0.022,
+  title: -0.018,
+  heading: -0.012,
+  subhead: -0.006,
+};

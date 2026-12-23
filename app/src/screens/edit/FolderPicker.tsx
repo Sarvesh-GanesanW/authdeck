@@ -321,7 +321,7 @@ export function PathField({
             onChangeText={onChange}
             placeholder={placeholder}
             placeholderTextColor={cw.textFaint}
-            selectionColor={cw.blue}
+            selectionColor={cw.ring}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             accessibilityLabel={label}

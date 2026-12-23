@@ -13,7 +13,7 @@ import { Press } from './controls';
 import { Glyph, type GlyphName } from './Icon';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
-import { HardEdge, LINE, Plate, Rule } from './paper';
+import { Frame, LINE, MENU_FRAME, Plate, Rule } from './paper';
 
 export interface Rect {
   x: number;
@@ -33,9 +33,6 @@ const MENU_W = 240;
 const ROW_H = 48;
 /** Space above the first and below the last row. */
 const MENU_PAD = 4;
-/** How far the sheet behind the menu looks out. */
-const MENU_EDGE = 4;
-
 export function ContextMenu({
   anchor,
   preview,
@@ -77,7 +74,7 @@ export function ContextMenu({
 
   if (!shown) return null;
 
-  const menuH = items.length * (ROW_H + LINE) + 2 * MENU_PAD + MENU_EDGE;
+  const menuH = items.length * (ROW_H + LINE) + 2 * MENU_PAD + 2 * (MENU_FRAME + LINE);
   const below = shown.y + shown.height + 14 + menuH < screen.height - 16;
   const top = below ? shown.y + shown.height + 14 : Math.max(16, shown.y - 14 - menuH);
   const left = Math.min(Math.max(12, shown.x + shown.width / 2 - MENU_W / 2), screen.width - MENU_W - 12);
@@ -109,7 +106,7 @@ export function ContextMenu({
           menu,
         ]}
       >
-        <HardEdge size={MENU_EDGE} color={cw.card} line={cw.pen} />
+        <Frame strip={MENU_FRAME} />
         <Plate fill={cw.card} line={cw.pen} />
         {items.map((item, i) => (
           <View key={item.label}>

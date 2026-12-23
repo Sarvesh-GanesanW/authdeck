@@ -72,7 +72,7 @@ function VaultChip({ compact, open, locksAt }: { compact: boolean; open: boolean
       }}
     >
       <Glyph name={open ? 'lock-open' : 'lock'} size={18} color={open ? cw.ok : cw.textDim} />
-      <Text variant="label" family="mono" tone="dim" numberOfLines={1}>
+      <Text variant="label" weight="medium" tone="dim" numberOfLines={1}>
         {text}
       </Text>
     </Press>

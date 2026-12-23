@@ -94,7 +94,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
         onBlur={() => setFocused(false)}
         placeholder="Search accounts"
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.blue}
+        selectionColor={cw.ring}
         accessibilityLabel="Search accounts"
         autoCorrect={false}
         autoCapitalize="none"

@@ -8,7 +8,7 @@ import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { sublegend } from '../../lib/describe';
+import { sublegend, sublegendIsCode } from '../../lib/describe';
 import type { Action, AppEntry } from '../../protocol';
 import type { DeckKey, KeyIcon, Page } from '../../state/model';
 import { entryFor, useStore } from '../../state/store';
@@ -66,7 +66,7 @@ export function KeyInspectorPane(props: KeyInspectorProps) {
         flexShrink: 0,
         backgroundColor: cw.card,
         borderLeftWidth: LINE,
-        borderLeftColor: cw.lineStrong,
+        borderLeftColor: cw.line,
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 14, paddingTop: 12, paddingBottom: 4 }}>
@@ -196,6 +196,7 @@ function PreviewAndLabel({ keyData, onLabel }: { keyData: DeckKey; onLabel: (lab
           tone={cw.caps[keyData.color]}
           label={keyData.label}
           sublegend={sub || undefined}
+          sublegendCode={sublegendIsCode(keyData.action)}
           icon={keyData.icon}
           {...(keyData.otp ? otpFaces(keyData, cw.caps[keyData.color], capW, capH, true) : null)}
         />
