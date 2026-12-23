@@ -288,9 +288,11 @@ class Tour {
             const r = e.getBoundingClientRect();
             return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}`;
           })
+          // Something still fading in keeps its place but not its colour.
+          .concat(document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity).length)
           .join(';'),
       );
-      same = now === last ? same + 1 : 0;
+      same = now === last && now.endsWith(';0') ? same + 1 : 0;
       last = now;
     }
   }
