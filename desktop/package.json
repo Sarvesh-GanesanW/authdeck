@@ -17,7 +17,7 @@
     "dist:mac:local": "node scripts/build.mjs && electron-builder --mac --arm64 --x64 -c.mac.identity=\"AuthDeck Local Signing\" -c.mac.timestamp=none",
     "dist:win": "node scripts/build.mjs && electron-builder --win --x64",
     "dist:linux": "node scripts/build.mjs && electron-builder --linux --x64",
-    "test": "node --experimental-strip-types --no-warnings --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\""
+    "test": "node --experimental-strip-types --no-warnings --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\" && node --test licences.test.mjs"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
@@ -48,6 +48,10 @@
           "authdeck",
           "authdeck.cmd"
         ]
+      },
+      {
+        "from": "THIRD-PARTY-LICENCES.txt",
+        "to": "THIRD-PARTY-LICENCES.txt"
       }
     ],
     "artifactName": "AuthDeck-Agent-${version}-${os}-${arch}.${ext}",
@@ -84,7 +88,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "AuthDeck Agent"
+      "shortcutName": "AuthDeck Agent",
+      "packElevateHelper": false
     },
     "linux": {
       "icon": "resources/icon.icns",
@@ -124,6 +129,9 @@
         "libsecret-1-0",
         "libasound2t64 | libasound2",
         "libgbm1"
+      ],
+      "fpm": [
+        "./THIRD-PARTY-LICENCES.txt=/usr/share/doc/authdeck-agent-desktop/THIRD-PARTY-LICENCES.txt"
       ],
       "artifactName": "AuthDeck-Agent-${version}-linux-amd64.${ext}"
     }
