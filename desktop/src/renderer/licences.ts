@@ -11,6 +11,8 @@ const UNREADABLE = 'This page could not be read. The same text is in the file TH
  */
 let page: HTMLElement | null = null;
 let shown = false;
+/** The text didn't come: the next opening asks for it again. */
+let unread = false;
 
 export function showsLicences(): boolean {
   return shown;
@@ -18,6 +20,8 @@ export function showsLicences(): boolean {
 
 export function closeLicences(): void {
   shown = false;
+  if (unread) page = null;
+  unread = false;
 }
 
 export function openLicences(api: DesktopApi, redraw: () => void): void {
@@ -29,8 +33,7 @@ export function openLicences(api: DesktopApi, redraw: () => void): void {
     void api.readLicences().then((text) => {
       if (text === null) {
         made.append(h('p', {}, [UNREADABLE]));
-        // Asked for again the next time the page is opened.
-        page = null;
+        unread = true;
         return;
       }
       made.append(...licenceParagraphs(text).map(({ heading, text: words }) => h(heading ? 'h3' : 'p', {}, [words])));

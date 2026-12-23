@@ -413,7 +413,13 @@ async function licencesBehaviour(page, look, all) {
   await page.evaluate(() => (window.__unreadable = true));
   await page.locator('[data-focus-key="licences"]').click();
   await page.getByText('This page could not be read.').waitFor();
-  steps++;
+  await page.evaluate((value) => window.__push(value), all['files, every state']);
+  expect(await page.getByText('This page could not be read.').isVisible(), where, look, 'a new state takes the page away');
+  // Asked for again, and there this time.
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.evaluate(() => (window.__unreadable = false));
+  await openLicences(page);
+  expect((await page.getByText('This page could not be read.').count()) === 0, where, look, 'the text is not asked for again');
 }
 
 // Pressing
