@@ -1,6 +1,6 @@
 /**
  * Adaptive sheet. Phones: a sheet of paper rising from the bottom, with a line of ink on top, that
- * swipes down to dismiss. Tablets and desktops: a centred panel with a second sheet behind it.
+ * swipes down to dismiss. Tablets and desktops: a centred panel inside a double frame.
  */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {

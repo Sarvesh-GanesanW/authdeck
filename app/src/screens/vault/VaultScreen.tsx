@@ -135,7 +135,7 @@ function Header({ vault, onClose }: { vault: VaultApi; onClose: () => void }) {
       {back}
       <View style={{ marginLeft: 8, flexShrink: 0 }}>{title}</View>
       {summary ? (
-        <Text variant="label" tone="dim" numberOfLines={1} style={{ flexShrink: 1, marginLeft: 4 }}>
+        <Text variant="label" tone="dim" numberOfLines={2} style={{ flexShrink: 1, marginLeft: 4 }}>
           {summary}
         </Text>
       ) : null}

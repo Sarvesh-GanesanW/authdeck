@@ -131,6 +131,21 @@ export function ToastHost() {
   const button = output ? { label: 'Show output', run: () => showOutput(output) } : shown.action;
   const paper = cw.message;
   const sign = SIGNS_BY_TONE[shown.tone];
+  // On a narrow screen it stands under the words, which keep the whole width.
+  const action = button ? (
+    <Press
+      onPress={() => {
+        button.run();
+        dismiss(shown.id);
+      }}
+      style={{ height: TOUCH, paddingHorizontal: compact ? 0 : 8, justifyContent: 'center', alignSelf: compact ? 'flex-start' : 'center', flexShrink: 0 }}
+      accessibilityLabel={button.label}
+    >
+      <Text variant="label" weight="medium" color={paper.link} style={{ textDecorationLine: 'underline' }}>
+        {button.label}
+      </Text>
+    </Press>
+  ) : null;
 
   return (
     <View
@@ -167,21 +182,9 @@ export function ToastHost() {
                 {textOf(shown.detail)}
               </Text>
             ) : null}
+            {compact ? action : null}
           </View>
-          {button ? (
-            <Press
-              onPress={() => {
-                button.run();
-                dismiss(shown.id);
-              }}
-              style={{ height: TOUCH, paddingHorizontal: 8, justifyContent: 'center', flexShrink: 0 }}
-              accessibilityLabel={button.label}
-            >
-              <Text variant="label" weight="medium" color={paper.link} style={{ textDecorationLine: 'underline' }}>
-                {button.label}
-              </Text>
-            </Press>
-          ) : null}
+          {compact ? null : action}
           <Press
             onPress={() => dismiss(shown.id)}
             accessibilityLabel="Dismiss"
