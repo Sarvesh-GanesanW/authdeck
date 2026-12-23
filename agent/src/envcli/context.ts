@@ -22,6 +22,8 @@ export interface EnvCliDeps {
   cwd: string;
   env: NodeJS.ProcessEnv;
   socketPath: string;
+  /** The key the agent on that socket has to know; null where the AuthDeck folder guards the socket. */
+  pipeKey?: string | null;
   stdout: EnvCliOutput;
   stderr: EnvCliOutput;
   /** A yes/no question; returns `fallback` when nobody can answer (no terminal). */
@@ -72,7 +74,7 @@ export async function callAgent<M extends EnvSocketMethod>(
   const onSignal = (signal: NodeJS.Signals) => cancel.abort(signal);
   for (const signal of CANCEL_SIGNALS) process.on(signal, onSignal);
   try {
-    return await askAgent(method, params, { socketPath: deps.socketPath, requestId: randomUUID(), signal: cancel.signal, onProgress });
+    return await askAgent(method, params, { socketPath: deps.socketPath, pipeKey: deps.pipeKey, requestId: randomUUID(), signal: cancel.signal, onProgress });
   } finally {
     for (const signal of CANCEL_SIGNALS) process.off(signal, onSignal);
   }

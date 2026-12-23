@@ -2,7 +2,7 @@
 import readline from 'node:readline/promises';
 
 import { authdeckHome } from '../config';
-import { envSocketPath } from '../envSocketPath';
+import { envSocketPlace } from '../envSocketPath';
 import { runEnvCli } from './cli';
 import { envCore } from './core';
 
@@ -26,7 +26,7 @@ export const finished: Promise<number> = runEnvCli(
     core: envCore,
     cwd: process.cwd(),
     env: process.env,
-    socketPath: envSocketPath(authdeckHome(), process.platform),
+    ...envSocketPlace(authdeckHome(), process.platform),
     stdout: process.stdout,
     stderr: process.stderr,
     confirm,

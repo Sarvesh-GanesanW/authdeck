@@ -116,15 +116,16 @@ describe('env socket path', () => {
       assert.notEqual(newEnvSocketPath(home, 'win32'), pipe);
       const nobody = envSocketPath(home, 'win32');
       assert.ok(nobody.startsWith(home) && !fs.existsSync(nobody), 'no pipe name anyone could take');
-      announcePipe(home, pipe);
+      const key = 'ab'.repeat(32);
+      announcePipe(home, pipe, key);
       assert.equal(envSocketPath(home, 'win32'), pipe);
       withdrawPipe(home, newEnvSocketPath(home, 'win32'));
       assert.equal(envSocketPath(home, 'win32'), pipe, "another agent's name is not taken back");
-      for (const left of [{ pid: 2 ** 30 + 1, pipe }, { pid: process.pid, pipe: '\\\\elsewhere\\pipe\\authdeck-x' }, { pipe }, 'x']) {
+      for (const left of [{ pid: 2 ** 30 + 1, pipe, key }, { pid: process.pid, pipe: '\\\\elsewhere\\pipe\\authdeck-x', key }, { pipe, key }, { pid: process.pid, pipe }, { pid: process.pid, pipe, key: 'short' }, 'x']) {
         fs.writeFileSync(path.join(home, 'agent.pipe'), JSON.stringify(left));
         assert.equal(envSocketPath(home, 'win32'), nobody, JSON.stringify(left));
       }
-      announcePipe(home, pipe);
+      announcePipe(home, pipe, key);
       withdrawPipe(home, pipe);
       assert.deepEqual(fs.readdirSync(home), []);
     } finally {

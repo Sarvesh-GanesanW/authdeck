@@ -16,7 +16,7 @@ import {
   type EnvSocketMethods,
   type EnvSocketProgress,
 } from '../envSocketContract';
-import { announcedPipe, announcePipe, withdrawPipe } from '../envSocketPath';
+import { announcedPipe, announcePipe, askForProof, challengeIn, newPipeKey, pipeProof, withdrawPipe } from '../envSocketPath';
 
 /** Connections open at once; each is one command waiting. */
 export const MAX_SOCKET_CONNECTIONS = 32;
@@ -68,20 +68,24 @@ export class EnvSocketInUse extends Error {
   }
 }
 
-function isAnswering(socketPath: string): Promise<boolean> {
+/** Whether an agent listens there: anyone, or with `key` only one that knows it. */
+function isAnswering(socketPath: string, key: string | null = null): Promise<boolean> {
   return new Promise((resolve) => {
     const probe = net.createConnection(socketPath);
-    probe.once('connect', () => {
+    probe.once('connect', async () => {
+      const answers = key === null || (await askForProof(probe, key));
       probe.destroy();
-      resolve(true);
+      resolve(answers);
     });
-    probe.once('error', () => resolve(false));
+    probe.on('error', () => resolve(false));
   });
 }
 
 export class EnvSocketServer {
   private readonly server: net.Server;
   private readonly connections = new Set<net.Socket>();
+  /** On Windows: what the command wants proved before it says anything. */
+  private readonly pipeKey = newPipeKey();
 
   constructor(private readonly deps: EnvSocketServerDeps) {
     this.server = net.createServer({ allowHalfOpen: false }, (socket) => this.accept(socket));
@@ -94,7 +98,7 @@ export class EnvSocketServer {
     if (platform !== 'win32') await this.clearStaleSocket(socketPath);
     else {
       const other = announcedPipe(home);
-      if (other && (await isAnswering(other))) throw new EnvSocketInUse(home);
+      if (other && (await isAnswering(other.pipe, other.key))) throw new EnvSocketInUse(home);
     }
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
@@ -105,7 +109,7 @@ export class EnvSocketServer {
     });
     // The folder is already the person's alone (0700); the socket is too.
     if (platform !== 'win32') fs.chmodSync(socketPath, 0o600);
-    else announcePipe(home, socketPath);
+    else announcePipe(home, socketPath, this.pipeKey);
   }
 
   close(): Promise<void> {
@@ -168,7 +172,8 @@ export class EnvSocketServer {
     socket.on('end', () => {
       if (!replied) abort.abort();
     });
-    socket.on('data', (chunk: Buffer) => {
+    let proved = false;
+    const receive = (chunk: Buffer): void => {
       if (started) return; // One request per connection; anything after it is ignored.
       const newline = chunk.indexOf(0x0a);
       if (newline < 0) {
@@ -178,10 +183,18 @@ export class EnvSocketServer {
       }
       if (pending.length + newline > ENV_SOCKET_MAX_LINE_BYTES) return failOversized();
       started = true;
-      clearTimeout(firstLine);
       const beforeNewline = chunk.subarray(0, newline);
       const line = (pending.length === 0 ? beforeNewline : Buffer.concat([pending, beforeNewline])).toString('utf8');
       pending = Buffer.alloc(0);
+      const challenge = this.deps.platform === 'win32' && !proved ? challengeIn(line) : null;
+      if (challenge !== null) {
+        proved = true;
+        started = false;
+        firstLine.refresh();
+        socket.write(`${JSON.stringify({ proof: pipeProof(this.pipeKey, challenge) })}\n`);
+        return receive(chunk.subarray(newline + 1));
+      }
+      clearTimeout(firstLine);
       void this.handleLine(line, {
         progress: (progress, id) => {
           if (!replied) write({ id, progress });
@@ -190,7 +203,8 @@ export class EnvSocketServer {
         fail,
         signal: abort.signal,
       });
-    });
+    };
+    socket.on('data', receive);
   }
 
   private async handleLine(

@@ -15,6 +15,7 @@ import {
   type SendFileProgress,
   type SendFileState,
 } from '../envSocketContract';
+import { askForProof } from '../envSocketPath';
 import { EnvCliCancelled, EnvCliFailure } from './failure';
 
 /** Connection errors that mean nobody is listening: the agent isn't running. */
@@ -22,6 +23,8 @@ const AGENT_DOWN_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ENOTSOCK', 'ECONNRE
 
 export interface AgentCall {
   socketPath: string;
+  /** On Windows: the listener must know this key, or it hears nothing (envSocketPath.ts). */
+  pipeKey?: string | null;
   /** The socket request's id, which the agent's lines echo. */
   requestId: string;
   onProgress(progress: EnvSocketProgress): void;
@@ -52,16 +55,21 @@ export function askAgent<M extends EnvSocketMethod>(method: M, params: EnvSocket
     if (call.signal.aborted) return onAbort();
     call.signal.addEventListener('abort', onAbort);
 
-    socket.on('connect', () => {
+    const noAgent = () => finish(() => reject(new EnvCliFailure({ code: 'agent-unavailable' })));
+    socket.on('connect', async () => {
+      if (call.pipeKey && !(await askForProof(socket, call.pipeKey))) return noAgent();
+      if (settled) return;
       connected = true;
+      socket.on('data', receive);
       socket.write(`${JSON.stringify(request)}\n`);
     });
     socket.on('error', (err: NodeJS.ErrnoException) => {
+      if (!connected && call.pipeKey) return noAgent();
       if (!connected && AGENT_DOWN_CODES.has(err.code ?? '')) finish(() => reject(new EnvCliFailure({ code: 'agent-unavailable' })));
       else fail(`The connection to AuthDeck Agent failed (${err.code ?? err.message}).`);
     });
-    socket.on('close', () => fail('AuthDeck Agent closed the connection without answering.'));
-    socket.on('data', (chunk: Buffer) => {
+    socket.on('close', () => (connected ? fail('AuthDeck Agent closed the connection without answering.') : noAgent()));
+    const receive = (chunk: Buffer) => {
       if (settled) return;
       const firstNewline = chunk.indexOf(0x0a);
       if (firstNewline < 0) {
@@ -78,7 +86,7 @@ export function askAgent<M extends EnvSocketMethod>(method: M, params: EnvSocket
         handleLine(line);
       }
       if (!settled && pending.length > ENV_SOCKET_MAX_LINE_BYTES) failOversized();
-    });
+    };
 
     function handleLine(line: string): void {
       const message = parseMessage(line, request.id);

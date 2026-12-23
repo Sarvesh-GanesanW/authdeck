@@ -5,8 +5,9 @@
  *
  * Socket
  * - A Unix socket (mode 0600, in the 0700 AuthDeck folder), or on Windows a named pipe whose name
- *   only that folder tells (envSocketPath.ts). Only the person's own processes reach it; anything
- *   running as them could anyway.
+ *   only that folder tells. There the command sends `{"prove": …}` first and goes on only when the
+ *   agent answered with a proof that it knows the key in that folder (envSocketPath.ts). Only the
+ *   person's own processes reach it; anything running as them could anyway.
  * - One request per connection. The command writes one EnvSocketRequest line; the agent answers
  *   with any number of progress lines, then one reply line, and closes. Lines are UTF-8 JSON
  *   ending in "\n", each at most ENV_SOCKET_MAX_LINE_BYTES.

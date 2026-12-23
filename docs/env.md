@@ -882,10 +882,11 @@ From BSD sysexits where one fits. `run` otherwise exits with its child's code.
 
 - **The socket.** The command talks to the agent over a Unix socket, `agent.sock` in the AuthDeck
   folder (`~/.authdeck`, mode 0600 in a 0700 folder), or a named pipe on Windows. The pipe gets a new
-  random name at every start, written to `agent.pipe` in the AuthDeck folder, so another person signed
-  in on the computer can't wait there in the agent's place. Only your own processes reach it; anything
-  running as you could reach your secrets anyway. One request per connection, one line of JSON each
-  way plus progress lines while devices are asked.
+  random name and a key at every start, both written to `agent.pipe` in the AuthDeck folder. Before the
+  command sends a request there, the listener has to prove that it knows the key, so another person
+  signed in on the computer who takes a name that was left behind hears nothing. Only your own
+  processes reach the agent; anything running as you could reach your secrets anyway. One request per
+  connection, one line of JSON each way plus progress lines while devices are asked.
 - **What it remembers.** Each request names the set file the command read and checked, which is how
   the agent learns working trees. `<AuthDeck folder>/env/projects.json` (owner-only) lists the set
   files it has seen (at most 512, the oldest forgotten first) and the remembered head of every set
