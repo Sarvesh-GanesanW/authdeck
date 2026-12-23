@@ -98,7 +98,7 @@ On Windows, a program in the current folder needs `.\` in front (`authdeck env r
 
 ### On your computer
 
-Download AuthDeck Agent from [authdeck.in](https://authdeck.in/#download), which also lists each file's SHA-256:
+Download AuthDeck Agent from [authdeck.in/authdeck](https://authdeck.in/authdeck#download), which also lists each file's SHA-256:
 
 | System | File |
 | --- | --- |
@@ -121,8 +121,8 @@ If you'd rather run it in a terminal, the agent is also a single Node script. Se
 
 ### On your tablet or phone
 
-- **Android:** on the device, download the APK from [authdeck.in](https://authdeck.in/#download) and open it. Android will ask you to allow installs from your browser first.
-- **iPhone and iPad:** [authdeck.in](https://authdeck.in/#download) has an unsigned IPA for sideloading tools that sign it with your own Apple ID, or you can build it with Xcode (see below).
+- **Android:** on the device, download the APK from [authdeck.in/authdeck](https://authdeck.in/authdeck#download) and open it. Android will ask you to allow installs from your browser first.
+- **iPhone and iPad:** [authdeck.in/authdeck](https://authdeck.in/authdeck#download) has an unsigned IPA for sideloading tools that sign it with your own Apple ID, or you can build it with Xcode (see below).
 
 ### Updating
 

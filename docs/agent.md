@@ -13,7 +13,7 @@ file, so use one or the other, not both at once: the second one to start finds t
 ## The desktop app
 
 Download the installer for your system from
-[authdeck.in](https://authdeck.in/#download):
+[authdeck.in/authdeck](https://authdeck.in/authdeck#download):
 
 | System | File |
 |---|---|

@@ -1,7 +1,7 @@
 # Changes
 
 What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
-[authdeck.in](https://authdeck.in/#download).
+[authdeck.in/authdeck](https://authdeck.in/authdeck#download).
 
 ## 0.6.0
 
