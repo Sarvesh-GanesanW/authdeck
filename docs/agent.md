@@ -173,9 +173,10 @@ To allow one, open AuthDeck Agent and click Websites:
    its keys over, and the website shows them.
 
 The list can only be changed in this window. There is no command for it, and no request from a
-website or a phone changes it. One browser can be taken away on its own. Each website can have up to 8 browsers; pairing one more puts out the
-one that wasn't used for the longest time. Taking a website off the list cuts its browsers off at
-once, and `devices --revoke-all` unpairs them with everything else.
+website or a phone changes it. Each website can have up to 8 browsers; pairing one more puts out the
+one that wasn't used for the longest time. One browser can be taken away on its own. Taking a website
+off the list cuts all its browsers off at once, and `devices --revoke-all` unpairs them with
+everything else.
 
 The browser and the agent have to be on the same computer. Chrome and Edge ask you once whether the
 website may reach apps on this computer; the website needs that. Safari may refuse to connect a
@@ -212,8 +213,7 @@ What it never gets:
 A page can press every key you see there, as often as the agent allows, so think about what your keys
 do before you allow a website. If a key deletes something, let it ask first.
 
-The tests go through every request the agent knows and try each of them as a website. A new request
-is closed to websites until somebody opens it on purpose: without a decision the agent doesn't build.
+Every other request is refused, whatever a website sends.
 
 ### Keys of the website on your phone
 
