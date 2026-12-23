@@ -3,8 +3,9 @@
  * Looks at everything visible and gives back what is wrong with it. `more` is true after it has
  * scrolled further down and there is something new to look at. With `back` it only scrolls up again.
  */
-export function audit({ first, back, cut = [] } = {}) {
-  const MIN_PRESS = 44;
+export function audit({ first, back, cut = [], mouse = false } = {}) {
+  // A finger needs 44; a mouse hits a row of a menu that is 32 high.
+  const MIN_PRESS = mouse ? 32 : 44;
   const scrollers = () =>
     [...document.querySelectorAll('*')].filter((e) => {
       const s = getComputedStyle(e);
@@ -181,9 +182,9 @@ export function audit({ first, back, cut = [] } = {}) {
   }
 
   // Things to press. A small one in the corner of a larger one (taking a key away) may be smaller.
-  const CORNER = 32;
+  const CORNER = mouse ? 22 : 32;
   const pressed = [];
-  const PRESSES = 'button,a[href],input,textarea,[role="button"],[role="tab"],[role="radio"],[role="switch"],[role="checkbox"],[role="link"]';
+  const PRESSES = 'button,a[href],input,textarea,[role="button"],[role="tab"],[role="radio"],[role="switch"],[role="checkbox"],[role="link"],[role="menuitem"]';
   const covers = (r, seen) => r.left <= seen.left + 1 && r.right >= seen.right - 1 && r.top <= seen.top + 1 && r.bottom >= seen.bottom - 1;
   for (const e of document.querySelectorAll(PRESSES)) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || opacityOf(e) < 0.05 || e.closest('[aria-hidden="true"]')) continue;
@@ -200,7 +201,7 @@ export function audit({ first, back, cut = [] } = {}) {
     if (!e.getAttribute('aria-label') && !words(e) && !e.getAttribute('placeholder')) problems.add(`nameless: ${e.outerHTML.slice(0, 80)}`);
     const field = /INPUT|TEXTAREA/.test(e.tagName);
     // A link between words may be lower than a button; its touch area reaches further than its box.
-    const least = field || e.getAttribute('role') === 'link' ? 30 : MIN_PRESS;
+    const least = field || e.getAttribute('role') === 'link' ? 30 : e.getAttribute('role') === 'switch' && mouse ? 20 : MIN_PRESS;
     if ((r.left < -1 || r.right > vw + 1) && !inScroller(e)) problems.add(`outside of the screen: "${say}"`);
     pressed.push({ e, seen, say, least, field, r, size: r.width * r.height, wide: r.width > vw * 0.95 && r.height > vh * 0.95 });
   }

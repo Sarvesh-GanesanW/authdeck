@@ -4,13 +4,17 @@
 // signs too pale for what they lie on, things too small to press, and errors.
 //
 //   node tools/try-look.mjs                     everything (builds the app first)
-//   node tools/try-look.mjs --web <folder>      with an export that is there already
-//   node tools/try-look.mjs --only deck,edit    some parts (the names in PARTS below, and computer)
+//   node tools/try-look.mjs --web <folder>      with an export that is there already (--files <folder>: the
+//                                               one with made-up file transfers)
+//   node tools/try-look.mjs --only deck,edit    some parts (the names in PARTS below, computer,
+//                                               and those in look-window.mjs and look-files.mjs)
 //   node tools/try-look.mjs --on phone          one device (see DEVICES)
 //
 // Nothing leaves this computer: every request to another address is stopped and counts as a
 // mistake. The part "computer" starts the agent of this repository in its dry-run mode, which writes
 // down what a key would do and presses nothing, with a home folder of its own, and only on 127.0.0.1.
+// Beside that there are the window of the computer deck (look-window.mjs), with AuthDeck Agent's side
+// made up or, in "window computer", with that agent, and file transfer (look-files.mjs).
 //
 // It takes no pictures. It needs an installed Chrome and playwright-core (PLAYWRIGHT_CORE names its
 // folder; without it a copy in one of the projects beside this one is used).
@@ -24,6 +28,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { audit } from './look-audit.mjs';
+import { fakeDeck } from './look-deck.mjs';
+import { filesParts } from './look-files.mjs';
+import { windowParts } from './look-window.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(root, 'app');
@@ -35,8 +42,9 @@ const option = (name) => {
 const only = option('only')?.split(',');
 const onDevice = option('on')?.split(',');
 
-const WEB_PORT = 8791;
-const AGENT_PORT = 8792;
+const WEB_PORT = 8761;
+const AGENT_PORT = 8762;
+const FILES_PORT = 8763;
 const PATIENCE = 20_000;
 /** Parts tried at the same time. */
 const SIDE_BY_SIDE = 3;
@@ -48,6 +56,25 @@ const DEVICES = {
   tablet: { width: 820, height: 1180, touch: true },
   'tablet on its side': { width: 1280, height: 800, touch: true },
 };
+/** The window of the computer deck: a mouse and a keyboard, from as narrow as it goes to a full screen. */
+const WINDOWS = {
+  'narrow window': { width: 360, height: 640 },
+  'small window': { width: 640, height: 480 },
+  window: { width: 1024, height: 720 },
+  'large window': { width: 1440, height: 900 },
+  'full screen': { width: 2560, height: 1440 },
+};
+const WINDOW_LOOKS = [
+  ['narrow window', 'paper'],
+  ['small window', 'graphite'],
+  ['window', 'paper'],
+  ['window', 'graphite'],
+  ['window', 'tide'],
+  ['large window', 'tide'],
+  ['full screen', 'paper'],
+  ['full screen', 'graphite'],
+];
+const sizeOf = (device) => DEVICES[device] ?? WINDOWS[device];
 /** Every device once in each of the two main schemes, and Tide on one of each kind. */
 const LOOKS = [
   ['phone', 'paper'],
@@ -82,14 +109,25 @@ function findPlaywright() {
   throw new Error('playwright-core was not found. Set PLAYWRIGHT_CORE to its folder.');
 }
 
+function exportWeb(out, more = [], env = {}) {
+  const done = spawnSync('npx', ['expo', 'export', '-p', 'web', '--output-dir', out, ...more], { cwd: appDir, env: { ...process.env, ...env }, shell: process.platform === 'win32', encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(`The app did not build:\n${done.stdout}\n${done.stderr}`);
+  return out;
+}
+
 function buildWeb() {
   const given = option('web');
   if (given) return path.resolve(given);
-  const out = path.join(work, 'web');
   console.log('Building the browser version of the app');
-  const done = spawnSync('npx', ['expo', 'export', '-p', 'web', '--output-dir', out], { cwd: appDir, shell: process.platform === 'win32', encoding: 'utf8' });
-  if (done.status !== 0) throw new Error(`The app did not build:\n${done.stdout}\n${done.stderr}`);
-  return out;
+  return exportWeb(path.join(work, 'web'));
+}
+
+/** The app with made-up file transfers in it (app/src/transfer/shots.ts), a debug build. */
+function buildFiles() {
+  const given = option('files');
+  if (given) return path.resolve(given);
+  console.log('Building the app with made-up file transfers');
+  return exportWeb(path.join(work, 'files'), ['--dev', '--clear'], { EXPO_PUBLIC_AUTHDECK_TRANSFER_SHOTS: '1' });
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.ttf': 'font/ttf', '.png': 'image/png', '.ico': 'image/x-icon', '.wav': 'audio/wav', '.mp3': 'audio/mpeg' };
@@ -105,7 +143,7 @@ const HELLO = {
   port: WEB_PORT,
 };
 
-function serve(folder) {
+function serve(folder, port = WEB_PORT) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname.endsWith('/hello')) {
@@ -120,7 +158,7 @@ function serve(folder) {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(WEB_PORT, '127.0.0.1', () => resolve(server));
+    server.listen(port, '127.0.0.1', () => resolve(server));
   });
 }
 
@@ -208,7 +246,18 @@ class Tour {
   }
 
   get compact() {
-    return Math.min(DEVICES[this.device].width, DEVICES[this.device].height) < 600;
+    const { width, height } = sizeOf(this.device);
+    return (this.inWindow ? width : Math.min(width, height)) < 600;
+  }
+
+  /** The key editor opens as a sheet, not beside the deck. */
+  get editsInSheet() {
+    return this.compact || sizeOf(this.device).width < 900;
+  }
+
+  /** The app is the computer deck, not a phone or a tablet. */
+  get inWindow() {
+    return this.device in WINDOWS;
   }
 
   problem(text) {
@@ -216,28 +265,49 @@ class Tour {
     problems.push({ look: `${this.device}, ${this.scheme}`, where: this.where, text });
   }
 
-  /** Opens the app afresh with what is saved on the device; `marks` are the notes a last launch left beside it. */
-  async open(saved, query = '', marks = {}) {
+  /**
+   * Opens the app afresh with what is saved on the device; `marks` are the notes a last launch left
+   * beside it, `deck` what AuthDeck Agent's side of a window is like (look-deck.mjs).
+   */
+  async open(saved, query = '', marks = {}, deck = {}) {
     await this.page.goto(`http://127.0.0.1:${WEB_PORT}/blank.txt`).catch(() => undefined);
     await this.page.evaluate(
-      ([value, beside]) => {
+      ([value, beside, agentSide]) => {
         localStorage.clear();
+        if (agentSide) sessionStorage.setItem('look-deck', agentSide);
         if (value !== null) localStorage.setItem('authdeck-v1', value);
         for (const [name, note] of Object.entries(beside)) localStorage.setItem(name, note);
       },
-      [saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved), marks],
+      [saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved), marks, this.inWindow ? JSON.stringify(deck) : null],
     );
     await this.page.goto(`http://127.0.0.1:${WEB_PORT}/${query}`);
     await this.page.waitForFunction(() => document.querySelector('#root')?.textContent, null, { timeout: PATIENCE });
   }
 
+  /** The one of `found` a person sees: not on a page of keys beside this one, not under a sheet. */
+  inSight(found) {
+    return found.filter({ visible: true }).and(this.page.locator(':not([inert] *)')).last();
+  }
+
+  /** Opens the build with the made-up file transfers. */
+  async openFiles(query) {
+    await this.page.goto(`http://127.0.0.1:${FILES_PORT}/blank.txt`).catch(() => undefined);
+    await this.page.evaluate(() => localStorage.clear());
+    await this.page.goto(`http://127.0.0.1:${FILES_PORT}/${query}`);
+    await this.page.waitForFunction(() => document.querySelector('#root')?.textContent, null, { timeout: PATIENCE });
+  }
+
+  get width() {
+    return sizeOf(this.device).width;
+  }
+
   button(name, exact = true) {
-    return this.page.getByRole('button', { name, exact }).filter({ visible: true }).last();
+    return this.inSight(this.page.getByRole('button', { name, exact }));
   }
 
   async press(name, role = 'button', exact = true) {
     steps++;
-    const target = this.page.getByRole(role, { name, exact }).filter({ visible: true }).last();
+    const target = this.inSight(this.page.getByRole(role, { name, exact }));
     await target.click({ timeout: PATIENCE });
   }
 
@@ -303,7 +373,7 @@ class Tour {
     await this.settle();
     const found = new Set();
     for (let part = 0; part < 14; part++) {
-      const { problems: seen, more } = await this.page.evaluate(audit, { first: part === 0, cut: cut.map(String) });
+      const { problems: seen, more } = await this.page.evaluate(audit, { first: part === 0, cut: cut.map(String), mouse: this.inWindow });
       for (const text of seen) found.add(text);
       checked++;
       if (!more) break;
@@ -383,9 +453,9 @@ const PARTS = {
 
     // The menu of a key.
     await t.button(/^Stop/, false).click({ delay: 900 });
-    await t.button('Duplicate').waitFor({ timeout: PATIENCE });
+    await t.page.getByRole('menuitem', { name: 'Duplicate' }).waitFor({ timeout: PATIENCE });
     await t.look('Menu of a key', { cut: [/…$/] });
-    await t.press('Move to page');
+    await t.press('Move to page', 'menuitem');
     await t.look('Move a key');
     await t.press('Move to Git');
     await t.reads('Moved to Git');
@@ -469,7 +539,7 @@ const PARTS = {
     await t.press('Add a key in slot 4');
     await t.reads('When pressed');
     await t.look('A new key');
-    await t.press(t.compact || t.device === 'tablet' ? 'Close' : 'Done editing this key');
+    await t.press(t.editsInSheet ? 'Close' : 'Done editing this key');
     await t.settle();
 
     // The settings of a page.
@@ -851,6 +921,9 @@ const PARTS = {
   },
 };
 
+const { parts: WINDOW_PARTS, withAgent: WINDOW_WITH_AGENT } = windowParts({ PATIENCE, PARTS, savedState, work });
+const FILES_PARTS = filesParts({ PATIENCE, work });
+
 // The agent of this repository, dry, at home in the temporary folder, only on this computer
 
 async function startAgent() {
@@ -859,15 +932,29 @@ async function startAgent() {
   // Without this folder PowerShell writes its cache into the folder it was started in.
   const local = path.join(home, 'AppData', 'Local');
   fs.mkdirSync(local, { recursive: true });
-  const loopback = path.join(work, 'only-here.mjs');
+  // Only on this computer, and on Windows under a name of its own: the pipe of the agent is called
+  // after the user there, whatever the home folder says, and a real agent may be running.
+  const guard = path.join(work, 'only-here.mjs');
+  const user = `look-${randomBytes(6).toString('hex')}`;
   fs.writeFileSync(
-    loopback,
-    "import net from 'node:net';\nconst listen = net.Server.prototype.listen;\n" +
-      "net.Server.prototype.listen = function (...a) { return listen.apply(this, a.map((v) => (v === '0.0.0.0' ? '127.0.0.1' : v))); };\n",
+    guard,
+    "import net from 'node:net';\nimport os from 'node:os';\nimport { syncBuiltinESMExports } from 'node:module';\nconst listen = net.Server.prototype.listen;\n" +
+      "net.Server.prototype.listen = function (...a) { return listen.apply(this, a.map((v) => (v === '0.0.0.0' ? '127.0.0.1' : v))); };\n" +
+      `const userInfo = os.userInfo;\nos.userInfo = (options) => ({ ...userInfo(options), username: '${user}' });\nsyncBuiltinESMExports();\n`,
   );
   const env = { ...process.env, HOME: home, USERPROFILE: home, AUTHDECK_HOME: path.join(home, '.authdeck'), LOCALAPPDATA: local, APPDATA: local, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home };
-  const run = (args) =>
-    spawn(process.execPath, ['--import', 'tsx', '--import', pathToFileURL(loopback).href, 'src/cli.ts', ...args], { cwd: agentDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const tsx = pathToFileURL(createRequire(path.join(agentDir, 'package.json')).resolve('tsx')).href;
+  const script = (file, args, cwd = agentDir) =>
+    spawn(process.execPath, ['--import', tsx, '--import', pathToFileURL(guard).href, file, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const run = (args) => script(path.join(agentDir, 'src', 'cli.ts'), args);
+  /** Runs to the end and gives back what it wrote and its exit code. */
+  const finished = (child) =>
+    new Promise((resolve) => {
+      let text = '';
+      child.stdout.on('data', (d) => (text += d));
+      child.stderr.on('data', (d) => (text += d));
+      child.once('exit', (code) => resolve({ code, text }));
+    });
   const agent = run(['--dry-run', '--port', String(AGENT_PORT)]);
   let log = '';
   agent.stdout.on('data', (d) => (log += d));
@@ -894,6 +981,27 @@ async function startAgent() {
       }
       throw new Error(`No PIN:\n${text}`);
     },
+    /** What AuthDeck Agent hands its own deck: pairing opened, with the link of the QR code and the PIN. */
+    async ticket() {
+      const file = path.join(work, 'ticket.mts');
+      const from = (name) => JSON.stringify(pathToFileURL(path.join(agentDir, 'src', `${name}.ts`)).href);
+      fs.writeFileSync(
+        file,
+        `import { generatePairSecret, generatePin, loadConfig, loadLinkKey, updateConfig } from ${from('config')};\n` +
+          `import { Pairing } from ${from('pairing')};\nimport { pairUrl } from ${from('banner')};\n` +
+          'const home = process.env.AUTHDECK_HOME;\n' +
+          'const pairing = new Pairing({ load: () => loadConfig(home), update: (change) => updateConfig(home, change), newPin: generatePin, newPairSecret: generatePairSecret });\n' +
+          'const { pin, pairSecret, closesAt } = pairing.openWindow(60_000);\n' +
+          `console.log(JSON.stringify({ pairUrl: pairUrl({ name: loadConfig(home).name, port: ${AGENT_PORT}, hosts: ['127.0.0.1'], linkKey: loadLinkKey(home).public, pairSecret }), pin, closesAt }));\n`,
+      );
+      const { code, text } = await finished(script(file, []));
+      if (code !== 0) throw new Error(`No ticket:\n${text}`);
+      return JSON.parse(text);
+    },
+    /** Unpairs every device, as a person at this computer would. */
+    unpairAll: () => finished(run(['devices', '--revoke-all'])),
+    /** `authdeck env ...` in a folder of its own. */
+    env: (args, cwd) => finished(script(path.join(agentDir, 'src', 'envcli', 'main.ts'), ['env', ...args], cwd)),
   };
 }
 
@@ -954,7 +1062,7 @@ async function withComputer(t) {
     await t.settle();
     await t.look('Choosing a folder', { cut: [/./] });
     await t.press('Cancel');
-    await t.press(t.compact ? 'Close' : 'Done editing this key');
+    await t.press(t.editsInSheet ? 'Close' : 'Done editing this key');
     await t.settle();
     await t.press('Done');
 
@@ -969,22 +1077,35 @@ async function withComputer(t) {
   }
 }
 
+/** The computer deck with a real agent, dry: pairing without typing, a real vault, a real env set, and an unpairing. */
+async function withDeck(t) {
+  const agent = await startAgent();
+  try {
+    await t.page.exposeFunction('lookTicket', () => agent.ticket());
+    await WINDOW_WITH_AGENT(t, agent);
+  } finally {
+    await agent.stop();
+  }
+}
+
 // All of it
 
 async function main() {
-  const web = buildWeb();
-  const server = await serve(web);
+  const unknown = only?.filter((name) => !(name in PARTS) && !(name in WINDOW_PARTS) && !(name in FILES_PARTS) && name !== 'computer' && name !== 'window computer') ?? [];
+  if (unknown.length > 0) throw new Error(`There is no part called ${unknown.join(', ')}`);
+  const servers = [await serve(buildWeb())];
+  const files = Object.keys(FILES_PARTS).some((name) => !only || only.includes(name));
+  if (files) servers.push(await serve(buildFiles(), FILES_PORT));
   const playwright = findPlaywright();
   const { chromium } = createRequire(import.meta.url)(playwright);
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const unknown = only?.filter((name) => !(name in PARTS) && name !== 'computer') ?? [];
-  if (unknown.length > 0) throw new Error(`There is no part called ${unknown.join(', ')}`);
 
   const start = async (device, scheme) => {
-    const { width, height, touch } = DEVICES[device];
+    const { width, height, touch = false } = sizeOf(device);
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, colorScheme: scheme === 'graphite' ? 'dark' : 'light', permissions: [] });
     const page = await context.newPage();
     const t = new Tour(page, device, scheme);
+    if (device in WINDOWS) await page.addInitScript(fakeDeck);
     page.setDefaultTimeout(PATIENCE);
     page.on('pageerror', (e) => t.problem(`error: ${e.message.split('\n')[0]}`));
     page.on('console', (m) => {
@@ -1011,7 +1132,7 @@ async function main() {
     try {
       await part(t);
     } catch (e) {
-      t.problem(`stopped here: ${e.message.split('\n').slice(0, 2).join(' ')}`);
+      t.problem(`stopped here: ${e.message.split('\n').slice(0, 4).map((line) => line.trim()).join(' ')}`);
     }
     await context.close();
     const mine = t.count;
@@ -1022,8 +1143,14 @@ async function main() {
   try {
     for (const [device, scheme] of LOOKS) {
       if (onDevice && !onDevice.includes(device)) continue;
-      for (const [name, part] of Object.entries(PARTS)) {
+      for (const [name, part] of Object.entries({ ...PARTS, ...FILES_PARTS })) {
         if (name === 'audit' && device !== 'phone') continue;
+        if (!only || only.includes(name)) queue.push(() => run(device, scheme, name, part));
+      }
+    }
+    for (const [device, scheme] of WINDOW_LOOKS) {
+      if (onDevice && !onDevice.includes(device)) continue;
+      for (const [name, part] of Object.entries(WINDOW_PARTS)) {
         if (!only || only.includes(name)) queue.push(() => run(device, scheme, name, part));
       }
     }
@@ -1036,9 +1163,14 @@ async function main() {
         if (!onDevice || onDevice.includes(device)) await run(device, scheme, 'computer', withComputer);
       }
     }
+    if (!only || only.includes('window computer')) {
+      for (const [device, scheme] of [['window', 'paper'], ['small window', 'graphite']]) {
+        if (!onDevice || onDevice.includes(device)) await run(device, scheme, 'window computer', withDeck);
+      }
+    }
   } finally {
     await browser.close();
-    await new Promise((r) => server.close(r));
+    await Promise.all(servers.map((server) => new Promise((r) => server.close(r))));
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 
