@@ -23,6 +23,8 @@ const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 const OPEN_TIMEOUT_MS = 8000;
 /** A browser may ask its person first whether the page may speak with this computer. */
 const FIRST_OPEN_TIMEOUT_MS = 60_000;
+/** A program that takes the connection and then says nothing is not the agent. */
+const SHAKE_TIMEOUT_MS = 20_000;
 /** Longer than a key may run or the computer may ask. */
 const REQUEST_TIMEOUT_MS = 15 * 60_000;
 
@@ -176,11 +178,15 @@ function refusalOf(text: string): ProtocolError {
 
 /** Handshake errors in one shape: what the computer said is a DeckRefused. */
 async function shaking<T>(frames: Frames, steps: () => Promise<T>): Promise<T> {
+  let late: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await steps();
+    const silence = new Promise<never>((_, reject) => (late = setTimeout(() => reject(new DeckUnreachable()), SHAKE_TIMEOUT_MS)));
+    return await Promise.race([steps(), silence]);
   } catch (err) {
     frames.close();
     throw err instanceof LinkRefusal ? new DeckRefused(err.error) : err;
+  } finally {
+    clearTimeout(late);
   }
 }
 
@@ -225,17 +231,17 @@ export class DeckLink {
     const key = await BrowserKey.open(subtle(), computer.pair);
     await key.prepare(computer.agentKey);
     const frames = await Frames.open(computer.port, OPEN_TIMEOUT_MS);
-    const link = await shaking(frames, async () => {
+    return shaking(frames, async () => {
       const client = new SessionClient(key, computer.agentKey, random);
       frames.send(client.hello());
       const accept = await frames.next();
       await key.prepareFor(accept);
       const { channel, agent } = client.accept(accept, MAX_MESSAGE_BYTES);
-      return new DeckLink(frames, channel, agent);
+      const link = new DeckLink(frames, channel, agent);
+      // The agent counts a session from its first encrypted request.
+      await link.request('ping', {});
+      return link;
     });
-    // The agent counts a session from its first encrypted request.
-    await link.request('ping', {});
-    return link;
   }
 
   /** Rejects with DeckRefused when the computer says no, and DeckUnreachable when the link ends first. */
