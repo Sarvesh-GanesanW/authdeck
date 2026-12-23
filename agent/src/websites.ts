@@ -101,6 +101,7 @@ const WEBSITE_MAY: { readonly [M in Method | EnvMethod | DeckMethod]: M extends 
   'deck.list': true,
   'deck.icons': true,
   'deck.press': true,
+  'deck.offer': true,
   'work.folders': true,
   'work.start': true,
   'work.wrap': true,

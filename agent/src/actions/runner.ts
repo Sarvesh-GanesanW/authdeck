@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { AppCatalog } from '../apps/catalog';
 import type { InstalledApp } from '../apps/types';
+import type { SiteKeys } from '../deck/siteKeys';
 import { AgentError } from '../errors';
 import type { ExecuteOptions, Executor } from '../executor';
 import { resolveUserPath } from '../host';
@@ -21,6 +22,8 @@ export interface RunnerDeps {
   executor: Executor;
   runBackground: (shell: ShellInvocation, cwd: string, timeoutSec: number) => Promise<BackgroundOutcome>;
   log: (line: string) => void;
+  /** Keys of allowed websites, which the phone opens like an app. */
+  siteKeys?: SiteKeys;
 }
 
 /** Steps that can start an app, so a later step aimed at that app waits for it to come up. */
@@ -68,6 +71,11 @@ export class ActionRunner {
     const { actions, ctx } = this.deps;
     switch (action.type) {
       case 'launch':
+        if (this.deps.siteKeys?.has(action.appId)) {
+          const { url, note } = await this.deps.siteKeys.press(action.appId);
+          if (url) await this.execute(actions.url(normalizeUrl(url), ctx));
+          return note ? { note } : {};
+        }
         return this.execute(actions.launch(await this.app(action.appId, action.appName), ctx));
       case 'hotkey': {
         const focus = action.focusAppId ? actions.focus(await this.app(action.focusAppId), ctx, startWaitMs) : [];

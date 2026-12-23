@@ -18,6 +18,7 @@ import { RateLimiter, type RateLimit } from '../rateLimit';
 import type { WorkRecipes } from '../work/recipes';
 import { checkedPages, keyView, publicKeyId, runsCommand, stepsOf } from './pages';
 import type { DeckLinkPort, DeckPeer } from './peers';
+import type { SiteKeys } from './siteKeys';
 
 const DECK_FILE = 'deck.json';
 const MAX_ICON_KEYS = 48;
@@ -68,6 +69,7 @@ export interface DeckAgentDeps {
   icons: IconService;
   runner: ActionRunner;
   work: WorkRecipes;
+  siteKeys: SiteKeys;
   /** Without a window to ask in, a marked key is refused. */
   ask?: AskHere;
   log: (line: string) => void;
@@ -132,6 +134,7 @@ export class DeckAgent implements DeckLinkHandler {
     const signature = this.signature();
     if (signature === this.seen) return;
     this.seen = signature;
+    this.deps.siteKeys.settingsChanged();
     const wanted = this.wanted();
     const paired = new Set(this.deps.config().devices.map((d) => d.deviceId));
     const kept = new Map([...this.shares].filter(([deviceId]) => wanted && paired.has(deviceId)));
@@ -178,6 +181,11 @@ export class DeckAgent implements DeckLinkHandler {
       case 'deck.press':
         take(limits.press);
         return this.press(peer, params.key);
+      case 'deck.offer':
+        take(limits.share);
+        // Only for a website's own session: the address the agent will call is the one it came from.
+        if (peer.site === null) throw badRequest('Only a website offers keys.');
+        return this.deps.siteKeys.offer(peer.site, params);
       case 'work.folders':
         take(limits.read);
         return { folders: await this.deps.work.folders() } satisfies DeckMethods['work.folders']['result'];

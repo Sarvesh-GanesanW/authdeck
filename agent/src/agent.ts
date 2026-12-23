@@ -42,7 +42,8 @@ import { PAIRING_WINDOW_MS, Pairing, allowedWebsites, type PairingWindow } from 
 import { WinHelper } from './platform/winHelper';
 import { DeckAgent, type AskHere } from './deck/deckAgent';
 import { WebsiteControl } from './deck/control';
-import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, WORK_FEATURE, type AgentFeature, type AgentInfo, type Platform } from './protocol';
+import { SiteKeys } from './deck/siteKeys';
+import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, SITE_KEYS_FEATURE, WORK_FEATURE, type AgentFeature, type AgentInfo, type Platform } from './protocol';
 import { AgentServer, type ServerDeps } from './server';
 import { createToolLookup } from './which';
 import { VaultAuthors } from './vaultAuthors';
@@ -179,7 +180,20 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   };
 
   let server: AgentServer | null = null;
-  const catalog = new AppCatalog(scannerFor(host), () => server?.broadcast('apps.changed', {}));
+  // agent.json as last read or written. The pairing check before every request reads this, not the
+  // file: this process's writes land here at once, other processes' through the watch below.
+  let cachedConfig = config;
+  const readConfig = () => cachedConfig;
+  const siteKeys = new SiteKeys({
+    home,
+    config: readConfig,
+    changed: () => {
+      server?.broadcast('apps.changed', {});
+      emit({ type: 'websites.changed' });
+    },
+    log,
+  });
+  const catalog = new AppCatalog(scannerFor(host), () => server?.broadcast('apps.changed', {}), () => siteKeys.entries());
   const winHelper = host.platform === 'windows' ? new WinHelper(home) : null;
   const scratchDir = path.join(home, 'run');
   removeOldRunScripts(scratchDir);
@@ -198,6 +212,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
         }
       : runBackgroundCommand,
     log,
+    siteKeys,
   });
 
   const focusDeps = { platform: host.platform, env: host.env, hasTool: host.hasTool, apps: () => catalog.snapshot(), winHelper };
@@ -214,7 +229,7 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
   );
 
   const envAgent = await startEnv(home, options, log);
-  const features: AgentFeature[] = [DECK_FEATURE, WORK_FEATURE];
+  const features: AgentFeature[] = [DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE];
   if (envAgent) features.unshift(ENV_FEATURE);
   agentInfo.features = features;
 
@@ -243,9 +258,6 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     }
   };
   // The agent never waits long for agent.json: a write that can't get the lock fails at once.
-  // agent.json as last read or written. The pairing check before every request reads this, not the
-  // file: this process's writes land here at once, other processes' through the watch below.
-  let cachedConfig = config;
   const update = (change: (config: AgentConfig) => void) => {
     cachedConfig = updateConfig(home, change, AGENT_LOCK_WAIT_MS);
     deck?.settingsChanged();
@@ -282,14 +294,14 @@ export async function startAgent(options: AgentOptions, log: (line: string) => v
     return true;
   };
   const icons = new IconService(path.join(home, 'icons'), host.platform === 'linux' ? new LinuxIconResolver(host.env, host.home) : null);
-  const readConfig = () => cachedConfig;
   const work = new WorkRecipes({ home, config: readConfig, catalog, runner, dryRun: options.dryRun, log });
-  deck = new DeckAgent({ home, platform: host.platform, config: readConfig, catalog, icons, runner, work, ask: options.onAsk, log, emit });
+  deck = new DeckAgent({ home, platform: host.platform, config: readConfig, catalog, icons, runner, work, siteKeys, ask: options.onAsk, log, emit });
   const websites = new WebsiteControl({
     config: readConfig,
     update,
     catalog,
     commandKeys: () => deck?.commandKeys() ?? [],
+    phoneKeys: (site) => siteKeys.countOf(site),
     openPairing: (site) => pairing.openWindow(PAIRING_WINDOW_MS, site),
     closePairing: () => pairing.closeWindow(),
     dropUnpaired: () => {

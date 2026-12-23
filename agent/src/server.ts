@@ -28,6 +28,7 @@ import { browserName, doorFor, isLoopbackAddress, isLoopbackOrigin, isWebsiteOri
 import {
   HELLO_PATH,
   DECK_FEATURE,
+  SITE_KEYS_FEATURE,
   PROTOCOL_VERSION,
   WORK_FEATURE,
   WS_PATH,
@@ -550,7 +551,7 @@ export class AgentServer {
   /** What the agent says about itself. A website hears only of what it may use. */
   private agentInfoFor(website: boolean): AgentInfo {
     const { features, ...info } = this.deps.agentInfo;
-    const told = website ? features?.filter((f) => f === DECK_FEATURE || f === WORK_FEATURE) : features;
+    const told = website ? features?.filter((f) => f === DECK_FEATURE || f === WORK_FEATURE || f === SITE_KEYS_FEATURE) : features;
     return told ? { ...info, features: told } : info;
   }
 

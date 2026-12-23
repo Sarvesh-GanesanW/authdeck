@@ -18,6 +18,8 @@ const MAX_MARKS = 2000;
 export interface WebsiteView {
   origin: string;
   browsers: { deviceId: string; name: string; pairedAt: string; lastSeenAt: string }[];
+  /** How many keys of its own it has put on the phone. */
+  phoneKeys: number;
 }
 
 export interface WebsitesView {
@@ -34,6 +36,7 @@ export interface WebsiteControlDeps {
   update: (change: (config: AgentConfig) => void) => AgentConfig;
   catalog: AppCatalog;
   commandKeys: () => CommandKey[];
+  phoneKeys: (site: string) => number;
   openPairing: (site: string) => PairingWindow;
   closePairing: () => void;
   /** Cuts off browsers that are no longer paired. */
@@ -60,6 +63,7 @@ export class WebsiteControl {
       websites: sites.map((origin) => ({
         origin,
         browsers: browsers.filter((b) => b.site === origin).slice(-MAX_BROWSERS_PER_WEBSITE).map((b) => ({ deviceId: b.deviceId, name: b.deviceName, pairedAt: b.pairedAt, lastSeenAt: b.lastSeenAt })),
+        phoneKeys: this.deps.phoneKeys(origin),
       })),
       asked: this.asked().filter((origin) => !listed.includes(origin)),
       folders: config.projectFolders ?? [],

@@ -43,6 +43,7 @@ function world(answers: number[]) {
     update: (change) => (change(config), config),
     catalog: { snapshot: () => [] } as never,
     commandKeys: () => [],
+    phoneKeys: () => 0,
     openPairing: (site) => (pins.push(site), { pin: '123456', pairSecret: 's', closesAt: 1, site }),
     closePairing: () => {},
     dropUnpaired: () => {},

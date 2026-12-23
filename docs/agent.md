@@ -168,7 +168,8 @@ doesn't, pairing stops with a message instead of falling back to a weaker key.
 ### The promise
 
 **A website on the list that has been taken over by an attacker can press the keys that are there,
-and start and wrap up work in the folders you listed. It can do nothing more than that.**
+start and wrap up work in the folders you listed, and put names of its own keys in the phone's list
+of apps. It can do nothing more than that.**
 
 What such a website gets:
 
@@ -194,6 +195,22 @@ do before you allow a website. If a key deletes something, let it ask first.
 
 The tests go through every request the agent knows and try each of them as a website. A new request
 is closed to websites until somebody opens it on purpose: without a decision the agent doesn't build.
+
+### Keys of the website on your phone
+
+A website can offer keys of its own to your phone. Groundwork does it when you switch it on there: New
+item, My work, Start or stop the clock and so on. They stand first in the list under Open app, each
+with the name the website gives itself and its real address, so you can put them on any page of your
+deck. The phone needs no account on the website.
+
+When you press one, the agent sends the name of the key to the website that offered it, with a token
+that website made for this and nothing else. The website may answer with a sentence for the phone, and
+with one of its own pages, which the agent then opens in your browser. The agent never sends the
+token to another address, follows no redirect, and opens no page of another website. A website cannot
+name an app, a file or a command in such a key.
+
+The Websites view says how many keys a website has on the phone. Taking the website off the list takes
+them away and deletes the token. Each press is in the activity list like any other.
 
 ### Ask here first
 
@@ -232,8 +249,8 @@ the key; pair again with a new PIN.
 ### What is kept on this computer
 
 The list, its browsers, the project folders and the marks on keys are in `agent.json`. The keys your
-phone handed over are in `deck.json`, and the branches that were started in `started-work.json`, both
-readable only by you. The phone hands its keys over only while a website is on the list, and the
+phone handed over are in `deck.json`, the branches that were started in `started-work.json`, and the
+keys websites put on your phone, with their tokens, in `site-keys.json`, all readable only by you. The phone hands its keys over only while a website is on the list, and the
 agent deletes them when the last website is taken off.
 
 An older AuthDeck app keeps working with this agent, but doesn't hand over its keys, so websites see

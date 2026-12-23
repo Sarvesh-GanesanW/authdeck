@@ -5,7 +5,10 @@
  *
  *   AUTHDECK_HOME=<temp folder> node --import tsx test/browser/serve.ts <port>
  *
- * It answers one JSON line per JSON line on stdin: { do: "add" | "remove" | "pin" | "folder" | "mark" | "answer" | "view" | "log", … }.
+ * SITE=https://groundwork.test and SITE_AT=http://127.0.0.1:8851 lead calls to that website to a server
+ * of the test. A page the agent would open there is written down, never opened.
+ *
+ * It answers one JSON line per JSON line on stdin: { do: "add" | "remove" | "pin" | "folder" | "mark" | "answer" | "view" | "log" | "apps" | "phone" | "opened", … }.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -28,7 +31,8 @@ import { currentPlatform } from '../../src/host';
 import type { IconService } from '../../src/icons/service';
 import { writeOwnFile } from '../../src/ownFile';
 import { Pairing, allowedWebsites } from '../../src/pairing';
-import { DECK_FEATURE, DEFAULT_PORT, PROTOCOL_VERSION, WORK_FEATURE, type SharedPage } from '../../src/protocol';
+import { DECK_FEATURE, DEFAULT_PORT, PROTOCOL_VERSION, SITE_KEYS_FEATURE, WORK_FEATURE, type SharedPage } from '../../src/protocol';
+import { SiteKeys } from '../../src/deck/siteKeys';
 import { AgentServer } from '../../src/server';
 import type { VaultStore } from '../../src/vaultStore';
 import { createToolLookup } from '../../src/which';
@@ -79,15 +83,26 @@ const update = (change: (config: AgentConfig) => void) => {
 };
 const env = { ...process.env };
 const ctx: BuildContext = { platform, home, env, hasTool: createToolLookup(env), terminal: 'Terminal', scratchDir: path.join(home, 'run'), newId: () => crypto.randomUUID() };
-const catalog = new AppCatalog(async () => []);
+const { SITE, SITE_AT } = process.env;
+const siteFetch: typeof fetch = async (url, init) => {
+  const at = String(url);
+  if (!SITE || !SITE_AT?.startsWith('http://127.0.0.1:') || !at.startsWith(`${SITE}/`)) throw new Error('This test agent calls no website.');
+  return fetch(SITE_AT + at.slice(SITE.length), init);
+};
+const siteKeys = new SiteKeys({ home, config: read, changed: () => server?.broadcast('apps.changed', {}), log, fetch: siteFetch });
+const catalog = new AppCatalog(async () => [], undefined, () => siteKeys.entries());
 await catalog.rescan();
-const refuse = async () => {
+const opened: string[] = [];
+const refuse = async (plan: unknown) => {
+  // The one thing that is allowed: a page of the website of the test, and it is only written down.
+  const page = SITE ? JSON.stringify(plan).match(new RegExp(`"(${SITE.replaceAll('.', '\\.')}/[^"]*)"`))?.[1] : undefined;
+  if (page) return void opened.push(page);
   throw new Error('This test agent opens no program.');
 };
-const runner = new ActionRunner({ ctx, actions: { macos: macActions, windows: windowsActions, linux: linuxActions }[platform], catalog, executor: { execute: refuse }, runBackground: runBackgroundCommand, log });
+const runner = new ActionRunner({ ctx, actions: { macos: macActions, windows: windowsActions, linux: linuxActions }[platform], catalog, executor: { execute: refuse }, runBackground: runBackgroundCommand, log, siteKeys });
 const icons = { icons: async () => ({}) } as unknown as IconService;
 const work = new WorkRecipes({ home, config: read, catalog, runner, dryRun: false, log });
-const makeDeck = () => new DeckAgent({ home, platform, config: read, catalog, icons, runner, work, log, emit, ask: async (q) => (questions.push(`${q.site} ${q.key}`), yes) });
+const makeDeck = () => new DeckAgent({ home, platform, config: read, catalog, icons, runner, work, siteKeys, log, emit, ask: async (q) => (questions.push(`${q.site} ${q.key}`), yes) });
 const pairing = new Pairing({ load: read, update, newPin: generatePin, newPairSecret: generatePairSecret });
 pairing.closeWindow();
 const control = new WebsiteControl({
@@ -95,6 +110,7 @@ const control = new WebsiteControl({
   update,
   catalog,
   commandKeys: () => deck?.commandKeys() ?? [],
+  phoneKeys: (site) => siteKeys.countOf(site),
   openPairing: (site) => pairing.openWindow(undefined, site),
   closePairing: () => pairing.closeWindow(),
   dropUnpaired: () => void server?.dropUnpaired(),
@@ -104,7 +120,7 @@ const control = new WebsiteControl({
 async function listen(): Promise<void> {
   deck = makeDeck();
   server = new AgentServer({
-    agentInfo: { agentId: read().agentId, name: read().name, platform, version: '0.0.0-test', protocol: PROTOCOL_VERSION, features: [DECK_FEATURE, WORK_FEATURE] },
+    agentInfo: { agentId: read().agentId, name: read().name, platform, version: '0.0.0-test', protocol: PROTOCOL_VERSION, features: [DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE] },
     port,
     home,
     platform,
@@ -142,6 +158,10 @@ const orders: Record<string, (order: Record<string, string>) => unknown> = {
   mark: ({ label }) => control.setAskFirst(deck!.commandKeys().find((k) => k.label === label)!.id, true),
   answer: (order) => ((yes = order.yes === 'yes'), questions),
   view: () => control.view(),
+  apps: () => catalog.list(),
+  // What the phone sends for a key "Open an app".
+  phone: ({ name }) => runner.run({ action: { type: 'launch', appId: siteKeys.entries().find((app) => app.name === name)!.id, appName: name } }),
+  opened: () => opened,
   log: () => events.filter((e) => e.type === 'action.started').map((e) => ({ site: e.site, title: e.title, detail: e.detail })),
 };
 

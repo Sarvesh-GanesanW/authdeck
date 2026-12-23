@@ -13,8 +13,9 @@ import type { FocusTracker } from '../../src/focus';
 import type { IconService } from '../../src/icons/service';
 import type { LinkKeyPair } from '../../src/link/keys';
 import { allowedWebsites } from '../../src/pairing';
-import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, WORK_FEATURE, type SharedKey, type SharedPage } from '../../src/protocol';
+import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, SITE_KEYS_FEATURE, WORK_FEATURE, type SharedKey, type SharedPage } from '../../src/protocol';
 import { AgentServer } from '../../src/server';
+import { SiteKeys } from '../../src/deck/siteKeys';
 import type { VaultStore } from '../../src/vaultStore';
 import { WorkRecipes } from '../../src/work/recipes';
 import { LinkedDevice, connectDevice, newDeviceKey, pairByPin, pairByQr } from './link';
@@ -40,6 +41,11 @@ export interface WebsiteServer {
   touched: string[];
   /** What the runner answers next; throw to fail. */
   answer: { run: () => Promise<{ durationMs: number; exitCode?: number; output?: string; note?: string }> };
+  /** What an offered key would open or say, and the calls it made to its website. */
+  siteKeys: SiteKeys;
+  calls: { url: string; init: RequestInit }[];
+  /** What the website answers to a pressed key. */
+  site: { answer: () => Response };
   phone: (deviceId?: string, key?: LinkKeyPair) => Promise<LinkedDevice>;
   /** Adds the website, opens its PIN and pairs a browser there. Resolves with its open session. */
   browser: (site?: string, key?: LinkKeyPair) => Promise<{ session: LinkedDevice; key: LinkKeyPair }>;
@@ -68,7 +74,10 @@ export async function startWebsiteServer(options: { ask?: AskHere; apps?: Instal
   const store = testPairing(testConfig());
   const log = (line: string) => logLines.push(line);
   const emit = (event: AgentEvent) => events.push(event);
-  const catalog = new AppCatalog(async () => options.apps ?? []);
+  const calls: WebsiteServer['calls'] = [];
+  const site: WebsiteServer['site'] = { answer: () => Response.json({}) };
+  const siteKeys = new SiteKeys({ home, config: store.config, changed: () => server?.broadcast('apps.changed', {}), log, fetch: async (url, init) => (calls.push({ url: String(url), init: init! }), site.answer()) });
+  const catalog = new AppCatalog(async () => options.apps ?? [], undefined, () => siteKeys.entries());
   await catalog.rescan();
   const list = catalog.list.bind(catalog);
   const runner = options.runner ?? ({ run: async (params: { action?: unknown; cwd?: unknown }) => (ran.push(params), answer.run()) } as unknown as ActionRunner);
@@ -83,12 +92,13 @@ export async function startWebsiteServer(options: { ask?: AskHere; apps?: Instal
   };
   const icons = { icons: async (apps: Map<string, unknown>) => Object.fromEntries([...apps.keys()].map((id) => [id, { mime: 'image/png', data: 'AAAA' }])) } as unknown as IconService;
   const work = new WorkRecipes({ home, config: store.config, catalog: { snapshot: () => catalog.snapshot(), list } as unknown as AppCatalog, runner, dryRun: false, log });
-  deck = new DeckAgent({ home, platform: 'windows', config: store.config, catalog, icons, runner, work, ask: options.ask, log, emit, now: () => now, askTimeoutMs: options.askTimeoutMs });
+  deck = new DeckAgent({ home, platform: 'windows', config: store.config, catalog, icons, runner, work, siteKeys, ask: options.ask, log, emit, now: () => now, askTimeoutMs: options.askTimeoutMs });
   const control = new WebsiteControl({
     config: store.config,
     update,
     catalog,
     commandKeys: () => deck!.commandKeys(),
+    phoneKeys: (origin) => siteKeys.countOf(origin),
     openPairing: (site) => store.pairing.openWindow(undefined, site),
     closePairing: () => store.pairing.closeWindow(),
     dropUnpaired: () => void server?.dropUnpaired(),
@@ -105,7 +115,7 @@ export async function startWebsiteServer(options: { ask?: AskHere; apps?: Instal
     },
   });
   server = new AgentServer({
-    agentInfo: { agentId: 'agent', name: 'Mac', platform: 'windows', version: '0.5.0', protocol: PROTOCOL_VERSION, features: [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE] },
+    agentInfo: { agentId: 'agent', name: 'Mac', platform: 'windows', version: '0.5.0', protocol: PROTOCOL_VERSION, features: [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE] },
     port: 0,
     home,
     platform: 'windows',
@@ -142,7 +152,7 @@ export async function startWebsiteServer(options: { ask?: AskHere; apps?: Instal
     (await pairByPin(port, pin, key, { deviceId: 'anything', deviceName: 'Phone of the owner' }, { ws })).raw.close();
     return { session: await connectDevice(port, key, linkKey.public, { ws }), key };
   };
-  return { server, port, home, linkKey, control, config: store.config, events, logLines, ran, touched, answer, phone, browser, advance: (ms) => (now += ms) };
+  return { server, port, home, linkKey, control, config: store.config, events, logLines, ran, touched, answer, siteKeys, calls, site, phone, browser, advance: (ms) => (now += ms) };
 }
 
 export const key = (id: string, label: string, action: SharedKey['action'], extra: Partial<SharedKey> = {}): SharedKey => ({ id, label, icon: { kind: 'glyph', name: 'play' }, color: 'mod', action, ...extra });

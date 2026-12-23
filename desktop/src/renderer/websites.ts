@@ -79,6 +79,7 @@ function siteCard(state: ViewState, site: WebsitesView['websites'][number], api:
   const open = site.browsers.filter((b) => state.connectedBrowsers.includes(b.deviceId)).length;
   const newest = site.browsers.map((b) => b.lastSeenAt).sort().at(-1);
   const words = open > 0 ? 'Connected' : newest ? lastSeen(newest).short : 'No browser connected yet';
+  const onPhone = site.phoneKeys > 0 ? `. ${site.phoneKeys === 1 ? 'One key' : `${site.phoneKeys} keys`} of its own on your phone, under Open app` : '';
   // A page on this computer isn't on the list; only its browsers can be taken away.
   const listed = site.origin.startsWith('https://');
   const buttons: Child[] = [];
@@ -92,7 +93,7 @@ function siteCard(state: ViewState, site: WebsitesView['websites'][number], api:
     clock.dataset.siteEndsAt = String(pin.closesAt);
     below.push(h('p', { class: 'sites-note' }, ['Type this PIN on the website:']), ui.pinCaps(pin.pin), clock);
   }
-  return card(ui, site.origin, [h('span', { class: `lamp ${open > 0 ? 'ok' : ''}`.trim() }), words], buttons, below);
+  return card(ui, site.origin, [h('span', { class: `lamp ${open > 0 ? 'ok' : ''}`.trim() }), `${words}${onPhone}`], buttons, below);
 }
 
 function foldersPart(view: WebsitesView, api: DesktopApi, ui: Tools): Child[] {

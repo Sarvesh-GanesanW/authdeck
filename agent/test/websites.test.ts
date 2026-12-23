@@ -111,7 +111,7 @@ describe('which websites get in', () => {
     s.control.add(SITE);
     const told = await hello(SITE);
     assert.equal(told.headers.get('access-control-allow-origin'), SITE);
-    assert.deepEqual(((await told.json()) as { features: string[] }).features, ['deck', 'start-work'], 'nothing about env sets');
+    assert.deepEqual(((await told.json()) as { features: string[] }).features, ['deck', 'start-work', 'site-keys'], 'nothing about env sets');
     assert.equal((await hello(SITE, { method: 'OPTIONS' })).headers.get('access-control-allow-private-network'), 'true');
     assert.equal((await hello('https://evil.test', { method: 'OPTIONS' })).headers.get('access-control-allow-private-network'), null);
   });
@@ -204,7 +204,7 @@ describe('what an attacked website can do', () => {
     return [...source.matchAll(/(?:case |^ {2})'([a-z]+(?:\.[a-z]+)+)'/gm)].map((m) => m[1]!);
   }))];
 
-  it('the allow list holds every request type of the agent, and allows exactly the seven', () => {
+  it('the allow list holds every request type of the agent, and allows exactly the eight', () => {
     const events = ['apps.changed', 'vault.changed', 'deck.changed', 'deck.state', 'deck.wanted', 'env.request.ended', 'env.request', 'env.changed'];
     const missing = methodsInCode.filter((m) => !(ALL_METHODS as string[]).includes(m) && !events.includes(m) && !/^(?:vault|env)\.join\.(?:requested|challenged|revealed|finished|cancelled|canceled|ended|offer|claim)$/.test(m));
     assert.deepEqual(missing.filter((m) => !/^env\./.test(m)), []);

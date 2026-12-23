@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, it } from 'node:test';
 import { startAgent } from '../src/agent';
 import { loadConfig, loadLinkKey, updateConfig } from '../src/config';
-import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, WORK_FEATURE } from '../src/protocol';
+import { DECK_FEATURE, ENV_FEATURE, PROTOCOL_VERSION, SITE_KEYS_FEATURE, WORK_FEATURE } from '../src/protocol';
 import { CHROME, SITE, tempDir } from './helpers/websites';
 import { connectDevice, newDeviceKey, pairByPin } from './helpers/link';
 import { testEnvSocket } from './helpers/server';
@@ -26,7 +26,7 @@ it('a website stays on the list over a restart, and "devices --revoke-all" puts 
   let agent = await start();
   try {
     const hello = (await (await fetch(`http://127.0.0.1:${agent.port}/authdeck/hello`)).json()) as { features: string[]; protocol: number };
-    assert.deepEqual(hello.features, [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE]);
+    assert.deepEqual(hello.features, [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE, SITE_KEYS_FEATURE]);
     assert.equal(hello.protocol, PROTOCOL_VERSION);
     assert.deepEqual(agent.websites.view().websites, [], 'the list starts empty');
     await assert.rejects(connectDevice(agent.port, key, loadLinkKey(home).public, { ws }), 'nobody is allowed yet');

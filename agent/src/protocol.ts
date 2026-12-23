@@ -508,7 +508,7 @@ export type ServerMessage = Response | EventMessage;
 
 /** The feature name in AgentInfo.features. */
 export const ENV_FEATURE = 'env-sets';
-export type AgentFeature = typeof ENV_FEATURE | typeof DECK_FEATURE | typeof WORK_FEATURE;
+export type AgentFeature = typeof ENV_FEATURE | typeof DECK_FEATURE | typeof WORK_FEATURE | typeof SITE_KEYS_FEATURE;
 
 /** How long a computer's request waits for a member device to answer; then the CLI exits 75. */
 export const ENV_REQUEST_TTL_MS = 60 * 1000;
@@ -809,6 +809,8 @@ export interface EnvEventMessage<E extends EnvEventName = EnvEventName> {
 export const DECK_FEATURE = 'deck';
 /** In AgentInfo.features: this agent has the fixed recipes Start work and Wrap up. */
 export const WORK_FEATURE = 'start-work';
+/** In AgentInfo.features: a website may offer keys of its own to the phone (deck.offer). */
+export const SITE_KEYS_FEATURE = 'site-keys';
 
 /** What a paired device may do. A website is always `press`; every other device is `full`. */
 export type DeviceScope = 'full' | 'press';
@@ -904,6 +906,13 @@ export interface WorkSummary {
 export const WORK_BRANCH = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9-]*)*$/;
 export const MAX_WORK_BRANCH = 100;
 
+/** Something a website can do for its person, offered to the phone as an entry in its list of apps. */
+export interface SiteKey {
+  /** The website's own name for it: letters, numbers, "-" and "_", at most 40. */
+  id: string;
+  label: string;
+}
+
 export interface DeckMethods {
   /**
    * A phone or tablet hands over its pages (all of them, replacing its earlier ones), or null to
@@ -915,6 +924,13 @@ export interface DeckMethods {
   'deck.icons': { params: { keys: string[] }; result: { icons: Record<string, AppIcon | null> } };
   /** Presses a key that exists. Only its id counts; anything else in the request is ignored. */
   'deck.press': { params: { key: string }; result: DeckPressResult };
+  /**
+   * A website puts keys of its own on the phone (all of them, replacing its earlier ones), or takes
+   * them away with `keys: null`. When one is pressed the agent posts `{ key }` to `path` on that same
+   * website with `token`, and opens a page of that website if the answer names one. Without `token`
+   * the one from before is used; `kept` is false when there is none.
+   */
+  'deck.offer': { params: { name: string; path: string; token?: string; keys: SiteKey[] } | { keys: null }; result: { kept: boolean } };
   'work.folders': { params: Record<string, never>; result: { folders: WorkFolder[] } };
   /** Makes the branch (or goes back to it) in that folder and opens the editor there. */
   'work.start': { params: { folder: number; branch: string }; result: { branch: string; created: boolean; editor: string | null } };
@@ -935,7 +951,7 @@ export type DeckResponse<M extends DeckMethod = DeckMethod> =
   | { id: string; ok: false; error: ProtocolError };
 
 /** Everything a website may ask for. The agent refuses the rest with `not_allowed`. */
-export const WEBSITE_METHODS = ['ping', 'deck.list', 'deck.icons', 'deck.press', 'work.folders', 'work.start', 'work.wrap'] as const satisfies readonly (Method | DeckMethod)[];
+export const WEBSITE_METHODS = ['ping', 'deck.list', 'deck.icons', 'deck.press', 'deck.offer', 'work.folders', 'work.start', 'work.wrap'] as const satisfies readonly (Method | DeckMethod)[];
 export type WebsiteMethod = (typeof WEBSITE_METHODS)[number];
 
 export interface DeckEvents {
