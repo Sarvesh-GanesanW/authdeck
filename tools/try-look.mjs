@@ -5,7 +5,7 @@
 //
 //   node tools/try-look.mjs                     everything (builds the app first)
 //   node tools/try-look.mjs --web <folder>      with an export that is there already
-//   node tools/try-look.mjs --only deck,edit    some parts (audit, pairing, deck, repair, edit, vault, intro, env, saved, computer)
+//   node tools/try-look.mjs --only deck,edit    some parts (the names in PARTS below, and computer)
 //   node tools/try-look.mjs --on phone          one device (see DEVICES)
 //
 // Nothing leaves this computer: every request to another address is stopped and counts as a
@@ -136,7 +136,7 @@ const key = (label, glyph, color, action = { type: 'command', command: 'echo', m
 });
 const codeKey = (label, accountId, glyph = 'shield') => ({ ...key(label, glyph, 'alpha', null), otp: { accountId } });
 
-function savedState(colorway, { computers = 1, linked = true } = {}) {
+function savedState(colorway, { computers = 1, linked = true, decks = true } = {}) {
   keyCount = 0;
   const computer = (agentId, name, platform) => ({
     agentId,
@@ -186,7 +186,7 @@ function savedState(colorway, { computers = 1, linked = true } = {}) {
       deviceId: 'device-under-test',
       computers: all,
       activeId: all[0]?.agentId ?? null,
-      decks: Object.fromEntries(all.map((c) => [c.agentId, { pages, twoFaOffered: true }])),
+      decks: decks ? Object.fromEntries(all.map((c) => [c.agentId, { pages, twoFaOffered: true }])) : {},
       pageIndex: {},
       settings: { colorway, haptics: false, keySounds: false, keepAwake: false, autoSwitch: true, sublegends: true },
     },
@@ -216,13 +216,17 @@ class Tour {
     problems.push({ look: `${this.device}, ${this.scheme}`, where: this.where, text });
   }
 
-  /** Opens the app afresh with what is saved on the device. */
-  async open(saved, query = '') {
+  /** Opens the app afresh with what is saved on the device; `marks` are the notes a last launch left beside it. */
+  async open(saved, query = '', marks = {}) {
     await this.page.goto(`http://127.0.0.1:${WEB_PORT}/blank.txt`).catch(() => undefined);
-    await this.page.evaluate((value) => {
-      localStorage.clear();
-      if (value !== null) localStorage.setItem('authdeck-v1', value);
-    }, saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved));
+    await this.page.evaluate(
+      ([value, beside]) => {
+        localStorage.clear();
+        if (value !== null) localStorage.setItem('authdeck-v1', value);
+        for (const [name, note] of Object.entries(beside)) localStorage.setItem(name, note);
+      },
+      [saved === null ? null : typeof saved === 'string' ? saved : JSON.stringify(saved), marks],
+    );
     await this.page.goto(`http://127.0.0.1:${WEB_PORT}/${query}`);
     await this.page.waitForFunction(() => document.querySelector('#root')?.textContent, null, { timeout: PATIENCE });
   }
@@ -239,7 +243,9 @@ class Tour {
 
   async write(label, text) {
     steps++;
-    await this.page.getByRole('textbox', { name: label }).filter({ visible: true }).last().fill(text, { timeout: PATIENCE });
+    // "Word 1" is also the start of "Word 12".
+    const exact = typeof label === 'string' && /^Word \d/.test(label);
+    await this.page.getByRole('textbox', { name: label, exact }).filter({ visible: true }).last().fill(text, { timeout: PATIENCE });
   }
 
   /** Waits for words on the screen. */
@@ -256,6 +262,13 @@ class Tour {
   expect(condition, text) {
     steps++;
     if (!condition) this.problem(text);
+  }
+
+  /** Opens the app with a sample vault in the state `query` names, and goes to the vault. */
+  async openVault(query = '') {
+    await this.open(savedState(this.scheme), query);
+    await this.press('Settings');
+    await this.press('Open vault');
   }
 
   async closeSheet() {
@@ -572,6 +585,257 @@ const PARTS = {
     await t.look('Another device asks to join');
     await openVault('?env=empty');
     await t.look('Vault without env sets', { cut: [/…$/, /@/, /studio/] });
+  },
+
+  /** What the deck shows while something is not yet, or no longer, as it should be. */
+  async notices(t) {
+    await t.open(savedState(t.scheme, { decks: false }));
+    await t.reads('Waiting for Workbench');
+    await t.look('Waiting for the computer');
+
+    await t.open(savedState(t.scheme), '', {
+      'authdeck-connect-canary-v1': JSON.stringify({ v: 2, held: [['127.0.0.1', Date.now()]], strikes: [], connecting: [], sweeping: false }),
+    });
+    await t.reads(/closed while connecting/);
+    await t.look('An address that is left alone', { cut: [/…$/, /Internationalisation/] });
+    await t.press('Not now', 'link');
+    await t.gone(/closed while connecting/);
+
+    await t.open(savedState(t.scheme), '', { 'authdeck-icon-canary-v1': JSON.stringify(['workbench']) });
+    await t.reads('Icons from Workbench are hidden');
+    await t.look('Icons that are hidden', { cut: [/…$/, /Internationalisation/] });
+  },
+
+  async computers(t) {
+    await t.open(savedState(t.scheme, { computers: 2 }));
+    await t.press('Settings');
+    await t.press('Manage');
+    await t.reads('Studio machine with a long name');
+    await t.look('Computers, from the settings');
+    await t.press('Add a computer');
+    await t.reads('Pair with the computer you code on').catch(() => t.reads(/Pair/));
+    await t.look('Pairing another computer');
+    await t.page.getByRole('button', { name: 'Cancel', exact: true }).filter({ visible: true }).first().click();
+  },
+
+  async account(t) {
+    await t.openVault();
+    await t.press('GitHub, ada-lovelace');
+    await t.reads(/New code in/);
+    await t.write('Name on the key', 'GitHub work');
+    await t.look('An account with a new name', { cut: [/…$/] });
+    await t.press('Delete account');
+    await t.reads(/^Delete GitHub/);
+    await t.look('Delete an account?', { cut: [/…$/] });
+    await t.press('Cancel');
+    await t.settle();
+    await t.press('Save name');
+    await t.settle();
+    await t.look('After saving the name', { cut: [/…$/, /@/, /studio/] });
+  },
+
+  async adding(t) {
+    await t.openVault();
+    await t.press('Add account');
+    await t.write('Link from the QR code', 'https://example.test');
+    await t.press('Read the link');
+    await t.reads(/isn't a 2FA setup code/);
+    await t.look('A link that is no code');
+    await t.write('Link from the QR code', 'otpauth://totp/GitHub:ada?secret=JBSWY3DPEHPK3PXP');
+    await t.press('Read the link');
+    await t.reads(/^Found GitHub/);
+    await t.look('A code that was read');
+
+    await t.press('Type the key');
+    await t.write('Key', 'short');
+    await t.press('Add account');
+    await t.reads(/at least 16/);
+    await t.look('A key that is too short');
+    await t.press('Advanced');
+    await t.look('Adding by key, advanced');
+    await t.press('HOTP', 'radio');
+    await t.look('Adding by key, a counter');
+
+    await t.press('Import');
+    await t.write('Link from the QR code', 'otpauth-migration://offline?data=made-up');
+    await t.press('Read the link');
+    await t.look('Import, one code of two', { cut: [/…$/, /@/] });
+    await t.press(/^Review 2 accounts/, 'button', false);
+    await t.look('Import, choosing what to add', { cut: [/…$/, /@/] });
+    await t.press(/^Add 2 accounts/);
+    await t.settle();
+    await t.look('After importing', { cut: [/…$/, /@/, /studio/] });
+  },
+
+  async phrase(t) {
+    const words = 'guard tank tongue pass mask doll joy bargain dragon hole slide depend'.split(' ');
+    await t.openVault();
+    await t.press('Make a new phrase');
+    await t.reads('Make a new recovery phrase');
+    await t.look('A new phrase: the old one first');
+    await t.press("I don't have my phrase", 'link');
+    await t.look('A new phrase: without the old one');
+    await t.press('Back');
+    for (const [i, word] of words.entries()) await t.write(`Word ${i + 1}`, word);
+    await t.press('Make new phrase');
+    await t.button("I've written them down").waitFor({ timeout: PATIENCE });
+    await t.look('The new phrase');
+    await t.press('Close');
+    await t.reads('Stop without saving the phrase?');
+    await t.look('Stop without saving the phrase?');
+    await t.press('Stop');
+
+    await t.open(savedState(t.scheme), '?vault=none');
+    await t.page.getByRole('tab', { name: /^2FA/ }).click();
+    await t.press('Set up');
+    await t.press('Restore with recovery phrase');
+    for (const [i, word] of words.entries()) await t.write(`Word ${i + 1}`, word);
+    await t.look('Restoring, all words typed');
+    await t.press('Restore vault');
+    await t.reads('Your vault is back');
+    await t.look('The vault is back');
+  },
+
+  async states(t) {
+    await t.openVault('?vault=locked');
+    await t.reads('Vault locked');
+    await t.look('Vault, locked from the start');
+
+    await t.openVault('?vault=troubles');
+    await t.reads('Changes are missing here');
+    await t.look('Vault with every warning', { cut: [/…$/, /@/, /studio/] });
+    await t.press('Review them');
+    await t.look('Changes that were caught', { cut: [/…$/] });
+
+    await t.openVault('?vault=removed');
+    await t.reads('This device was removed from the vault');
+    await t.look('Vault, this device removed', { cut: [/…$/, /@/, /studio/] });
+    await t.press('Delete from this device');
+    await t.look('Delete the vault from this device?', { cut: [/…$/, /@/, /studio/] });
+    await t.press('Cancel');
+
+    await t.openVault('?vault=paused');
+    await t.press('Add account');
+    await t.reads('Adding accounts is paused');
+    await t.look('Adding is paused');
+
+    await t.openVault('?vault=quiet');
+    await t.press('Add account');
+    await t.reads('Add anyway?');
+    await t.look('Add anyway?');
+  },
+
+  /** The screens of a vault with more than one device, which this release keeps switched off. */
+  async devices(t) {
+    await t.open(savedState(t.scheme), '?vault=devices');
+    await t.reads(/Pixel 8/);
+    await t.look('Another device wants to join');
+    await t.press('Answer');
+    await t.page.getByLabel('Check code 4 7 1, 2 9 0').filter({ visible: true }).first().waitFor({ timeout: PATIENCE });
+    await t.look('Comparing the codes to approve');
+    await t.press('Approve');
+    await t.settle();
+    await t.press('Settings');
+    await t.press('Open vault');
+    await t.reads('Trusted devices');
+    await t.look('Vault with its devices', { cut: [/…$/, /@/, /studio/] });
+    await t.press('Remove');
+    await t.look('Remove a device?', { cut: [/…$/, /@/, /studio/] });
+    await t.page.getByRole('button', { name: 'Remove', exact: true }).filter({ visible: true }).last().click();
+    await t.reads('Reset 2FA on these sites');
+    await t.look('Sites to reset');
+
+    await t.open(savedState(t.scheme), '?vault=none,devices');
+    await t.press('Deny');
+    await t.page.getByRole('tab', { name: /^2FA/ }).click();
+    await t.press('Set up');
+    await t.press('Join a vault from another device');
+    await t.reads('Join a vault');
+    await t.look('Joining a vault');
+    await t.press('Ask to join');
+    await t.reads('Compare the codes');
+    await t.look('Joining, comparing the codes');
+  },
+
+  /** Each kind of env set, and what can be done in it. */
+  async sets(t) {
+    const openSet = async (name, query = '?env=full') => {
+      await t.openVault(query);
+      await t.page.getByRole('button', { name: new RegExp(`^${name},`) }).filter({ visible: true }).first().click();
+    };
+    const quiet = { cut: [/…$/, /@/, /studio/] };
+
+    await openSet('acme-api');
+    await t.reads('DATABASE_URL');
+    await t.press('Show DATABASE_URL', 'button', false).catch(() => t.press(/DATABASE_URL.*show|show.*DATABASE_URL|Reveal/i, 'button', false));
+    await t.settle();
+    await t.look('A set with a value shown', quiet);
+    await t.page.getByRole('button', { name: /^DATABASE_URL, version/ }).filter({ visible: true }).first().click();
+    await t.reads('Read by');
+    await t.look('A variable', quiet);
+    await t.press('Delete');
+    await t.look('Delete a variable?', quiet);
+    await t.press('Cancel');
+    await t.settle();
+    await t.closeSheet();
+    await t.page.getByRole('button', { name: 'Add', exact: true }).filter({ visible: true }).last().click();
+    await t.reads(/^Add to acme-api/);
+    await t.look('Add a member: my device');
+    await t.press('A teammate', 'radio');
+    await t.look('Add a member: a teammate');
+    await t.closeSheet();
+    await t.page.getByRole('button', { name: 'Remove', exact: true }).filter({ visible: true }).first().click();
+    await t.look('Remove a member?', quiet);
+    await t.page.getByRole('button', { name: 'Remove', exact: true }).filter({ visible: true }).last().click();
+    await t.reads('Rotate these at their providers');
+    await t.look('What to rotate', quiet);
+    await t.press('Done');
+
+    await t.openVault('?env=full');
+    await t.press('Review');
+    await t.look('A teammate asks to join', quiet);
+
+    await t.openVault('?env=full');
+    await t.page.getByRole('button', { name: /key words|words match|Check/i }).filter({ visible: true }).first().click();
+    await t.look('The words of the owner', quiet);
+
+    await openSet('ledgerline');
+    await t.reads(/Owner's phone lost/);
+    await t.look('A set of someone else', quiet);
+    await t.press('Become owner');
+    await t.look('Become owner');
+
+    await openSet('acme-web');
+    await t.reads(/isn't one of its/);
+    await t.look('A set this phone is not in', quiet);
+    await t.press('Ask to join');
+    await t.settle();
+    await t.look('Asking to join a set', quiet);
+
+    await openSet('tidepool-web');
+    await t.reads('You were removed');
+    await t.look('A set this phone was removed from', quiet);
+    await t.press('Delete from this phone');
+    await t.look('Delete a set from this phone?', quiet);
+  },
+
+  async trouble(t) {
+    const quiet = { cut: [/…$/, /@/, /studio/] };
+    await t.openVault('?env=errors');
+    await t.look('Env sets with problems', quiet);
+    await t.page.getByRole('button', { name: /^acme-api,/ }).filter({ visible: true }).first().click();
+    await t.reads('Values under an old key');
+    await t.look('A set with problems', quiet);
+    await t.press('Review');
+    await t.reads('STRIPE_SECRET_KEY');
+    await t.look('Values under an old key', quiet);
+
+    for (const state of ['loading', 'locked', 'agent-too-old', 'refused']) {
+      await t.openVault(`?env=${state}`);
+      await t.look(`Env sets: ${state}`, quiet);
+    }
+    await t.page.getByRole('button', { name: /^orbit-api,/ }).filter({ visible: true }).first().click();
+    await t.look('A set this phone refused', quiet);
   },
 
   async saved(t) {

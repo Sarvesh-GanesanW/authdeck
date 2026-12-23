@@ -17,6 +17,7 @@ import type {
   VaultSnapshot,
 } from './contract';
 import { unpairSentence } from './engine/unpair';
+import { vaultFeatures } from '../vault/features';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -278,14 +279,40 @@ export function mockStatus(status: VaultSnapshot['status']): void {
   set({ status, accounts: status === 'open' ? sampleAccounts : [], locksAt: status === 'open' ? now() + 4 * MIN : null });
 }
 
+/** Every kind of warning with a change caught and one voided: the open vault at its busiest. */
+function mockTroubles(): void {
+  const kinds = ['withheld', 'fresh-key', 'fork', 'implausible', 'unheard', 'joins', 'waiting', 'key', 'no-recovery', 'prev-key', 'bad-seal', 'lost-own-line'] as const;
+  set({
+    warnings: kinds.map((kind) => ({ id: kind, kind, text: 'Pixel 8 has seen changes that this phone has not. New codes wait until both show the same.' })),
+    caughtChanges: [
+      { id: 'c1', time: now() - 50 * MIN, text: 'Add Dropbox (ada@example.com)', by: 'Pixel 8', byKeyWords: 'cedar lamp violin', madeAfter: 'made after Tablet was removed', canReapply: true },
+    ],
+    voidedChanges: [
+      { id: 'v1', time: now() - 70 * MIN, by: 'Tablet', text: 'Tablet, which was removed, also tried to remove Pixel 8. Nothing changed.', hint: 'If you want Pixel 8 removed, remove it from its page.' },
+    ],
+    chainOk: false,
+    rollbackWarning: "A device's history went backwards. Check the vault folder on your computer.",
+    recovery: { savedAt: null, neverSet: true },
+  });
+}
+
 /**
- * Web runs on this sample vault only: ?vault=none or ?vault=locked opens the app in that state, so
- * the first setup and the locked screens can be tried in a browser (tools/try-look.mjs).
+ * Web runs on this sample vault only, so tools/try-look.mjs can open each of its states in a
+ * browser: ?vault=none, locked, troubles, removed, paused, quiet (an admin device not heard from),
+ * devices (more than one device, one of them asking to join), or several with commas.
  */
 function applyWebScenario(): void {
-  const wanted = new URLSearchParams((globalThis as { location?: { search?: string } }).location?.search ?? '').get('vault');
-  if (wanted === 'none') mockStatus('none');
-  if (wanted === 'locked') mockStatus('locked');
+  const wanted = (new URLSearchParams((globalThis as { location?: { search?: string } }).location?.search ?? '').get('vault') ?? '').split(',');
+  if (wanted.includes('none')) mockStatus('none');
+  if (wanted.includes('locked')) mockStatus('locked');
+  if (wanted.includes('troubles')) mockTroubles();
+  if (wanted.includes('removed')) set({ removed: 'Pixel 8 removed this device from the vault.', heldRemoval: true });
+  if (wanted.includes('paused')) set({ secretsPaused: true, warnings: [{ id: 'w', kind: 'withheld', text: 'Pixel 8 has seen changes that this phone has not.' }] });
+  if (wanted.includes('quiet')) set({ warnings: [{ id: 'u', kind: 'unheard', text: 'Pixel 8 has not been heard from in two days.' }] });
+  if (wanted.includes('devices')) {
+    vaultFeatures.multiDevice = true;
+    mockIncomingRequest();
+  }
 }
 
 applyWebScenario();
