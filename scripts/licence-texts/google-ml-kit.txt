@@ -1,0 +1,4 @@
+ML Kit, Copyright Google LLC. It is not open source. It is given out under the ML Kit Terms of Service:
+https://developers.google.com/ml-kit/terms
+What ML Kit sends to Google is described at:
+https://developers.google.com/ml-kit/android-data-disclosure

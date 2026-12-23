@@ -7,18 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
+import { builds } from './bundles.mjs';
+
 const outdir = 'out';
 rmSync(outdir, { recursive: true, force: true });
 
-const common = { bundle: true, legalComments: 'none', logLevel: 'warning', sourcemap: false };
-await Promise.all([
-  build({ ...common, entryPoints: ['src/main/start.ts'], outfile: `${outdir}/main.cjs`, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
-  build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: `${outdir}/preload.cjs`, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
-  build({ ...common, entryPoints: ['src/preload/deckPreload.ts'], outfile: `${outdir}/deckPreload.cjs`, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
-  build({ ...common, entryPoints: ['src/renderer/renderer.ts'], outfile: `${outdir}/renderer/renderer.js`, platform: 'browser', format: 'iife', target: 'chrome140' }),
-  // Bundled inside app.asar beside out/main.cjs and loaded lazily by src/main/cliMode.ts.
-  build({ ...common, entryPoints: ['../agent/src/envcli/main.ts'], outfile: `${outdir}/authdeck.cjs`, platform: 'node', format: 'cjs', target: 'node22' }),
-]);
+await Promise.all(builds(outdir).map((options) => build(options)));
 
 cpSync('src/renderer/index.html', `${outdir}/renderer/index.html`);
 cpSync('src/renderer/styles.css', `${outdir}/renderer/styles.css`);

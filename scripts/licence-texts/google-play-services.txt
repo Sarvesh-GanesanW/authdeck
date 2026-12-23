@@ -1,0 +1,4 @@
+Google Play services client libraries, Copyright Google LLC. These are not open source. They are given out under the Android Software Development Kit License Agreement:
+https://developer.android.com/studio/terms
+The notices of the open source software inside them are at:
+https://developers.google.com/android/guides/opensource
