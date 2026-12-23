@@ -157,6 +157,15 @@ describe('cliPathSystem real filesystem & packaging', () => {
     assert.ok(cliResource);
     assert.deepEqual(cliResource.filter, ['authdeck', 'authdeck.cmd']);
   });
+
+  it('adds libasound2 and libgbm1 to the default deb dependencies', () => {
+    const require = createRequire(import.meta.url);
+    const pkg = require('../package.json') as { build: { deb: { depends: string[] } } };
+    const { default: FpmTarget } = require('app-builder-lib/out/targets/FpmTarget.js') as { default: { prototype: { getDefaultDepends(target: string): string[] } } };
+    // It's libasound2t64 on Ubuntu 24.04 and libasound2 on Debian 12 and Ubuntu 22.04. A fresh 22.04
+    // doesn't have libgbm1 either.
+    assert.deepEqual(pkg.build.deb.depends, [...FpmTarget.prototype.getDefaultDepends('deb'), 'libasound2t64 | libasound2', 'libgbm1']);
+  });
 });
 
 describe('the user PATH in the Windows registry', { skip: process.platform !== 'win32' }, () => {
