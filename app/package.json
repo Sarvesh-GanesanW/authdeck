@@ -61,7 +61,7 @@
     "signs": "node scripts/gen-signs.mjs",
     "release:android": "bash scripts/release-android.sh",
     "release:ios": "bash scripts/release-ios.sh",
-    "test": "tsx --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\""
+    "test": "tsx --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\" && node --test licences.test.mjs"
   },
   "private": true
 }
