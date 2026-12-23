@@ -1,7 +1,7 @@
 /**
  * The frame of the deck window: the paper of the colours chosen in the deck, from edge to edge. On
  * Windows and macOS the system draws only its buttons and the page draws the row around them
- * (app/src/ui/WindowBar.tsx). Linux keeps the frame of its window manager.
+ * (app/src/ui/WindowBar.web.tsx). Linux keeps the frame of its window manager.
  */
 import type { DeckPlatform } from '../../shared/deckBridge.ts';
 import { DECK_BAR_HEIGHT, lookOfPaper, type WindowLook } from '../../shared/windowLook.ts';
