@@ -42,9 +42,10 @@ const option = (name) => {
 const only = option('only')?.split(',');
 const onDevice = option('on')?.split(',');
 
-const WEB_PORT = 8761;
-const AGENT_PORT = 8762;
-const FILES_PORT = 8763;
+/** Three ports in a row, from LOOK_PORT when another working copy checks its looks at the same time. */
+const WEB_PORT = Number(process.env.LOOK_PORT ?? 8761);
+const AGENT_PORT = WEB_PORT + 1;
+const FILES_PORT = WEB_PORT + 2;
 const PATIENCE = 20_000;
 /** Parts tried at the same time. */
 const SIDE_BY_SIDE = 3;
