@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { forbidWriting, needsFileLinks, plantFolderLink } from '../../agent/test/helpers/disk.ts';
 import { diskFiles, FileSending, isInsideFolder, isWritableFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
 import type { ReceiverView } from '../src/shared/state.ts';
 
@@ -127,7 +128,15 @@ describe('sending files', () => {
     assert.ok(logs.every((line) => !line.includes(temp) && !line.includes('/dev')));
   });
 
-  it("never offers the agent's own files, even through a link from elsewhere", async () => {
+  it("never offers the agent's own files, even through a link to their folder", async () => {
+    const folder = path.join(picked, 'holiday');
+    plantFolderLink(agentHome, folder);
+    const { sending, calls } = setUp();
+    await sending.send([path.join(folder, 'transfer-tls-key.pem'), folder]);
+    assert.deepEqual(calls, [['error', 'Could not send 2 files', ['transfer-tls-key.pem', 'holiday'].map((name) => `${name} is one of AuthDeck Agent's own files, which never leave this computer.`).join('\n')]]);
+  });
+
+  it("never offers the agent's own files, even through a link from elsewhere", needsFileLinks, async () => {
     const link = path.join(picked, 'holiday.jpg');
     fs.symlinkSync(path.join(agentHome, 'transfer-tls-key.pem'), link);
     const { sending, calls } = setUp();
@@ -135,7 +144,15 @@ describe('sending files', () => {
     assert.deepEqual(calls, [['error', 'Could not send 3 files', ['transfer-tls-key.pem', 'holiday.jpg', 'agent-home'].map((name) => `${name} is one of AuthDeck Agent's own files, which never leave this computer.`).join('\n')]]);
   });
 
-  it('offers the resolved path of a link to an ordinary file', async () => {
+  it('offers the resolved path of a file reached through a linked folder', async () => {
+    const folder = path.join(temp, 'linked');
+    plantFolderLink(picked, folder);
+    const { sending, calls } = setUp();
+    await sending.send([path.join(folder, 'one.txt')]);
+    assert.deepEqual(calls, [['offer', 'pixel', one]]);
+  });
+
+  it('offers the resolved path of a link to an ordinary file', needsFileLinks, async () => {
     const link = path.join(picked, 'shortcut.txt');
     fs.symlinkSync(one, link);
     const { sending, calls } = setUp();
@@ -175,8 +192,9 @@ describe('Show in Finder', () => {
   });
 
   it('refuses a path outside the receive folder, one that leaves it through a link, and one that is gone', async () => {
-    fs.symlinkSync(outside, path.join(folder, 'link.txt'));
-    for (const file of [outside, path.join(folder, 'link.txt'), path.join(folder, '..', 'elsewhere.txt'), path.join(folder, 'gone.pdf')]) {
+    plantFolderLink(picked, path.join(folder, 'link'));
+    if (!needsFileLinks.skip) fs.symlinkSync(outside, path.join(folder, 'link.txt'));
+    for (const file of [outside, path.join(folder, 'link', 'one.txt'), path.join(folder, 'link.txt'), path.join(folder, '..', 'elsewhere.txt'), path.join(folder, 'gone.pdf')]) {
       const { sending, calls } = setUp({ saved: { path: file, folder } });
       await sending.showReceived('t1');
       assert.equal(calls.length, 1, file);
@@ -230,15 +248,16 @@ describe('isWritableFolder', () => {
     assert.equal(await isWritableFolder(path.join(temp, 'does-not-exist'), 'win32'), false);
   });
 
-  it('on win32 returns false for a read-only directory without leaving probe files', async () => {
+  it('on win32 returns false for a folder it may not write in, without leaving probe files', async () => {
     if (process.getuid?.() === 0) return;
     const readOnly = path.join(temp, 'win-probe-ro');
-    fs.mkdirSync(readOnly, { mode: 0o555 });
+    fs.mkdirSync(readOnly);
+    const allowAgain = forbidWriting(readOnly);
     try {
       assert.equal(await isWritableFolder(readOnly, 'win32'), false);
       assert.deepEqual(fs.readdirSync(readOnly), []);
     } finally {
-      fs.chmodSync(readOnly, 0o755);
+      allowAgain();
     }
   });
 });

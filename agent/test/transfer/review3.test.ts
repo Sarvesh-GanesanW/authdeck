@@ -25,6 +25,7 @@ import { CERT_FILE, loadOrCreateIdentity } from '../../src/transfer/cert';
 import { TransferHttpsServer } from '../../src/transfer/httpsServer';
 import { PARTIAL_DIR, type TransferRecord, type TransferStore } from '../../src/transfer/records';
 import { FileTransfers, MAX_OPEN_TRANSFERS_PER_DEVICE, type FileTransfersDeps } from '../../src/transfer/service';
+import { forbidWriting, plantFileLink } from '../helpers/disk';
 import { tempDir } from './helpers';
 
 const MIB = 1024 * 1024;
@@ -237,8 +238,7 @@ describe('in-flight cancel/unpair races and zombie progress', () => {
     assert.deepEqual(zombies, []);
   });
 
-  it('tampered .part detected during PUT /chunks routes through exclusive and never races with cancel', async (t) => {
-    if (process.platform === 'win32') return t.skip('symlinks need privilege on Windows');
+  it('tampered .part detected during PUT /chunks routes through exclusive and never races with cancel', async () => {
     const home = path.join(tempDir('authdeck-r3-tamp-'), 'home');
     const r1 = await startRig({ home });
     const ticket = (await r1.files.handleLink('phone', 'file.offer', { name: 'race.bin', size: MIB, chunkSize: MIB })) as Ticket;
@@ -250,7 +250,7 @@ describe('in-flight cancel/unpair races and zombie progress', () => {
     fs.writeFileSync(victim, 'keep', { mode: 0o600 });
     const partFile = path.join(receiveDir, PARTIAL_DIR, `${ticket.transferId}.part`);
     fs.rmSync(partFile);
-    fs.symlinkSync(victim, partFile);
+    plantFileLink(victim, partFile);
 
     const r2 = await startRig({ home, receiveDir: () => receiveDir });
     const fresh = (await r2.files.handleLink('phone', 'file.token', { transferId: ticket.transferId })) as Ticket;
@@ -347,13 +347,13 @@ describe('file.pull concurrency, error rollback, and unpair races', () => {
   });
 
   it('transfers.add failure rolls back state, closes handles, deletes .part, and emits offerEnded on pull', async (t) => {
-    if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('POSIX directory permissions');
+    if (process.getuid?.() === 0) return t.skip('root may write anywhere');
     const r = await startRig();
     const source = path.join(tempDir('authdeck-r3-add-'), 'a.bin');
     fs.writeFileSync(source, 'hello');
     const offer = await r.files.offerToDevice('phone', source);
     const transfersDir = path.join(r.home, 'transfers');
-    fs.chmodSync(transfersDir, 0o500);
+    const allowAgain = forbidWriting(transfersDir);
     try {
       await assert.rejects(r.files.handleLink('phone', 'file.pull', { offerId: offer.offerId, chunkSize: MIB }), (err: unknown) => err instanceof AgentError && err.code === 'failed');
       assert.ok(r.events.some((e) => e.type === 'transfer.offerEnded' && e.offerId === offer.offerId && e.outcome === 'cancelled'));
@@ -364,7 +364,7 @@ describe('file.pull concurrency, error rollback, and unpair races', () => {
       assert.equal(internal.transfers.all().length, 0, 'no leaked records');
       assert.equal(internal.routes.openFiles.size, 0, 'no leaked handles');
     } finally {
-      fs.chmodSync(transfersDir, 0o700);
+      allowAgain();
     }
   });
 

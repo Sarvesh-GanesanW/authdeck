@@ -16,6 +16,7 @@ import {
   type EnvSocketMethods,
   type EnvSocketProgress,
 } from '../envSocketContract';
+import { announcedPipe, announcePipe, withdrawPipe } from '../envSocketPath';
 
 /** Connections open at once; each is one command waiting. */
 export const MAX_SOCKET_CONNECTIONS = 32;
@@ -50,6 +51,8 @@ export interface SocketRequest<M extends EnvSocketMethod = EnvSocketMethod> {
 export type SocketHandler = (request: SocketRequest) => Promise<EnvSocketMethods[EnvSocketMethod]['result']>;
 
 export interface EnvSocketServerDeps {
+  /** The AuthDeck folder: on Windows it tells the command the name of the pipe. */
+  home: string;
   socketPath: string;
   platform: NodeJS.Platform;
   agentVersion: string;
@@ -65,6 +68,17 @@ export class EnvSocketInUse extends Error {
   }
 }
 
+function isAnswering(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createConnection(socketPath);
+    probe.once('connect', () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once('error', () => resolve(false));
+  });
+}
+
 export class EnvSocketServer {
   private readonly server: net.Server;
   private readonly connections = new Set<net.Socket>();
@@ -76,8 +90,12 @@ export class EnvSocketServer {
 
   /** Listens on the socket path, replacing a socket left by an agent that stopped. */
   async listen(): Promise<void> {
-    const { socketPath, platform } = this.deps;
+    const { home, socketPath, platform } = this.deps;
     if (platform !== 'win32') await this.clearStaleSocket(socketPath);
+    else {
+      const other = announcedPipe(home);
+      if (other && (await isAnswering(other))) throw new EnvSocketInUse(home);
+    }
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(socketPath, () => {
@@ -87,10 +105,12 @@ export class EnvSocketServer {
     });
     // The folder is already the person's alone (0700); the socket is too.
     if (platform !== 'win32') fs.chmodSync(socketPath, 0o600);
+    else announcePipe(home, socketPath);
   }
 
   close(): Promise<void> {
     for (const socket of this.connections) socket.destroy();
+    if (this.deps.platform === 'win32') withdrawPipe(this.deps.home, this.deps.socketPath);
     return new Promise((resolve) => this.server.close(() => resolve()));
   }
 
@@ -104,15 +124,7 @@ export class EnvSocketServer {
       throw err;
     }
     if (!stat.isSocket()) throw new Error(`${socketPath} exists and isn't a socket. Move it aside, then start AuthDeck Agent again.`);
-    const answered = await new Promise<boolean>((resolve) => {
-      const probe = net.createConnection(socketPath);
-      probe.once('connect', () => {
-        probe.destroy();
-        resolve(true);
-      });
-      probe.once('error', () => resolve(false));
-    });
-    if (answered) throw new EnvSocketInUse(socketPath);
+    if (await isAnswering(socketPath)) throw new EnvSocketInUse(socketPath);
     fs.unlinkSync(socketPath);
   }
 

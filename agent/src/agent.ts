@@ -33,7 +33,8 @@ import { describePlan } from './plan';
 import type { AgentEventListener } from './events';
 import { EnvAgent } from './env/envAgent';
 import { EnvCommandFailure, type SocketHandler } from './env/socketServer';
-import { envSocketPath, type EnvAgentControl, type EnvAgentEventListener } from './envSocketContract';
+import type { EnvAgentControl, EnvAgentEventListener } from './envSocketContract';
+import { newEnvSocketPath } from './envSocketPath';
 import { DryRunExecutor, PlanExecutor } from './executor';
 import { macHostAppName } from './failures';
 import { FocusTracker, createFocusProbe, focusSupported } from './focus';
@@ -118,14 +119,6 @@ export interface RunningAgent {
 /** What RunningAgent.env does when env sets couldn't start: there are never any grants. */
 const ENV_OFF: EnvAgentControl = { grants: () => [], endGrant: () => false, endAllGrants: () => {} };
 
-function currentUserName(): string {
-  try {
-    return os.userInfo().username;
-  } catch {
-    return 'user';
-  }
-}
-
 /**
  * Starts file transfer (the TLS identity and the transfer port). On failure the agent runs
  * without it, says why in the log, and doesn't list FILE_TRANSFER_FEATURE.
@@ -148,7 +141,7 @@ async function startFileTransfers(deps: FileTransfersDeps, log: (line: string) =
 async function startEnv(home: string, options: AgentOptions, log: (line: string) => void, handleSend: SocketHandler): Promise<EnvAgent | null> {
   let env: EnvAgent;
   try {
-    env = new EnvAgent({ home, socketPath: envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent, handleSend });
+    env = new EnvAgent({ home, socketPath: newEnvSocketPath(home, process.platform), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent, handleSend });
     await env.start();
   } catch (err) {
     log(`Env sets are off: ${(err as Error).message}`);

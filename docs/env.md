@@ -728,8 +728,8 @@ set at the same path.
 | `authdeck env merge <base> <ours> <theirs>` | The merge driver. Git runs it; you don't. |
 | `authdeck env --help` (`-h`), `authdeck env --version` (`-v`) | Usage, and the version. |
 
-On Windows, `run` only finds batch files on the PATH. A batch file in the current folder needs `.\`
-in front, and commands built into cmd need `cmd /c`. Without it, `run` exits with 127 and says what
+On Windows, `run` only finds programs and batch files on the PATH. One in the current folder needs
+`.\` in front, and commands built into cmd need `cmd /c`. Without it, `run` exits with 127 and says what
 to type:
 
 ```
@@ -739,6 +739,10 @@ to type:
 ✗ set: command not found.
   set is built into cmd. Type cmd /c set …
 ```
+
+A program gets its arguments exactly as typed. So does a batch file (`npm`, `npx`, `yarn`), and
+where Windows would change an argument on the way to one, or run a part of it, `run` starts nothing,
+says so and exits with 126.
 
 Options take their value as `--set name` or `--set=name`. Name the file once: a positional file and
 `--file` together are refused.
@@ -825,9 +829,11 @@ From BSD sysexits where one fits. `run` otherwise exits with its child's code.
 ### The agent
 
 - **The socket.** The command talks to the agent over a Unix socket, `agent.sock` in the AuthDeck
-  folder (`~/.authdeck`, mode 0600 in a 0700 folder), or a per-user named pipe on Windows. Only your
-  own processes reach it; anything running as you could reach your secrets anyway. One request per
-  connection, one line of JSON each way plus progress lines while devices are asked.
+  folder (`~/.authdeck`, mode 0600 in a 0700 folder), or a named pipe on Windows. The pipe gets a new
+  random name at every start, written to `agent.pipe` in the AuthDeck folder, so another person signed
+  in on the computer can't wait there in the agent's place. Only your own processes reach it; anything
+  running as you could reach your secrets anyway. One request per connection, one line of JSON each
+  way plus progress lines while devices are asked.
 - **What it remembers.** Each request names the set file the command read and checked, which is how
   the agent learns working trees. `<AuthDeck folder>/env/projects.json` (owner-only) lists the set
   files it has seen (at most 512, the oldest forgotten first) and the remembered head of every set

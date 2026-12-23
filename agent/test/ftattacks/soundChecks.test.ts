@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import https from 'node:https';
 import { candidateName } from '../../src/transfer/names';
+import { plantFileLink } from '../helpers/disk';
 import { REVIEW_PORTS, request, scratchDir, startRig, type Rig } from './harness';
 
 const MIB = 1024 * 1024;
@@ -51,7 +52,7 @@ describe('sound', () => {
     const outside = path.join(scratchDir('outside'), 'target');
     fs.writeFileSync(outside, 'keep');
     fs.mkdirSync(rig.receiveDir, { recursive: true });
-    fs.symlinkSync(outside, path.join(rig.receiveDir, a.name));
+    plantFileLink(outside, path.join(rig.receiveDir, a.name));
     const bytes = crypto.randomBytes(MIB);
     assert.equal((await request(PORT, 'PUT', url(a, '/chunks/0'), a.token, bytes)).status, 200);
     const finish = await request(PORT, 'POST', url(a, '/finish'), a.token, Buffer.from(JSON.stringify({ sha256: [sha(bytes)] })));

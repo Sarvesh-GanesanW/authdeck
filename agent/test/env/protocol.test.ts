@@ -14,7 +14,9 @@ import { ENV_ASK_RATE, ENV_SOCKET_RATE, MAX_WAITING_ASKS } from '../../src/env/c
 import { EnvAgent, registryPath } from '../../src/env/envAgent';
 import { ENV_JOIN_REQUEST_RATE } from '../../src/env/joins';
 import { loadConfig } from '../../src/config';
-import { ENV_EXIT_FOR, ENV_SOCKET_MAX_LINE_BYTES, ENV_SOCKET_VERSION, envSocketPath } from '../../src/envSocketContract';
+import { ENV_EXIT_FOR, ENV_SOCKET_MAX_LINE_BYTES, ENV_SOCKET_VERSION } from '../../src/envSocketContract';
+import { envSocketPath } from '../../src/envSocketPath';
+import { testSocketPath } from '../helpers/socket';
 import { ENV_FEATURE, FILE_TRANSFER_FEATURE } from '../../src/protocol';
 import { createJoinRequest } from '../../src/vault/approval';
 import { generateDeviceKeys } from '../../src/vault/crypto';
@@ -290,8 +292,10 @@ describe('ENV_FEATURE in startAgent', () => {
     const agent = await startAgent({ port: 0, dryRun: true }, () => {});
     try {
       assert.deepEqual((await hello(agent.port)).features, [ENV_FEATURE, FILE_TRANSFER_FEATURE]);
-      const socketPath = envSocketPath(home, process.platform, 'unused');
+      const socketPath = envSocketPath(home, process.platform);
       if (process.platform !== 'win32') assert.ok(fs.statSync(socketPath).isSocket());
+      assert.equal((await rawSocket(socketPath, 'not json\n'))[0].error.code, 'failed', 'the command finds it');
+      await assert.rejects(new EnvAgent({ home, socketPath: testSocketPath(home), platform: process.platform, agentVersion: '0', log: () => {} }).start(), /Another AuthDeck Agent is already/);
       assert.deepEqual(agent.env.grants(), []);
     } finally {
       await agent.stop();

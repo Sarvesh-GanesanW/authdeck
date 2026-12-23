@@ -3,12 +3,14 @@
  * codes the design promises, and the caps every reader shares.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { ENV_LIMITS, ENV_NAME_PATTERN, ENV_SET_NAME_PATTERN, envFileProblemWords, type EnvFileProblem } from '../src/envcore/types';
-import { ENV_EXIT, ENV_EXIT_FOR, envCommandErrorWords, envSocketPath } from '../src/envSocketContract';
+import { ENV_EXIT, ENV_EXIT_FOR, envCommandErrorWords } from '../src/envSocketContract';
+import { announcePipe, envSocketPath, newEnvSocketPath, withdrawPipe } from '../src/envSocketPath';
 
 const atComputer = { file: '.authdeck/acme-api.env', set: 'acme-api', where: 'computer' } as const;
 
@@ -102,9 +104,32 @@ describe('env names and caps', () => {
 });
 
 describe('env socket path', () => {
-  it('is a socket in the AuthDeck folder, or a per-user pipe on Windows', () => {
-    assert.equal(envSocketPath('/Users/maya/.authdeck', 'darwin', 'maya'), path.normalize('/Users/maya/.authdeck/agent.sock'));
-    assert.equal(envSocketPath('C:\\Users\\maya\\.authdeck', 'win32', 'maya'), '\\\\.\\pipe\\authdeck-agent-maya');
+  it('is a socket in the AuthDeck folder', () => {
+    for (const pathOf of [envSocketPath, newEnvSocketPath]) assert.equal(pathOf('/Users/maya/.authdeck', 'darwin'), path.normalize('/Users/maya/.authdeck/agent.sock'));
+  });
+
+  it('on Windows is a pipe nobody can guess, which only the AuthDeck folder names, and only while its agent runs', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-pipe-'));
+    try {
+      const pipe = newEnvSocketPath(home, 'win32');
+      assert.match(pipe, /^\\\\\.\\pipe\\authdeck-agent-[0-9a-f]{32}$/);
+      assert.notEqual(newEnvSocketPath(home, 'win32'), pipe);
+      const nobody = envSocketPath(home, 'win32');
+      assert.ok(nobody.startsWith(home) && !fs.existsSync(nobody), 'no pipe name anyone could take');
+      announcePipe(home, pipe);
+      assert.equal(envSocketPath(home, 'win32'), pipe);
+      withdrawPipe(home, newEnvSocketPath(home, 'win32'));
+      assert.equal(envSocketPath(home, 'win32'), pipe, "another agent's name is not taken back");
+      for (const left of [{ pid: 2 ** 30 + 1, pipe }, { pid: process.pid, pipe: '\\\\elsewhere\\pipe\\authdeck-x' }, { pipe }, 'x']) {
+        fs.writeFileSync(path.join(home, 'agent.pipe'), JSON.stringify(left));
+        assert.equal(envSocketPath(home, 'win32'), nobody, JSON.stringify(left));
+      }
+      announcePipe(home, pipe);
+      withdrawPipe(home, pipe);
+      assert.deepEqual(fs.readdirSync(home), []);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('never uses the real pipe while testing', { skip: process.platform !== 'win32' }, () => {

@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { IpcMainEvent } from 'electron';
+import { plantFolderLink } from '../../../agent/test/helpers/disk.ts';
 import { diskFiles, FileSending } from '../../src/main/fileSending.ts';
 import { registerTransferIpc } from '../../src/main/transferIpc.ts';
 import { IPC } from '../../src/shared/state.ts';
@@ -36,11 +37,12 @@ after(() => fs.rmSync(userHome, { recursive: true, force: true }));
 const agentHome = path.join(userHome, '.authdeck');
 const agentKey = path.join(agentHome, 'transfer-tls-key.pem');
 const sshKey = path.join(userHome, '.ssh', 'id_ed25519');
-const keyLink = path.join(userHome, 'Downloads', 'holiday.jpg');
-for (const folder of [agentHome, path.dirname(sshKey), path.dirname(keyLink)]) fs.mkdirSync(folder, { recursive: true });
+const homeLink = path.join(userHome, 'Downloads', 'holiday');
+const keyLink = path.join(homeLink, 'transfer-tls-key.pem');
+for (const folder of [agentHome, path.dirname(sshKey), path.dirname(homeLink)]) fs.mkdirSync(folder, { recursive: true });
 fs.writeFileSync(agentKey, 'agent key');
 fs.writeFileSync(sshKey, 'ssh key');
-fs.symlinkSync(agentKey, keyLink);
+plantFolderLink(agentHome, homeLink);
 
 describe('the sendFiles channel from a compromised renderer', () => {
   it("never offers the agent's own files or anything that isn't a regular file (fails while any path is offered)", async () => {
@@ -82,7 +84,7 @@ describe('the sendFiles channel from a compromised renderer', () => {
       log: () => {},
     });
 
-    const mustNotLeave = [agentKey, keyLink, agentHome, path.join(agentHome, 'agent.json'), '/dev/zero', path.dirname(sshKey)];
+    const mustNotLeave = [agentKey, keyLink, agentHome, path.join(agentHome, 'agent.json'), process.platform === 'win32' ? '\\\\.\\NUL' : '/dev/zero', path.dirname(sshKey)];
     // What a renderer running its own code can send: ipcRenderer.send(IPC.sendFiles, paths).
     registered.get(IPC.sendFiles)!({} as IpcMainEvent, [...mustNotLeave, sshKey]);
     // The refused paths end in one error dialog; wait for it (the channel handler doesn't return the send).

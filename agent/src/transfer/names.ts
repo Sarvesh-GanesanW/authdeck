@@ -55,6 +55,17 @@ export function candidateName(name: string, attempt: number): string {
   return `${stem} (${attempt})${extension}`;
 }
 
+/** Anything at the path counts, a link that leads nowhere too. */
+async function isTaken(file: string): Promise<boolean> {
+  return fsp.lstat(file).then(
+    () => true,
+    (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return false;
+      throw err;
+    },
+  );
+}
+
 /**
  * Moves `partFile` to `folder/name`, or "name (n).ext" for the first n that is free. The name is
  * claimed by an exclusive create (fails if it exists, and never follows a planted link), then the
@@ -64,6 +75,9 @@ export function candidateName(name: string, attempt: number): string {
 export async function placeWithoutOverwrite(partFile: string, folder: string, name: string): Promise<string> {
   for (let attempt = 0; attempt <= MAX_COLLISION_SUFFIX; attempt++) {
     const target = path.join(folder, candidateName(name, attempt));
+    // Windows opens a new file through a link to a folder that isn't there, and so would make it
+    // wherever the link points; everywhere else 'wx' alone sees the link.
+    if (await isTaken(target)) continue;
     try {
       await (await fsp.open(target, 'wx', 0o600)).close();
     } catch (err) {

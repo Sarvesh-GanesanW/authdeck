@@ -12,7 +12,7 @@ import { after, afterEach, beforeEach, describe, it } from 'node:test';
 
 import { startAgent, type RunningAgent } from '../../src/agent';
 import { loadConfig, loadLinkKey } from '../../src/config';
-import { envSocketPath } from '../../src/envSocketContract';
+import { envSocketPath } from '../../src/envSocketPath';
 import type { AgentEvent } from '../../src/events';
 import { CERT_FILE } from '../../src/transfer/cert';
 import { newDeviceKey, pairByQr, type LinkedDevice } from '../helpers/link';
@@ -62,7 +62,7 @@ function writeFile(name: string, bytes: Buffer): string {
 }
 
 function send(argv: string[]) {
-  return runInProcess(['send', ...argv], { cwd: files, socketPath: envSocketPath(home, process.platform, 'test') });
+  return runInProcess(['send', ...argv], { cwd: files, socketPath: envSocketPath(home, process.platform) });
 }
 
 async function until<T>(find: () => T | undefined, what: string): Promise<T> {

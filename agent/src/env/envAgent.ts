@@ -36,7 +36,7 @@ export interface EnvLinkHandler {
 export interface EnvAgentDeps {
   /** The AuthDeck folder (config.ts authdeckHome); the registry lives in env/projects.json under it. */
   home: string;
-  /** envSocketPath(home, …); tests pass a temp one. */
+  /** newEnvSocketPath(home, …); tests pass a temp one. */
   socketPath: string;
   platform: NodeJS.Platform;
   agentVersion: string;
@@ -90,7 +90,7 @@ export class EnvAgent implements EnvAgentControl, EnvLinkHandler {
     };
     this.commands = new EnvCommands(this.state);
     this.methods = new EnvDeviceMethods(this.state);
-    this.socket = new EnvSocketServer({ socketPath: deps.socketPath, platform: deps.platform, agentVersion: deps.agentVersion, handle: (request) => this.handleSocket(request), log: this.state.log });
+    this.socket = new EnvSocketServer({ home: deps.home, socketPath: deps.socketPath, platform: deps.platform, agentVersion: deps.agentVersion, handle: (request) => this.handleSocket(request), log: this.state.log });
   }
 
   private async handleSocket(request: SocketRequest): ReturnType<SocketHandler> {

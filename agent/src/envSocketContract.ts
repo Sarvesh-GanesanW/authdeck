@@ -4,8 +4,9 @@
  * command ends with, and what the agent tells the desktop app it runs inside (slice F).
  *
  * Socket
- * - A Unix socket at envSocketPath() (mode 0600, in the 0700 AuthDeck folder), or a named pipe
- *   on Windows. Only the person's own processes reach it; anything running as them could anyway.
+ * - A Unix socket (mode 0600, in the 0700 AuthDeck folder), or on Windows a named pipe whose name
+ *   only that folder tells (envSocketPath.ts). Only the person's own processes reach it; anything
+ *   running as them could anyway.
  * - One request per connection. The command writes one EnvSocketRequest line; the agent answers
  *   with any number of progress lines, then one reply line, and closes. Lines are UTF-8 JSON
  *   ending in "\n", each at most ENV_SOCKET_MAX_LINE_BYTES.
@@ -15,8 +16,6 @@
  *   working trees (env.sets.list).
  * - `send` (authdeck send) shares the socket: file transfer answers it, not env sets.
  */
-import path from 'node:path';
-
 import type { ActivitySummary } from './events';
 import type { EnvFileProblem, EnvJoinRequestFile, EnvPlainValue, EnvRole, EnvSealedValues } from './envcore/types';
 import { ENV_LIMITS, envFileProblemWords } from './envcore/types';
@@ -27,15 +26,6 @@ export const ENV_SOCKET_VERSION = 1;
 export const ENV_SOCKET_MAX_LINE_BYTES = 2 * 1024 * 1024;
 /** The command's name, which AuthDeck Agent offers to put on the PATH. */
 export const ENV_CLI_NAME = 'authdeck';
-
-/**
- * Where the agent listens. `home` is the AuthDeck folder (config.ts authdeckHome); on Windows the
- * pipe is per user, since pipes have no folder to keep them private.
- */
-export function envSocketPath(home: string, platform: NodeJS.Platform, userName: string): string {
-  if (platform === 'win32') return `\\\\.\\pipe\\authdeck-agent-${userName}`;
-  return path.join(home, 'agent.sock');
-}
 
 /** The working tree a request is about. */
 export interface EnvProject {

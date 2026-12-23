@@ -11,6 +11,7 @@ import { EnvAgent } from '../../src/env/envAgent';
 import { CLOCK_JUMP_MS, GRANT_CHECK_MS } from '../../src/env/grants';
 import { ENV_GRANT_MS, type EnvGrantEndReason } from '../../src/protocol';
 import type { LinkedDevice } from '../helpers/link';
+import { testSocketPath } from '../helpers/socket';
 import {
   callSocket,
   makeRepo,
@@ -244,7 +245,7 @@ describe('env grants', () => {
     const clock = testClock();
     const timerAgent = new EnvAgent({
       home,
-      socketPath: path.join(home, 'agent.sock'),
+      socketPath: testSocketPath(home),
       platform: process.platform,
       agentVersion: '0.4.0-test',
       log: (line) => logs.push(line),
