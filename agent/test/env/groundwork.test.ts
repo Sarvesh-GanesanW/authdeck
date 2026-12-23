@@ -19,6 +19,7 @@ import { envCore } from '../../src/envcli/core';
 import { readGroundworkAddress } from '../../src/envcli/commands/connect';
 import { generateDeviceKeys, type DeviceKeys } from '../../src/vault/crypto';
 import type { LinkedDevice } from '../helpers/link';
+import { OLD_VERSIONS, readByOldApp } from '../helpers/oldApps';
 import { git, makeRepo, makeSet, nthEvent, parsed, phoneRelease, random, removeTemps, startEnvAgent, T0, tempDir, VALUES, type TestAgent, type TestSet } from './harness';
 
 after(removeTemps);
@@ -202,6 +203,12 @@ describe('sets in Groundwork', () => {
     const history = (await phone.request('env.history.read', at)).result as any;
     assert.deepEqual(history.commits.map((c: any) => c.file), [mine.file, set.text]);
     assert.equal(history.more, false);
+    // An app from before Groundwork carried sets reads all of it too.
+    for (const version of OLD_VERSIONS) {
+      readByOldApp(version, 'env.sets.list', { sets });
+      readByOldApp(version, 'env.file.read', read);
+      readByOldApp(version, 'env.history.read', history);
+    }
 
     // Somebody else changes it: this computer's copy is behind, so the phone's change is a conflict.
     const theirs = change(set, mine.file, set.owner, [{ name: 'THEIRS', value: 'y' }], T0 + 5000);
