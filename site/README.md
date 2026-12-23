@@ -59,8 +59,8 @@ The colour switch is in `src/colorway.js`, which every page loads; `src/site.js`
 page's demo and only the home page loads it.
 
 The logo in the header and footer is in `src/partials/mark.html`, and the favicons, the touch icon
-and the link picture are in `src/` and `src/img/`. They are made by `brand/authdeck` in the
-Groundwork repository; `into-repo.mjs` there brings them here.
+and the link picture are in `src/` and `src/img/`. They are made by a script kept with the
+logo's drawing, outside this repository, which writes them here.
 
 ## Publish
 

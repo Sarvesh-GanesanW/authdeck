@@ -8,8 +8,8 @@ How to get the builds from `npm run release:android` and `npm run release:ios` o
 | `privacy.md` | The privacy policy. It must be hosted at a public URL (see below) |
 | `data-safety.md` | Answers for Play's Data safety form and Apple's App Privacy section |
 | `review-notes.md` | Notes for App Review and Play's app access section |
-| `play-icon.png` | The 512 × 512 icon Play asks for on the listing (drawn with the logo, in `brand/authdeck` of the Groundwork repository) |
-| `play/feature-graphic.png` | Play's 1024 × 500 feature graphic (drawn with the logo, in `brand/authdeck` of the Groundwork repository) |
+| `play-icon.png` | The 512 × 512 icon Play asks for on the listing (made from the logo's drawing, which is kept outside this repository) |
+| `play/feature-graphic.png` | Play's 1024 × 500 feature graphic (made from the logo's drawing, which is kept outside this repository) |
 | `play/screenshots/` | Play screenshots from the real app: `phone-01.png` to `phone-06.png` (1080 × 1920) and `tablet-01.png` to `tablet-03.png` (10" tablet, 1600 × 2560 and 2560 × 1600) |
 
 ## Identity
@@ -150,7 +150,7 @@ Screens that show a recovery phrase or env set values block screenshots, so they
 
 ## Before every release
 
-- [ ] If the logo changed, run `brand/authdeck/into-repo.mjs` of the Groundwork repository, and commit what it brought.
+- [ ] If the logo changed, bring the pictures made from its new drawing (it is kept outside this repository) and commit them.
 - [ ] Bump `version`, `ios.buildNumber`, `android.versionCode` in `app.json`.
 - [ ] `npm run release:android` shows your upload key's CN and SHA-256, not the debug key.
 - [ ] `npx expo config --type prebuild` shows the permissions, privacy manifest and `targetSdkVersion` you expect.
