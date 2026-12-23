@@ -19,7 +19,6 @@ import { DeckScreen } from './screens/deck/DeckScreen';
 import { PairScreen } from './screens/pair/PairScreen';
 import { DeckHost } from './screens/computerDeck/DeckHost';
 import { TransferHost } from './screens/transfer/TransferHost';
-import { TransferShots } from './screens/transfer/TransferShots';
 import { TRANSFER_SHOTS } from './transfer/shots';
 import { DeckStorageDamaged } from './screens/computerDeck/DeckStorageDamagedView';
 import { DeckPairing } from './screens/computerDeck/DeckPairingView';
@@ -41,6 +40,12 @@ import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
 import { PanelFace } from './ui/Panel';
 import { useColorway } from './ui/theme';
+
+/** Samples stay out of release builds: they are required only where the condition can be true. */
+const TransferShots =
+  typeof __DEV__ !== 'undefined' && __DEV__ && TRANSFER_SHOTS
+    ? (require('./screens/transfer/TransferShots') as typeof import('./screens/transfer/TransferShots')).TransferShots
+    : null;
 
 const KEEP_AWAKE_TAG = 'authdeck';
 
@@ -322,7 +327,7 @@ function Root() {
   const keepAwake = useStore((s) => s.settings.keepAwake);
   const url = Linking.useLinkingURL();
 
-  // The screenshot build draws a computer that looks connected and never connects anywhere.
+  // The look build draws a computer that looks connected and never connects anywhere.
   useEffect(() => (TRANSFER_SHOTS ? undefined : connection.init()), []);
   useEffect(() => sounds.load(), []);
   useEffect(() => {
@@ -367,7 +372,7 @@ function Root() {
       <AuthHost />
       {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
       <ConnectNotice />
-      {TRANSFER_SHOTS ? <TransferShots /> : null}
+      {TransferShots ? <TransferShots /> : null}
       <ToastHost />
     </View>
   );

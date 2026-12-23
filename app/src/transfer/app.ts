@@ -19,14 +19,17 @@ import { useStore } from '../state/store';
 import { type ChosenComputer, EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
 import { askForNotificationsOnce } from './notifications';
 import { readSavedTransfers } from './saved';
-import { TRANSFER_SHOTS, shotTransferModule } from './shots';
+import { TRANSFER_SHOTS } from './shots';
 import { transferOfferedFor, transfersCanRun } from './support';
 
 const SAVED_KEY = 'authdeck.transfers.v1';
 
-const native: AuthdeckTransferNative | null = TRANSFER_SHOTS ? shotTransferModule() : AuthdeckTransfer;
+/** Samples stay out of release builds: they are required only where the condition can be true. */
+const samples = typeof __DEV__ !== 'undefined' && __DEV__ && TRANSFER_SHOTS ? (require('./samples') as typeof import('./samples')).sampleTransfers() : null;
 
-/** File transfer can run here: a phone build with the native module (or the screenshot build). */
+const native: AuthdeckTransferNative | null = samples ? samples.native : AuthdeckTransfer;
+
+/** File transfer can run here: a phone build with the native module (or the look build). */
 export const transfersRunHere = transfersCanRun(device.runtime, native !== null, TRANSFER_SHOTS);
 
 /**
@@ -34,7 +37,7 @@ export const transfersRunHere = transfersCanRun(device.runtime, native !== null,
  * their results (net/messages.ts). Only the controller calls it with these, and only for a
  * computer listing FILE_TRANSFER_FEATURE.
  */
-const link: FileLink = {
+const link: FileLink = samples?.link ?? {
   request: <M extends FileMethod>(method: M, params: FileMethods[M]['params']) =>
     (connection.request as unknown as (m: M, p: FileMethods[M]['params']) => Promise<FileMethods[M]['result']>)(method, params),
 };

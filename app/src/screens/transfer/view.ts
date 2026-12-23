@@ -14,7 +14,7 @@ export interface RowView {
   progress: number;
   /** What the line under the name shows: still on its way, there, or stopped for good. */
   way: 'under-way' | 'done' | 'stopped';
-  /** "1.1 GB of 1.8 GB", "Paused", "Saved as report (1).pdf"… */
+  /** "1.1 GB of 1.8 GB", "Paused", "Saved", "Saved as report (1).pdf"… */
   status: string;
   /** "12 MB/s", while running. */
   speed: string | null;
@@ -76,7 +76,7 @@ export function rowView(row: TransferRow, computerName: string, platform: string
       return { ...base, size: sizeWords(row.size), way: 'stopped', status: 'Cancelled', actions: ['remove'] };
     case 'done':
       return row.direction === 'download'
-        ? { ...base, size: sizeWords(row.size), way: 'done', status: `Saved as ${row.savedName ?? row.name}`, actions: row.savedUri ? ['remove', 'open'] : ['remove'] }
+        ? { ...base, size: sizeWords(row.size), way: 'done', status: row.savedName && row.savedName !== row.name ? `Saved as ${row.savedName}` : 'Saved', actions: row.savedUri ? ['remove', 'open'] : ['remove'] }
         : { ...base, way: 'done', status: `Sent, ${sizeWords(row.size)}`, actions: ['remove'] };
   }
 }

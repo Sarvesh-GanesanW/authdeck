@@ -147,7 +147,7 @@ function TransferRowView({ row, computerName }: { row: TransferRow; computerName
       <ProgressTrack progress={view.progress} way={view.way} label={`${view.name}, ${view.status}`} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 1 }}>
-          <Text variant="label" numberOfLines={2} color={view.way === 'done' ? cw.ok : undefined} style={{ flexShrink: 1 }}>
+          <Text variant="label" color={view.way === 'done' ? cw.ok : undefined} style={{ flexShrink: 1 }}>
             {view.status}
           </Text>
           {view.speed ? (

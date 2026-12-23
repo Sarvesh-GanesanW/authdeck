@@ -4,7 +4,7 @@ import { type AgentInfo, FILE_TRANSFER_FEATURE } from '../protocol';
 
 /**
  * Only a phone build with the native module moves files: never the computer deck (it runs on the
- * computer itself) or the browser. The screenshot build stands a fake module in on any runtime.
+ * computer itself) or the browser. The look build stands a fake module in on any runtime.
  */
 export function transfersCanRun(runtime: AppRuntime, hasNativeModule: boolean, screenshotBuild: boolean): boolean {
   return hasNativeModule && (screenshotBuild || runtime === 'native');
