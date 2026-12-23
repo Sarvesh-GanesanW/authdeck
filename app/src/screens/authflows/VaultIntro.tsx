@@ -73,7 +73,7 @@ export function VaultIntro({ onClose }: SurfaceProps) {
         </View>
         {vault.computerOnline ? null : (
           <Notice tone="warn">
-            Your computer isn't connected right now. Codes still work on this device, but typing them and syncing the vault wait until it is back.
+            Your computer isn't connected right now. Codes still work on this device, but typing them and syncing the vault wait until it is back.{' '}
             {vaultFeatures.multiDevice ? 'Joining and restoring need it online.' : 'Restoring needs it online.'}
           </Notice>
         )}

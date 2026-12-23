@@ -178,7 +178,6 @@ function GrantBanner({ env, set }: { env: EnvApi; set: EnvSetView }) {
 }
 
 function RemovedNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
-  const cw = useColorway();
   const askDelete = () =>
     envSheets.confirm({
       title: `Delete ${set.name} from this phone?`,
@@ -194,7 +193,7 @@ function RemovedNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
   return (
     <Alert title="You were removed">
       <View style={{ gap: 12 }}>
-        <Text variant="caption" color={cw.danger} style={{ opacity: 0.85 }}>
+        <Text variant="caption">
           {`${set.removedNote ?? `This phone was removed from ${set.name}.`} The values you saw stay readable here until you delete them.`}
         </Text>
         <View style={{ alignItems: 'flex-start' }}>

@@ -3,7 +3,7 @@
  * key is dragged. In edit mode it shows a sign to remove it and can be dragged after a short hold.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { HostInstance } from 'react-native';
+import { type HostInstance, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   type SharedValue,
@@ -21,7 +21,7 @@ import type { Platform } from '../../protocol';
 import { useLive } from '../../state/live';
 import type { DeckKey } from '../../state/model';
 import { springs } from '../../theme/motion';
-import { Press } from '../../ui/controls';
+import { Press, TOUCH } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
 import type { Rect } from '../../ui/ContextMenu';
@@ -67,6 +67,7 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
   const failTick = useLive((s) => s.failTicks[data.id] ?? 0);
 
   const origin = slotOrigin(geo, slot);
+  const corner = Math.max(BADGE, Math.min(TOUCH, Math.floor(Math.min(geo.cellW, geo.cellH) / 2)));
   const x = useSharedValue(origin.x);
   const y = useSharedValue(origin.y);
   const startX = useSharedValue(0);
@@ -196,11 +197,14 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
             <Press
               onPress={() => handlers.current.onRemove(index)}
               accessibilityLabel={`Remove ${data.label || 'key'}`}
-              hitSlop={11}
-              style={{ position: 'absolute', left: -5, top: -9, width: BADGE, height: BADGE, alignItems: 'center', justifyContent: 'center' }}
+              hitSlop={6}
+              // The sign is small; what one presses is the corner of the key around it.
+              style={{ position: 'absolute', left: -5, top: -9, width: corner, height: corner }}
             >
-              <Plate fill={cw.card} line={cw.pen} />
-              <Glyph name="minus" size={14} color={cw.text} />
+              <View style={{ width: BADGE, height: BADGE, alignItems: 'center', justifyContent: 'center' }}>
+                <Plate fill={cw.card} line={cw.pen} />
+                <Glyph name="minus" size={14} color={cw.text} />
+              </View>
             </Press>
           ) : null}
         </Animated.View>

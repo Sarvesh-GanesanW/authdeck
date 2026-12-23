@@ -258,7 +258,7 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
         autoCapitalize="none"
         returnKeyType="search"
         clearButtonMode="while-editing"
-        style={[{ position: 'relative', flex: 1, minWidth: 0, alignSelf: 'stretch' }, text]}
+        style={[{ flex: 1, minWidth: 0, alignSelf: 'stretch' }, text]}
       />
       {value ? (
         <Press onPress={() => onChange('')} accessibilityLabel="Clear search" style={styles.clear}>

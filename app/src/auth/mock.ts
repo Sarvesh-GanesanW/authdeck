@@ -277,3 +277,15 @@ export function mockIncomingRequest(): void {
 export function mockStatus(status: VaultSnapshot['status']): void {
   set({ status, accounts: status === 'open' ? sampleAccounts : [], locksAt: status === 'open' ? now() + 4 * MIN : null });
 }
+
+/**
+ * Web runs on this sample vault only: ?vault=none or ?vault=locked opens the app in that state, so
+ * the first setup and the locked screens can be tried in a browser (tools/try-look.mjs).
+ */
+function applyWebScenario(): void {
+  const wanted = new URLSearchParams((globalThis as { location?: { search?: string } }).location?.search ?? '').get('vault');
+  if (wanted === 'none') mockStatus('none');
+  if (wanted === 'locked') mockStatus('locked');
+}
+
+applyWebScenario();

@@ -87,12 +87,11 @@ function SectionBody({ env, state }: { env: EnvApi; state: ReturnType<typeof env
 }
 
 function JoinBanner({ request }: { request: EnvJoinRequestView }) {
-  const cw = useColorway();
   const words = joinBanner(request);
   return (
     <Alert title={words.title} tone="warning">
       <View style={{ gap: 12 }}>
-        <Text variant="caption" color={cw.warn} style={{ opacity: 0.85 }}>
+        <Text variant="caption">
           {words.text}
         </Text>
         <View style={{ alignItems: 'flex-start' }}>

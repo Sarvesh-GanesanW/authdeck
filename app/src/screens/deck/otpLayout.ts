@@ -23,8 +23,8 @@ export const CODE_MIN = 12;
 export const CODE_FLOOR = 10;
 /** Space between the icon and the name. */
 const ICON_GAP = 4;
-/** The fewest characters of the name worth showing beside the icon on a big key. */
-const MIN_TITLE_CHARS = 4;
+/** The icon stays only where this much of the name can be read beside it: "Cloudflare" in full. */
+const MIN_TITLE_CHARS = 10;
 
 /** The parts of keyMetrics this layout reads. */
 export type OtpKeyMetrics = Pick<KeyMetrics, 'big' | 'unit' | 'w' | 'capH' | 'pad' | 'dot' | 'label' | 'foot'>;

@@ -8,7 +8,7 @@ import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 
 /** Rows keep this distance from the plate's line. */
-const ROW_PAD = 14;
+export const ROW_PAD = 14;
 
 export function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
   return (

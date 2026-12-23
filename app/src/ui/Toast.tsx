@@ -135,7 +135,7 @@ export function ToastHost() {
   return (
     <View
       pointerEvents={toast ? 'box-none' : 'none'}
-      style={{ position: 'absolute', top: insets.top + (compact ? 8 : 84), left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 }}
+      style={{ position: 'absolute', top: insets.top + 8, left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12 }}
     >
       <GestureDetector gesture={pan}>
         <Animated.View

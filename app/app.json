@@ -7,7 +7,7 @@
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#22262E",
+    "backgroundColor": "#F5F2EB",
     "ios": {
       "supportsTablet": true,
       "requireFullScreen": false,
@@ -80,7 +80,7 @@
     "web": {
       "favicon": "./assets/favicon.png",
       "name": "AuthDeck",
-      "backgroundColor": "#22262E"
+      "backgroundColor": "#F5F2EB"
     },
     "plugins": [
       "expo-font",
@@ -121,10 +121,10 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 180,
           "resizeMode": "contain",
-          "backgroundColor": "#22262E",
+          "backgroundColor": "#F5F2EB",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#22262E"
+            "backgroundColor": "#111922"
           }
         }
       ],

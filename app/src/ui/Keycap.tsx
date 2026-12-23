@@ -274,6 +274,8 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
       accessibilityLabel={props.accessibilityLabel ?? [label, sublegend].filter(Boolean).join(', ')}
       accessibilityHint={props.accessibilityHint}
       accessibilityState={{ selected: !!selected, busy: state === 'run' }}
+      // The browser reads only this name of it.
+      aria-busy={state === 'run'}
     >
       <Animated.View pointerEvents="none" style={[styles.edge, { width: m.w, height: m.faceH, top: edge, backgroundColor: tone.line }, edgeStyle]} />
 

@@ -204,7 +204,7 @@ function Places({ listing, onGo }: { listing: FsListResult; onGo: (path: string)
                   onPress={() => onGo(c.path)}
                   disabled={last}
                   accessibilityLabel={`Go to ${c.name}`}
-                  style={{ paddingHorizontal: 6, minHeight: TOUCH, justifyContent: 'center' }}
+                  style={{ paddingHorizontal: 6, minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Text
                     variant="label"
@@ -327,7 +327,7 @@ export function PathField({
             accessibilityLabel={label}
             autoCorrect={false}
             autoCapitalize="none"
-            style={[{ position: 'relative', flex: 1, minWidth: 0, paddingVertical: 10 }, text, value ? { fontFamily: fonts.mono.regular, fontSize: 14 } : null]}
+            style={[{ flex: 1, minWidth: 0, paddingVertical: 10 }, text, value ? { fontFamily: fonts.mono.regular, fontSize: 14 } : null]}
           />
           {value ? (
             <Press onPress={() => onChange('')} accessibilityLabel={`Clear ${label.toLowerCase()}`} style={{ width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' }}>

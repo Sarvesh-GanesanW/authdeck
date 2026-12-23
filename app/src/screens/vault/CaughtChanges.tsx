@@ -10,7 +10,6 @@ import { useVault } from '../../auth/useVault';
 import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
 import { Plate } from '../../ui/paper';
 import { Glyph } from '../../ui/Icon';
-import { Well } from '../../ui/Panel';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';

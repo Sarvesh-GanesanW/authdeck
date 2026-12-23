@@ -29,7 +29,7 @@ interface Props {
   onOptions: (i: number) => void;
   editing: boolean;
   compact: boolean;
-  /** Fill the available width with equal segments (phones held upright). */
+  /** Fill the available width, the segments sharing what is left over (phones held upright). */
   stretch: boolean;
   /** Take the row's free width with the bar, keeping the segments at their own widths (phones on their side). */
   grow?: boolean;
@@ -55,7 +55,6 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, editing, comp
   const contentW = useRef(0);
 
   const n = pages.length;
-  const equal = stretch && n <= 4;
 
   useEffect(() => {
     xs.current = xs.current.slice(0, n);
@@ -127,7 +126,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, editing, comp
   });
 
   const row = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', flexGrow: equal ? 1 : 0 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', flexGrow: stretch ? 1 : 0 }}>
       <Animated.View pointerEvents="none" style={[styles.indicator, { height: m.control }, indicator]}>
         <Plate fill={cw.tint} line={cw.lineStrong} />
       </Animated.View>
@@ -136,7 +135,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, editing, comp
           key={page.id}
           page={page}
           height={m.control}
-          equal={equal}
+          stretch={stretch}
           compact={compact}
           selected={i === index}
           showChevron={editing && i === index}
@@ -174,29 +173,25 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, editing, comp
       }}
     >
       <Plate fill={cw.card} line={cw.lineStrong} />
-      {equal ? (
-        row
-      ) : (
-        <ScrollView
-          ref={scroller}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          // The bar's width changes with the window and with the controls beside it (the vault chip
-          // appears, goes, or changes its words): keep the current segment in view each time.
-          onLayout={(e) => {
-            viewW.current = e.nativeEvent.layout.width;
-            settle();
-          }}
-          onContentSizeChange={(w) => {
-            contentW.current = w;
-            settle();
-            report();
-          }}
-          contentContainerStyle={{ flexGrow: stretch ? 1 : 0 }}
-        >
-          {row}
-        </ScrollView>
-      )}
+      <ScrollView
+        ref={scroller}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        // The bar's width changes with the window and with the controls beside it (the vault chip
+        // appears, goes, or changes its words): keep the current segment in view each time.
+        onLayout={(e) => {
+          viewW.current = e.nativeEvent.layout.width;
+          settle();
+        }}
+        onContentSizeChange={(w) => {
+          contentW.current = w;
+          settle();
+          report();
+        }}
+        contentContainerStyle={{ flexGrow: stretch ? 1 : 0 }}
+      >
+        {row}
+      </ScrollView>
     </View>
   );
 }
@@ -204,7 +199,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, editing, comp
 function Segment({
   page,
   height,
-  equal,
+  stretch,
   compact,
   selected,
   showChevron,
@@ -215,7 +210,7 @@ function Segment({
 }: {
   page: Page;
   height: number;
-  equal: boolean;
+  stretch: boolean;
   compact: boolean;
   selected: boolean;
   showChevron: boolean;
@@ -239,7 +234,8 @@ function Segment({
       accessibilityHint={showChevron ? 'Opens page settings' : undefined}
       style={{
         height,
-        flex: equal ? 1 : undefined,
+        flexGrow: stretch ? 1 : 0,
+        flexShrink: 0,
         paddingHorizontal: compact ? 13 : 18,
         flexDirection: 'row',
         gap: 7,

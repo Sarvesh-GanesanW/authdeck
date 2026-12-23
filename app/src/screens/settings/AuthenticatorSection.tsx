@@ -7,7 +7,7 @@ import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { Choice, GhostButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
-import { Group, Row, Section, SwitchRow } from './rows';
+import { Group, Row, ROW_PAD, Section, SwitchRow } from './rows';
 import { whenPhrase } from '../vault/format';
 import { vaultFeatures } from '../../vault/features';
 import { deviceUnlockWords } from '../../auth/engine/lockWords';
@@ -62,9 +62,9 @@ export function AuthenticatorSection({ onLeave }: { onLeave: () => void }) {
           value={vault.appLock}
           onChange={(on) => void toggleAppLock(on)}
         />
-        <View style={{ paddingHorizontal: 18, paddingTop: 12, paddingBottom: 16, gap: 12 }}>
+        <View style={{ paddingHorizontal: ROW_PAD, paddingTop: 12, paddingBottom: 14, gap: 12 }}>
           <View style={{ gap: 2 }}>
-            <Text weight="medium">Lock after</Text>
+            <Text variant="subhead">Lock after</Text>
             <Text variant="caption" tone="dim">
               The vault locks when AuthDeck goes unused this long.
             </Text>

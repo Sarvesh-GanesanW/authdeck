@@ -207,7 +207,6 @@ function OpenVault({ vault, onLeave }: { vault: VaultApi; onLeave: () => void })
 
 /** The engine's warnings, most serious first, above everything else on the open vault. */
 function WarningBanners({ warnings }: { warnings: VaultWarning[] }) {
-  const cw = useColorway();
   const openSurface = useAuthUi((s) => s.open);
   return (
     <View style={{ gap: SECTION_GAP }}>
@@ -235,7 +234,6 @@ function WarningBanners({ warnings }: { warnings: VaultWarning[] }) {
 
 /** A line of its own lost for good (lostOwnLine.ts): the text, and the one way on, deleting the vault here. */
 function LostOwnLine({ text }: { text: string }) {
-  const cw = useColorway();
   const vault = useVault();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const askDelete = () =>
@@ -267,7 +265,6 @@ function LostOwnLine({ text }: { text: string }) {
  * with the recovery phrase while the codes stay readable.
  */
 function RemovedNotice({ vault, onLeave }: { vault: VaultApi; onLeave: () => void }) {
-  const cw = useColorway();
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const askDelete = () =>
     setConfirm({

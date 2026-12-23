@@ -14,7 +14,7 @@ import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
 import { EDGE, HardEdge, Outline, Plate } from './paper';
 import { Text } from './Text';
-import { useColorway, useScreen } from './theme';
+import { useColorway } from './theme';
 
 const APressable = Animated.createAnimatedComponent(Pressable);
 
@@ -22,6 +22,11 @@ type Role = 'button' | 'radio' | 'switch' | 'link' | 'tab' | 'checkbox';
 
 /** The smallest side of anything pressed with a finger. */
 export const TOUCH = 44;
+
+/** The same state under the names the browser reads; it passes over `accessibilityState`. */
+function ariaState(state?: { selected?: boolean; checked?: boolean }, busy?: boolean) {
+  return { 'aria-selected': state?.selected, 'aria-checked': state?.checked, 'aria-busy': busy };
+}
 
 /** Pressable that steps back a little under the finger, for things without a plate (rows, links, tiles). */
 export function Press({
@@ -59,6 +64,7 @@ export function Press({
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, ...accessibilityState }}
+      {...ariaState(accessibilityState)}
       style={[style, anim, disabled ? { opacity: 0.5 } : null]}
     >
       {children}
@@ -118,6 +124,7 @@ export function PressPlate({
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: disabled || busy, busy, ...accessibilityState }}
+      {...ariaState(accessibilityState, busy)}
       style={style}
     >
       {edge > 0 && !disabled ? <HardEdge size={edge} color={tone.line} /> : null}
@@ -294,6 +301,7 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: value }}
+      {...ariaState({ checked: value })}
       hitSlop={4}
       style={{ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center' }}
     >
@@ -373,6 +381,8 @@ export function useFieldText() {
     fontSize: 16,
     // The field draws its own ring.
     outlineWidth: 0,
+    // Above the plate it is written on; in the browser a field without this goes under it.
+    position: 'relative',
   } as const;
 }
 
@@ -402,7 +412,7 @@ export function Field({ label, ...input }: TextInputProps & { label: string }) {
             setFocused(false);
             input.onBlur?.(e);
           }}
-          style={[{ position: 'relative', minHeight: 48, paddingHorizontal: 14, paddingVertical: 10 }, text, input.style]}
+          style={[{ minHeight: 48, paddingHorizontal: 14, paddingVertical: 10 }, text, input.style]}
         />
       </View>
     </View>
