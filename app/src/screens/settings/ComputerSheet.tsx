@@ -6,7 +6,7 @@ import Animated, { LinearTransition } from 'react-native-reanimated';
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
 import { KEY_IN_BROWSER_NOTICE, keyIsInBrowserStorage } from '../../net/linkIdentity';
-import { computerLink } from '../../net/linkState';
+import { computerLink, spokenKeyWords } from '../../net/linkState';
 import { useShallow } from 'zustand/react/shallow';
 import { connectCanary, useConnectCanary } from '../../state/connectCanary';
 import { useIconCanary } from '../../state/iconCanary';
@@ -220,7 +220,7 @@ function ComputerRow({
           onPress={onSelect}
           accessibilityRole="radio"
           accessibilityState={{ selected: active }}
-          accessibilityLabel={`${computer.name}, ${link.kind === 'linked' ? `key words ${link.keyWords}, ` : ''}${computerDetail(computer.platform, null)}, ${statusText}${active ? ', in use' : ''}`}
+          accessibilityLabel={`${computer.name}, ${link.kind === 'linked' ? `key words ${spokenKeyWords(link.keyWords)}, ` : ''}${computerDetail(computer.platform, null)}, ${statusText}${active ? ', in use' : ''}`}
           style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, padding: compact ? 12 : 14 }}
         >
           <OsTile platform={computer.platform} />

@@ -8,6 +8,7 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 
 import { LOGO } from '../theme/colorways';
 import {
+  type Box,
   FLAG,
   FLAG_POLE,
   LAND_BOX,
@@ -20,18 +21,21 @@ import {
   SIGN_BOX,
   WAY,
   hatching,
+  heightOf,
   ring,
   signHill,
+  viewBox,
 } from './contours';
 import type { GlyphName } from './Icon';
 import { SIGNS } from './signs';
 import { useColorway } from './theme';
 
 /** A drawing of a fixed size that screen readers and touches pass over. */
-function Drawing({ width, height, box, children }: { width: number; height: number; box: string; children: ReactNode }) {
+function Drawing({ width, box, children }: { width: number; box: Box; children: ReactNode }) {
+  const height = heightOf(box, width);
   return (
     <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width, height }}>
-      <Svg width={width} height={height} viewBox={box}>
+      <Svg width={width} height={height} viewBox={viewBox(box)}>
         {children}
       </Svg>
     </View>
@@ -39,13 +43,13 @@ function Drawing({ width, height, box, children }: { width: number; height: numb
 }
 
 /** A small hill with a sign on its top: what a screen or a step is about. */
-export const Sign = memo(function Sign({ name, size = 112 }: { name: GlyphName; size?: number }) {
+export const Sign = memo(function Sign({ name, size = 128 }: { name: GlyphName; size?: number }) {
   const cw = useColorway();
   const rings = signHill(name);
   // A line of one point, whatever the size of the drawing.
   const line = SIGN_BOX.w / size;
   return (
-    <Drawing width={size} height={size * 0.8} box={`0 0 ${SIGN_BOX.w} ${SIGN_BOX.h}`}>
+    <Drawing width={size} box={SIGN_BOX}>
       {rings.map((points, i) => (
         <Path key={i} d={ring(points)} fill={cw.art.hills[i]} stroke={cw.art.line} strokeWidth={line} />
       ))}
@@ -62,12 +66,12 @@ export const Sign = memo(function Sign({ name, size = 112 }: { name: GlyphName; 
 export type Pose = 'empty' | 'wait' | 'done' | 'lost';
 
 /** Where nothing is yet ('empty'), or is still on its way ('wait'), has arrived ('done') or went astray ('lost'). */
-export const Art = memo(function Art({ name = 'empty', size = 196 }: { name?: Pose; size?: number }) {
+export const Art = memo(function Art({ name = 'empty', size = 210 }: { name?: Pose; size?: number }) {
   const cw = useColorway();
-  const line = 212 / size;
+  const line = LAND_BOX.w / size;
   const flag = name === 'done' ? cw.art.done : cw.art.way;
   return (
-    <Drawing width={size} height={Math.round(size * 0.6)} box={LAND_BOX}>
+    <Drawing width={size} box={LAND_BOX}>
       {LARGE_HILL.map((points, i) => (
         <Path key={`a${i}`} d={ring(points)} fill={cw.art.hills[i]} stroke={cw.art.line} strokeWidth={line} />
       ))}
@@ -104,7 +108,7 @@ export const AuthDeckMark = memo(function AuthDeckMark({ width }: { width: numbe
   const cw = useColorway();
   const colours = cw.dark ? LOGO.onDark : LOGO.onLight;
   return (
-    <Drawing width={width} height={Math.round((width * MARK_BOX.h) / MARK_BOX.w)} box={`${MARK_BOX.x} ${MARK_BOX.y} ${MARK_BOX.w} ${MARK_BOX.h}`}>
+    <Drawing width={width} box={MARK_BOX}>
       {MARK_PATHS.map((d, i) => (
         <Path key={i} d={d} fill={colours[i]} />
       ))}

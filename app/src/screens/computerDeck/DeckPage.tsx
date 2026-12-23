@@ -43,7 +43,7 @@ export function DeckPage({ art, title, children, actions }: { art: Pose; title: 
             {/* A low window has no room for a drawing. */}
             {!halves && height >= 520 ? (
               <View style={{ marginBottom: 10 }}>
-                <Art name={art} size={188} />
+                <Art name={art} size={202} />
               </View>
             ) : null}
             <Text variant="display" accessibilityRole="header">

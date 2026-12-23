@@ -377,6 +377,20 @@ class Tour {
     }
   }
 
+  /** The row of pages starts at the edge of a page, and the current page is all in sight. */
+  async rowOfPages(name) {
+    this.where = name;
+    await this.settle();
+    const found = await this.page.evaluate(() => {
+      const list = [...document.querySelectorAll('[role="tablist"]')].find((e) => e.checkVisibility());
+      const from = list.getBoundingClientRect();
+      const tabs = [...list.querySelectorAll('[role="tab"]')].map((e) => ({ name: e.textContent, current: e.getAttribute('aria-selected') === 'true', left: e.getBoundingClientRect().left - from.left, right: e.getBoundingClientRect().right - from.right }));
+      return { cut: tabs.filter((tab) => tab.left < -2 && tab.left + from.left + 2 < from.left && tab.right + from.right > from.left + 2).map((tab) => tab.name), current: tabs.find((tab) => tab.current) };
+    });
+    this.expect(found.cut.length === 0, `the row of pages starts inside "${found.cut.join(', ')}"`);
+    this.expect(found.current && found.current.left > -2 && found.current.right < 2, `the current page is not all in sight: ${JSON.stringify(found.current)}`);
+  }
+
   /** Looks at the screen as it is, then further down where it scrolls. `cut`: words that may end in an ellipsis. */
   async look(name, { cut = [] } = {}) {
     this.where = name;
@@ -409,6 +423,7 @@ const PARTS = {
       <div style="left:10px;top:130px;color:#aaa">pale words</div>
       <div style="left:10px;top:160px">words below</div><div style="left:14px;top:164px">words above</div>
       <div style="left:10px;top:190px;font-family:serif">foreign words</div>
+      <div style="left:300px;top:200px"><svg width="60" height="40"><circle cx="20" cy="20" r="30" stroke="#000"/></svg></div>
       <button style="left:10px;top:220px;width:30px;height:20px">x</button>
       <button style="left:10px;top:250px;width:80px;height:44px">one</button><button style="left:60px;top:260px;width:80px;height:44px">two</button>
       <button style="left:200px;top:10px;width:44px;height:44px;background:#fff" aria-label="sign"><svg width="20" height="20"><path d="M2 2h9" stroke="#ddd"/></svg></button>`);
@@ -418,6 +433,7 @@ const PARTS = {
       'lies on other words: "words below" and "words above"', 'not in Geist (serif): "foreign words"', 'narrow to press, 30 wide: "x"', 'low to press, 20 high: "x"',
       'lies on another button: "one" and "two"', 'sign too pale, 1.4 to 1: in "sign"',
     ]) t.expect(found.includes(wanted), `the look did not find ${wanted}`);
+    t.expect(found.some((text) => /^a drawing 60 wide is cut off/.test(text)), 'the look did not find the drawing that is cut off');
     t.expect(!found.some((text) => text.includes('good words')), 'the look finds a mistake where there is none');
   },
 
@@ -459,7 +475,9 @@ const PARTS = {
     await t.look('Deck, empty page');
     await tab('2FA').click();
     await t.look('Deck, codes', { cut: [/…$/] });
+    await t.rowOfPages('The row of pages at 2FA');
     await tab('Code').click();
+    await t.rowOfPages('The row of pages at its start');
     await t.settle();
 
     // The menu of a key.
@@ -564,7 +582,10 @@ const PARTS = {
     t.expect(page.name === 'Work' && page.slots.length === 13, `the page was saved as ${page.name} with ${page.slots.length} places`);
     await t.press('Add page');
     await t.reads('Spots for keys');
+    await t.write('Name', 'A page with a long name');
     await t.closeSheet();
+    await t.rowOfPages('The row of pages at a new page');
+    t.expect((await t.page.getByRole('tab', { selected: true }).filter({ visible: true }).first().textContent()) === 'A page with a long name', 'the page that was added is not the one that is open');
     await t.press('Done');
     await t.button('Edit').waitFor({ timeout: PATIENCE });
   },

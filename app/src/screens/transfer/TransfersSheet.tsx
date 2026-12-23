@@ -93,7 +93,7 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
       ) : null}
       {rows.length === 0 && offers.length === 0 && waiting === 0 ? (
         <View style={{ paddingVertical: 12 }}>
-          <Pictured art={<Art name="empty" size={176} />}>
+          <Pictured art={<Art name="empty" size={188} />}>
             <Text variant="heading" style={{ textAlign: 'center' }}>
               Nothing sent or received yet
             </Text>

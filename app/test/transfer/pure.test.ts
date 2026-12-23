@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 
 import { agentFeatures, isMethodResult, readSessionMessage } from '../../src/net/messages';
 import { FILE_TRANSFER_FEATURE, type AgentInfo } from '../../src/protocol';
-import { activeRows, incomingSentence, overallProgress, rowView } from '../../src/screens/transfer/view';
+import { activeRows, incomingSentence, nameParts, overallProgress, rowView } from '../../src/screens/transfer/view';
 import type { TransferRow } from '../../src/transfer/controller';
 import { readSavedTransfers } from '../../src/transfer/saved';
 import { transferOfferedFor, transfersCanRun } from '../../src/transfer/support';
@@ -169,5 +169,14 @@ describe('saved transfer state', () => {
     });
     assert.deepEqual(readSavedTransfers('not json').autoSave, []);
     assert.deepEqual(readSavedTransfers(null).owners, {});
+  });
+});
+
+describe('a long file name', () => {
+  it('is split before its last twelve letters, and no space is lost there', () => {
+    assert.deepEqual(nameParts('invoice.pdf'), ['invoice.pdf', '']);
+    assert.deepEqual(nameParts('a picture of the harbor in May.jpg'), ['a picture of the harbo', 'r in May.jpg']);
+    assert.deepEqual(nameParts('minutes of the meeting 2026-01.pdf'), ['minutes of the meeting', '\u00a02026-01.pdf']);
+    assert.deepEqual(nameParts('minutes of all the meetings 26-01-14.pdf'), ['minutes of all the meetings\u00a0', '26-01-14.pdf']);
   });
 });

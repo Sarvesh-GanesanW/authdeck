@@ -44,9 +44,9 @@ export function pairUrl(info: PairLinkInfo): string {
   return `${PAIR_URL_PREFIX}?${query}`;
 }
 
-/** The six key words as shown on the computer and in the app: "word · word · … · word". */
+/** The six key words as shown on the computer and in the app: "word   word   …   word". */
 export function keyWordsText(linkKey: Uint8Array): string {
-  return linkKeyWords(linkKey).join(' · ');
+  return linkKeyWords(linkKey).join('   ');
 }
 
 /** The QR code as rows of dark (true) and light modules, same encoding as the terminal QR. */

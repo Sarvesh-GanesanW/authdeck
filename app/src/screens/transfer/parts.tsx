@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { sizeWords } from '../../transfer/words';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import type { RowView } from './view';
+import { nameParts, type RowView } from './view';
 
 /** Which transfer sheets are open; the header's indicator and the computer sheet open the list. */
 export const useTransferUi = create<{ listOpen: boolean; openList: () => void; closeList: () => void }>()((set) => ({
@@ -37,20 +37,17 @@ export function ProgressTrack({ progress, way, label }: { progress: number; way:
   );
 }
 
-/** The end of a long name that always stays in sight: the last letters and the ending that says what it is. */
-const NAME_END = 12;
-
 /** A file's name on one line. A long one is cut in the middle, so its ending stays. */
 export function FileName({ name }: { name: string }) {
-  const letters = [...name];
-  if (letters.length <= NAME_END * 2) return <Text variant="subhead" numberOfLines={1}>{name}</Text>;
+  const [start, end] = nameParts(name);
+  if (!end) return <Text variant="subhead" numberOfLines={1}>{name}</Text>;
   return (
     <View accessible accessibilityLabel={name} style={{ flexDirection: 'row' }}>
       <Text variant="subhead" numberOfLines={1} style={{ flexShrink: 1 }}>
-        {letters.slice(0, -NAME_END).join('')}
+        {start}
       </Text>
       <Text variant="subhead" numberOfLines={1} style={{ flexShrink: 0 }}>
-        {letters.slice(-NAME_END).join('')}
+        {end}
       </Text>
     </View>
   );

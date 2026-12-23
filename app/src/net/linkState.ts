@@ -2,6 +2,7 @@
 import { linkKeyWords, parseLinkPublicKey } from '../link/keys';
 import type { Computer } from '../state/model';
 import { needsRepair } from '../state/store';
+import { WORD_GAP } from '../ui/wordGap';
 
 export type ComputerLink =
   /** Paired before the connection was encrypted: it must pair once more. */
@@ -11,16 +12,21 @@ export type ComputerLink =
 
 const WORD_SEPARATOR = ' · ';
 
-/** A link key as the six words both screens show: "word · word · … · word", on one line. */
+/** A link key as six words on one line, to compare and to keep: "word · word · … · word". Screens draw keyWordLines. */
 export function keyWordsOf(linkKey: string): string {
   return linkKeyWords(parseLinkPublicKey(linkKey)).join(WORD_SEPARATOR);
 }
 
-/** Key words as two lines of three: every screen shows them this way, so no word is ever cut off. */
+/** Key words as two lines of three, a wide space between them: every screen shows them this way, so no word is ever cut off. */
 export function keyWordLines(keyWords: string): string[] {
   const words = keyWords.split(WORD_SEPARATOR);
   if (words.length <= 3) return [keyWords];
-  return [words.slice(0, 3).join(WORD_SEPARATOR), words.slice(3).join(WORD_SEPARATOR)];
+  return [words.slice(0, 3).join(WORD_GAP), words.slice(3).join(WORD_GAP)];
+}
+
+/** Key words for a screen reader, which would read the dots out. */
+export function spokenKeyWords(keyWords: string): string {
+  return keyWords.split(WORD_SEPARATOR).join(', ');
 }
 
 /** keyWordLines as one text with a line break, for messages. */

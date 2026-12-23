@@ -26,7 +26,6 @@ import { InlinePinCard } from './PinStep';
 import type { PairFlow } from './usePairFlow';
 import type { NetworkScan } from './useNetworkScan';
 
-
 function targetFromFound(f: Found): PairTarget {
   return {
     name: f.hello.name,

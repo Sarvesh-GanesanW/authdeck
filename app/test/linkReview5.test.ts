@@ -13,7 +13,8 @@ const storageModule = require('@react-native-async-storage/async-storage') as As
 import { PairingCancelled, pairWithPin } from '../src/net/client';
 import { ConnectionManager, MAX_ICON_CACHE_CHARS, withinIconBudget } from '../src/net/connection';
 import { drawableIcon } from '../src/net/iconData';
-import { keyWordLines, keyWordsOf } from '../src/net/linkState';
+import { WORD_GAP } from '../src/ui/wordGap';
+import { inTwoLines, keyWordLines, keyWordsOf, spokenKeyWords } from '../src/net/linkState';
 import { LIMITS, isAppIcon, isMethodResult, isProtocolError } from '../src/net/messages';
 import { MAX_ICON_BYTES, isIconSizedPng } from '../src/net/pngIcon';
 import { checkedDecks, checkedIconCache } from '../src/net/storedData';
@@ -432,7 +433,9 @@ describe('key words', () => {
     const words = keyWordsOf(toBase64Url(newLinkKey().public));
     const lines = keyWordLines(words);
     assert.equal(lines.length, 2);
-    assert.deepEqual(lines.map((line) => line.split(' · ').length), [3, 3]);
-    assert.equal(lines.join(' · '), words);
+    assert.deepEqual(lines.map((line) => line.split(WORD_GAP).length), [3, 3]);
+    assert.deepEqual(lines.flatMap((line) => line.split(WORD_GAP)), words.split(' · '));
+    assert.doesNotMatch(inTwoLines(words), /·/);
+    assert.equal(spokenKeyWords(words), words.split(' · ').join(', '));
   });
 });

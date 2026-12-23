@@ -2,8 +2,8 @@
  * Pages as a segmented control: a plate with a line, and a tinted plate in it that follows the pager
  * continuously, so it slides while the user swipes between pages.
  */
-import { useEffect, useRef } from 'react';
-import { type LayoutChangeEvent, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { type LayoutChangeEvent, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import Animated, { type SharedValue, interpolate, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
@@ -17,9 +17,14 @@ import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
 import { headerMetrics } from './HeaderButton';
+import { roomAfter, rowStart } from './pageRow';
 
 /** How long after a size change the scroll is asked for again, once the native scroller has the new size. */
 const SETTLE_MS = 120;
+
+/** What snapToOffsets says to a phone, for the browser, which leaves it out. */
+const SNAPS = Platform.OS === 'web' ? ({ scrollSnapType: 'x mandatory' } as object) : undefined;
+const SNAP_START = Platform.OS === 'web' ? ({ scrollSnapAlign: 'start' } as object) : undefined;
 
 interface Props {
   pages: Page[];
@@ -56,7 +61,8 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const scroller = useRef<ScrollViewInstance>(null);
   const viewW = useRef(0);
   const barW = useRef(0);
-  const contentW = useRef(0);
+  /** Where a finger may leave the row, and the empty room after the last page that makes the end one of these places. */
+  const [stops, setStops] = useState<{ at: number[]; after: number }>({ at: [], after: 0 });
 
   const n = pages.length;
 
@@ -65,20 +71,28 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
     ws.current = ws.current.slice(0, n);
   }, [n]);
 
-  // Keep the current page's segment in view when there are more pages than fit: centred where the
-  // row allows, and at the row's end otherwise, so the segment is never cut at either edge.
+  const measured = () => {
+    for (let k = 0; k < n; k++) if (xs.current[k] === undefined || ws.current[k] === undefined) return null;
+    return viewW.current > 0 && n > 0 ? { x: xs.current.slice(0, n), w: ws.current.slice(0, n), view: viewW.current } : null;
+  };
+
+  // Keep the current page's segment in view when there are more pages than fit, the row starting at
+  // the edge of a page.
   const scrollToCurrent = (animated: boolean) => {
-    const x = xs.current[index];
-    const w = ws.current[index];
-    if (x === undefined || w === undefined || !scroller.current || viewW.current === 0) return;
-    const end = Math.max(0, contentW.current - viewW.current);
-    scroller.current.scrollTo({ x: Math.min(end, Math.max(0, x - (viewW.current - w) / 2)), animated });
+    const measures = measured();
+    if (!measures || !scroller.current) return;
+    scroller.current.scrollTo({ x: rowStart(measures, index), animated });
   };
   // A scroll asked for as the size changes is clamped to the old sizes by the native scroller (the
   // bar narrowing as the vault chip appears or widens), and so is one a frame later: ask again
   // once the new size has reached it.
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settle = () => {
+    const measures = measured();
+    if (measures) {
+      const next = { at: measures.x, after: roomAfter(measures) };
+      setStops((was) => (was.after === next.after && was.at.length === n && was.at.every((x, i) => x === next.at[i]) ? was : next));
+    }
     scrollToCurrent(false);
     if (later.current !== null) clearTimeout(later.current);
     later.current = setTimeout(() => {
@@ -98,8 +112,8 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const report = () => {
     const w = ws.current[index];
     if (!onRoom || barW.current <= 0 || w === undefined) return;
-    const all = contentW.current > 0 ? contentW.current : Infinity;
-    onRoom(barW.current, Math.min(all, w + 2 * m.control));
+    const last = measured() ? xs.current[n - 1]! + ws.current[n - 1]! : Infinity;
+    onRoom(barW.current, Math.min(last, w + 2 * m.control));
   };
   useEffect(() => {
     report();
@@ -110,9 +124,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const measure = (i: number) => (e: LayoutChangeEvent) => {
     xs.current[i] = e.nativeEvent.layout.x;
     ws.current[i] = e.nativeEvent.layout.width;
-    let complete = true;
-    for (let k = 0; k < n; k++) if (xs.current[k] === undefined || ws.current[k] === undefined) complete = false;
-    if (!complete) return;
+    for (let k = 0; k < n; k++) if (xs.current[k] === undefined || ws.current[k] === undefined) return;
     layouts.value = { x: xs.current.slice(0, n), w: ws.current.slice(0, n) };
     // On first layout the effect above ran before the segments and the row were measured.
     settle();
@@ -191,12 +203,14 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
           viewW.current = e.nativeEvent.layout.width;
           settle();
         }}
-        onContentSizeChange={(w) => {
-          contentW.current = w;
+        onContentSizeChange={() => {
           settle();
           report();
         }}
-        contentContainerStyle={{ flexGrow: stretch ? 1 : 0 }}
+        style={SNAPS}
+        snapToOffsets={stops.at}
+        decelerationRate="fast"
+        contentContainerStyle={{ flexGrow: stretch ? 1 : 0, paddingRight: stops.after }}
       >
         {row}
       </ScrollView>
@@ -257,16 +271,19 @@ function Segment({
           focusNeighbour(e.currentTarget as HTMLElement, e.key, '[role="tab"]');
         },
       })}
-      style={{
-        height,
-        flexGrow: stretch ? 1 : 0,
-        flexShrink: 0,
-        paddingHorizontal: compact ? 13 : 18,
-        flexDirection: 'row',
-        gap: 7,
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+      style={[
+        {
+          height,
+          flexGrow: stretch ? 1 : 0,
+          flexShrink: 0,
+          paddingHorizontal: compact ? 13 : 18,
+          flexDirection: 'row',
+          gap: 7,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        SNAP_START,
+      ]}
     >
       {page.otp ? <Glyph name="lock" size={15} color={color} /> : null}
       <Text variant="subhead" numberOfLines={1} color={color} style={{ flexShrink: 1 }}>

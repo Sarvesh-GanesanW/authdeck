@@ -1,6 +1,7 @@
 import { grantBanner, type GrantRowView } from '../shared/envView';
 import { formatBytes, formatRate, percentDone, timeLeftWords } from '../../../agent/src/transfer/progressWords.ts';
 import { isComputerDeck, showsPairing, showsWebsites, usableDevices, type ActivityItem, type CliPathState, type DesktopApi, type DeviceView, type QrImage, type ReceiveDirView, type ViewState } from '../shared/state';
+import { WORD_GAP } from '../../../app/src/ui/wordGap';
 import type { TransferRowView } from '../shared/transfers';
 import { icon, landDrawing, logo, shape, signDrawing } from './art';
 import { button, dot, h, key, pinDigits, textField, type Child } from './dom';
@@ -45,7 +46,7 @@ function renderSettings(receiveDir: ReceiveDirView | null): void {
 /** The QR code on white, so every camera reads it, or a drawing of the same size while pairing is closed. */
 function qrCode(computerName: string, qr: QrImage | null): HTMLElement {
   if (!qr) {
-    return h('figure', { class: 'frame' }, [h('div', { class: 'qr closed', attrs: { role: 'img', 'aria-label': 'No QR code: pairing is closed' } }, [signDrawing('lock', 168)])]);
+    return h('figure', { class: 'frame' }, [h('div', { class: 'qr closed', attrs: { role: 'img', 'aria-label': 'No QR code: pairing is closed' } }, [signDrawing('lock', 196)])]);
   }
   const svg = shape('svg', { viewBox: `0 0 ${qr.size} ${qr.size}`, role: 'img', 'aria-label': `Pairing QR code for ${computerName}`, 'shape-rendering': 'crispEdges' }, [shape('path', { d: qr.path })]);
   return h('figure', { class: 'frame' }, [h('div', { class: 'qr' }, [svg])]);
@@ -95,8 +96,8 @@ function pairView(state: ViewState): Child[] {
     h('p', { class: 'key-words' }, [
       h('span', { class: 'key-words-label' }, ['Key words']),
       // Six words in two lines of three, so they fit the pairing column.
-      h('strong', {}, [keyWords.slice(0, 3).join(' · ')]),
-      h('strong', {}, [keyWords.slice(3).join(' · ')]),
+      h('strong', {}, [keyWords.slice(0, 3).join(WORD_GAP)]),
+      h('strong', {}, [keyWords.slice(3).join(WORD_GAP)]),
       h('span', { class: 'key-words-note' }, [`After pairing, the app shows the same words for ${state.computerName}.`]),
     ]),
   ]);
@@ -352,7 +353,7 @@ function pairedView(state: ViewState): Child[] {
   const list =
     rows.length > 0
       ? h('ol', { attrs: { 'data-scroll': 'activity' } }, rows.map(({ row }) => row))
-      : h('div', { class: 'canvas empty' }, [landDrawing('empty', 200), h('p', {}, [emptyText])]);
+      : h('div', { class: 'canvas empty' }, [landDrawing('empty', 214), h('p', {}, [emptyText])]);
   const activity = h('section', { class: 'activity', attrs: { 'aria-labelledby': 'activity-title' } }, [
     h('div', { class: 'activity-head' }, [h('h2', { class: 'panel-title', attrs: { id: 'activity-title' } }, ['Activity']), h('span', {}, ['What your devices ran, newest first'])]),
     list,
@@ -364,7 +365,7 @@ function pairedView(state: ViewState): Child[] {
 function noticeView(title: string, body: string, retry: boolean): Child[] {
   const text: Child[] = [h('h2', {}, [title]), h('p', {}, [body])];
   if (retry) text.push(button(['Try again'], { class: 'primary', focusKey: 'retry', onClick: () => api.retryStart() }));
-  return [h('div', { class: 'canvas notice', attrs: { 'data-scroll': 'notice' } }, [signDrawing('triangle-exclamation-point', 144), h('div', { class: 'notice-text' }, text)])];
+  return [h('div', { class: 'canvas notice', attrs: { 'data-scroll': 'notice' } }, [signDrawing('triangle-exclamation-point', 168), h('div', { class: 'notice-text' }, text)])];
 }
 
 function mainView(state: ViewState): Child[] {
@@ -496,8 +497,29 @@ function watchDrops(): void {
   });
 }
 
+/** A button is held down. Drawing now would take it away before it is let go, and the click with it. */
+let held = false;
+/** Something new came in while a button was held down. */
+let behind = false;
+
+function watchPresses(): void {
+  const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button') != null;
+  const release = () => {
+    held = false;
+    if (behind) render();
+  };
+  document.addEventListener('pointerdown', (event) => (held = event.button === 0 && onButton(event)), true);
+  document.addEventListener('keydown', (event) => (held ||= event.key === ' ' && onButton(event)), true);
+  // The click comes right behind pointerup and keyup, after the button itself has heard of it. Where
+  // the button was left before it was let go, there is no click.
+  document.addEventListener('click', release);
+  for (const end of ['pointerup', 'pointercancel', 'keyup']) document.addEventListener(end, () => held && setTimeout(release), true);
+  window.addEventListener('blur', release);
+}
+
 function render(): void {
-  if (!latest) return;
+  behind = held;
+  if (!latest || held) return;
   const active = document.activeElement as HTMLElement | null;
   const focused = active?.dataset.focusKey;
   const field = textField(active);
@@ -523,6 +545,7 @@ document.getElementById('settings')!.addEventListener('click', (event) => {
   api.openSettings({ left: rect.left, bottom: rect.bottom + 4 });
 });
 watchDrops();
+watchPresses();
 // The keyboard's menu key comes here too, with the place of what has the focus.
 document.addEventListener('contextmenu', (event) => {
   const on = event.target as Element;

@@ -15,6 +15,7 @@ import { ConnectionManager, STABLE_SESSION_MS } from '../src/net/connection';
 import { parsePairLink } from '../src/net/discovery';
 import { isAgentInfo, isHelloResponse, isSafeAgentId } from '../src/net/messages';
 import { checkedComputers, checkedDecks, checkedPageIndex } from '../src/net/storedData';
+import { WORD_GAP } from '../src/ui/wordGap';
 import { inTwoLines, keyWordsOf } from '../src/net/linkState';
 import { cleanName, decidePairing, isSameComputerName, MAX_COMPUTER_NAME_CHARS, mixesAlphabets } from '../src/net/trust';
 import { PairFlowController } from '../src/screens/pair/pairFlow';
@@ -245,7 +246,7 @@ describe('round 5: names and key words', () => {
     const words = keyWordsOf(toBase64Url(newLinkKey().public));
     assert.equal(words.split(' · ').length, 6);
     const [first, second] = inTwoLines(words).split('\n');
-    assert.equal(first!.split(' · ').length, 3);
-    assert.equal(second!.split(' · ').length, 3);
+    assert.equal(first!.split(WORD_GAP).length, 3);
+    assert.equal(second!.split(WORD_GAP).length, 3);
   });
 });
