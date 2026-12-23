@@ -231,8 +231,8 @@ a.btn:active, button.btn:active, .btn.is-down, .key:active, .key.is-down {
 
 .brand { display: inline-flex; align-items: center; gap: var(--s1); text-decoration: none; }
 .brand-name { font: 600 24px/1 var(--pixel); }
-/* The mark is drawn two pixels to a voxel, so it stays sharp. */
-.brand-mark { width: 34px; height: 36px; }
+/* The logo is drawn for exactly this size. */
+.brand-mark { width: 32px; height: 32px; }
 
 .top-nav { display: flex; gap: var(--s3); margin-left: auto; }
 .top-nav a { display: inline-flex; align-items: center; height: 40px; color: var(--dim); text-decoration: none; font-size: 14px; line-height: 1; }

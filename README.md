@@ -29,7 +29,7 @@ Keys click when you press them (you can turn that off), a small dot on each key 
 
 ## Env sets
 
-Coming in 0.4. An env set keeps a project's `.env` secrets in the project's own git repo, in one file, `.authdeck/<set>.env`. Names are in clear, values are encrypted so that only member phones and tablets can open them, and every line is signed by the device that wrote it.
+An env set keeps a project's `.env` secrets in the project's own git repo, in one file, `.authdeck/<set>.env`. Names are in clear, values are encrypted so that only member phones and tablets can open them, and every line is signed by the device that wrote it.
 
 - Your phone approves every release. `authdeck env run -- npm run dev` asks it, and the values go into that one process; no file is written. "Allow for 15 minutes" lets the next runs on that computer go through without a tap.
 - The computer never stores a set's key. A lost laptop gives up only ciphertext, plus any `.env` you pulled onto it.
@@ -69,7 +69,7 @@ Download AuthDeck Agent from [authdeck.in](https://authdeck.in/#download), which
 | Windows | `AuthDeck-Agent-<version>-win-x64.exe` |
 | Linux | `AuthDeck-Agent-<version>-linux-x86_64.AppImage` or `AuthDeck-Agent-<version>-linux-amd64.deb` |
 
-The builds aren't signed with paid certificates yet, so the first launch takes an extra click:
+The builds aren't signed with paid certificates, so the first launch takes an extra click:
 
 - **macOS:** open the app once, then go to System Settings › Privacy & Security and click Open Anyway. macOS will also ask you to turn on AuthDeck Agent under Accessibility. Shortcuts and typing need that, while opening apps, links and commands work without it. If it asks about incoming network connections, allow them.
 - **Windows:** when SmartScreen stops it, click More info, then Run anyway. When the firewall asks, allow it on private networks.
@@ -84,7 +84,7 @@ If you'd rather run it in a terminal, the agent is also a single Node script. Se
 ### On your tablet or phone
 
 - **Android:** on the device, download the APK from [authdeck.in](https://authdeck.in/#download) and open it. Android will ask you to allow installs from your browser first.
-- **iPhone and iPad:** it's not on the App Store yet. [authdeck.in](https://authdeck.in/#download) has an unsigned IPA for sideloading tools that sign it with your own Apple ID, or you can build it with Xcode (see below).
+- **iPhone and iPad:** [authdeck.in](https://authdeck.in/#download) has an unsigned IPA for sideloading tools that sign it with your own Apple ID, or you can build it with Xcode (see below).
 
 ### Pairing
 
@@ -145,6 +145,7 @@ desktop/   AuthDeck Agent, the Electron app that wraps the agent with a window a
 docs/      the agent, authenticator and env set guides, and the screenshots
 site/      the website, its build and how it's published (site/README.md)
 scripts/   repo checks
+tools/     go through the screens of the app and of AuthDeck Agent in a browser and measure them
 ```
 
 ## Security
@@ -153,9 +154,9 @@ The connection between the app and the agent is encrypted, and both ends prove w
 
 ## Credits
 
-- [Geist and Geist Mono](https://github.com/vercel/geist-font) by Vercel, under the SIL Open Font License (`app/assets/fonts/OFL-Geist.txt`).
-- [Lucide](https://github.com/lucide-icons/lucide), the signs in the app, under the ISC License. Some of them come from [Feather](https://github.com/feathericons/feather) by Cole Bemis, under the MIT License.
-- The window of AuthDeck Agent and the website use [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License, and [pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, under the MIT License.
+- [Geist and Geist Mono](https://github.com/vercel/geist-font) by Vercel, the type of the app and of AuthDeck Agent, under the SIL Open Font License (`app/assets/fonts/OFL-Geist.txt`).
+- [Lucide](https://github.com/lucide-icons/lucide), the signs in the app and in AuthDeck Agent, under the ISC License (`desktop/src/renderer/lucide-LICENSE.txt`). Some of them come from [Feather](https://github.com/feathericons/feather) by Cole Bemis, under the MIT License.
+- The website uses [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License, and [pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, under the MIT License.
 - The key sounds are synthesised by [app/scripts/gen-sounds.mjs](app/scripts/gen-sounds.mjs).
 
 ## Support

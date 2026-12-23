@@ -18,7 +18,7 @@ const REPO = dirname(SITE);
 const SRC = join(SITE, 'src');
 const OUT = join(SITE, 'out');
 const DIST = join(REPO, 'dist');
-const ICON_DIR = join(REPO, 'app', 'node_modules', 'pixelarticons', 'svg');
+const ICON_DIR = join(SITE, 'icons');
 /** The privacy policy's one source; the stores link to the page built from it. */
 const PRIVACY_SOURCE = join(REPO, 'app', 'store', 'privacy.md');
 /** Pieces shared by every page, filled in by the build and not published on their own. */
@@ -101,7 +101,7 @@ async function iconSprite() {
     try {
       svg = await readFile(join(ICON_DIR, `${name}.svg`), 'utf8');
     } catch {
-      throw new Error(`Icon "${name}" not found in ${ICON_DIR}. Run npm install in app/ first.`);
+      throw new Error(`Icon "${name}" not found in ${ICON_DIR}.`);
     }
     const body = svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').trim();
     symbols.push(`<symbol id="i-${name}" viewBox="0 0 24 24">${body}</symbol>`);

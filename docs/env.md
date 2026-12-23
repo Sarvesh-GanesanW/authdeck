@@ -1,7 +1,5 @@
 # Env sets
 
-Coming in 0.4.0.
-
 An env set keeps a project's `.env` secrets in the project's own git repo, encrypted so that only
 member phones and tablets can open them: yours, and your teammates'. On the computer,
 `authdeck env run -- npm run dev` asks a member phone, and the values go straight into that one
