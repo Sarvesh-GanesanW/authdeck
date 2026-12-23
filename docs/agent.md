@@ -176,7 +176,7 @@ Pairing proves the computer to the device and the device to the computer:
   start PIN attempts for a minute; the PIN itself is untouched. After 3 wrong PINs the agent makes a
   new PIN and pauses PIN pairing for 30 seconds, then longer after each new PIN, up to an hour. The
   count and the pause are kept in `agent.json`, so restarting the agent doesn't reset them.
-- The pairing screen shows the computer's key words. After pairing, the app shows the same three
+- The pairing screen shows the computer's key words. After pairing, the app shows the same six
   words in its Computers sheet.
 
 Each paired device has its own key; the agent stores only the public half, and its own key in

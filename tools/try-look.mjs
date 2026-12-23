@@ -155,6 +155,11 @@ function serve(folder, port = WEB_PORT) {
       res.end(JSON.stringify(HELLO));
       return;
     }
+    // A page of this address without the app in it: there what is saved can be changed in peace.
+    if (url.pathname === '/blank.txt') {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('blank');
+      return;
+    }
     const wanted = path.join(folder, decodeURIComponent(url.pathname));
     const file = wanted.startsWith(folder) && fs.existsSync(wanted) && fs.statSync(wanted).isFile() ? wanted : path.join(folder, 'index.html');
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
@@ -385,9 +390,14 @@ class Tour {
       const list = [...document.querySelectorAll('[role="tablist"]')].find((e) => e.checkVisibility());
       const from = list.getBoundingClientRect();
       const tabs = [...list.querySelectorAll('[role="tab"]')].map((e) => ({ name: e.textContent, current: e.getAttribute('aria-selected') === 'true', left: e.getBoundingClientRect().left - from.left, right: e.getBoundingClientRect().right - from.right }));
-      return { cut: tabs.filter((tab) => tab.left < -2 && tab.left + from.left + 2 < from.left && tab.right + from.right > from.left + 2).map((tab) => tab.name), current: tabs.find((tab) => tab.current) };
+      // The tinted plate behind the current page: the first thing in the row the pages stand in.
+      const plate = list.querySelector('[role="tab"]').parentElement.firstElementChild.getBoundingClientRect();
+      const on = list.querySelector('[role="tab"][aria-selected="true"]').getBoundingClientRect();
+      const plateOff = Math.max(Math.abs(plate.left - on.left), Math.abs(plate.right - on.right));
+      return { cut: tabs.filter((tab) => tab.left < -2 && tab.left + from.left + 2 < from.left && tab.right + from.right > from.left + 2), current: tabs.find((tab) => tab.current), plate: plateOff };
     });
-    this.expect(found.cut.length === 0, `the row of pages starts inside "${found.cut.join(', ')}"`);
+    this.expect(found.cut.length === 0, `the row of pages starts inside ${JSON.stringify(found.cut)}`);
+    this.expect(found.plate < 2, `the plate of the current page is off by ${Math.round(found.plate)}`);
     this.expect(found.current && found.current.left > -2 && found.current.right < 2, `the current page is not all in sight: ${JSON.stringify(found.current)}`);
   }
 

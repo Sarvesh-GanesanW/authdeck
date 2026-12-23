@@ -17,7 +17,7 @@ import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
 import { headerMetrics } from './HeaderButton';
-import { roomAfter, rowStart } from './pageRow';
+import { leftEdges, roomAfter, rowStart } from './pageRow';
 
 /** How long after a size change the scroll is asked for again, once the native scroller has the new size. */
 const SETTLE_MS = 120;
@@ -56,24 +56,28 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const cw = useColorway();
   const m = headerMetrics(compact);
   const layouts = useSharedValue<{ x: number[]; w: number[] }>({ x: [], w: [] });
-  const xs = useRef<number[]>([]);
   const ws = useRef<number[]>([]);
   const scroller = useRef<ScrollViewInstance>(null);
   const viewW = useRef(0);
   const barW = useRef(0);
+  /** All segments together, without the empty room after them. */
+  const rowW = useRef(0);
   /** Where a finger may leave the row, and the empty room after the last page that makes the end one of these places. */
   const [stops, setStops] = useState<{ at: number[]; after: number }>({ at: [], after: 0 });
 
   const n = pages.length;
 
   useEffect(() => {
-    xs.current = xs.current.slice(0, n);
     ws.current = ws.current.slice(0, n);
   }, [n]);
 
   const measured = () => {
-    for (let k = 0; k < n; k++) if (xs.current[k] === undefined || ws.current[k] === undefined) return null;
-    return viewW.current > 0 && n > 0 ? { x: xs.current.slice(0, n), w: ws.current.slice(0, n), view: viewW.current } : null;
+    const w = ws.current.slice(0, n);
+    if (n === 0 || w.length < n || viewW.current === 0 || rowW.current === 0) return null;
+    // Side by side from the left. A browser tells of a new width but not of a segment that was only
+    // moved by the one before it, so where each stands is counted from the widths.
+    for (const width of w) if (width === undefined) return null;
+    return { x: leftEdges(w, rowW.current), w, all: rowW.current, view: viewW.current };
   };
 
   // Keep the current page's segment in view when there are more pages than fit, the row starting at
@@ -112,8 +116,8 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const report = () => {
     const w = ws.current[index];
     if (!onRoom || barW.current <= 0 || w === undefined) return;
-    const last = measured() ? xs.current[n - 1]! + ws.current[n - 1]! : Infinity;
-    onRoom(barW.current, Math.min(last, w + 2 * m.control));
+    const all = rowW.current > 0 ? rowW.current : Infinity;
+    onRoom(barW.current, Math.min(all, w + 2 * m.control));
   };
   useEffect(() => {
     report();
@@ -122,10 +126,10 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   }, [index]);
 
   const measure = (i: number) => (e: LayoutChangeEvent) => {
-    xs.current[i] = e.nativeEvent.layout.x;
     ws.current[i] = e.nativeEvent.layout.width;
-    for (let k = 0; k < n; k++) if (xs.current[k] === undefined || ws.current[k] === undefined) return;
-    layouts.value = { x: xs.current.slice(0, n), w: ws.current.slice(0, n) };
+    const w = ws.current.slice(0, n);
+    for (let k = 0; k < n; k++) if (w[k] === undefined) return;
+    layouts.value = { x: leftEdges(w, 0), w };
     // On first layout the effect above ran before the segments and the row were measured.
     settle();
     report();
@@ -142,7 +146,14 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   });
 
   const row = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', flexGrow: stretch ? 1 : 0 }}>
+    <View
+      onLayout={(e) => {
+        rowW.current = e.nativeEvent.layout.width;
+        settle();
+        report();
+      }}
+      style={{ flexDirection: 'row', alignItems: 'center', flexGrow: stretch ? 1 : 0 }}
+    >
       <Animated.View pointerEvents="none" style={[styles.indicator, { height: m.control }, indicator]}>
         <Plate fill={cw.tint} line={cw.lineStrong} />
       </Animated.View>
@@ -203,10 +214,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
           viewW.current = e.nativeEvent.layout.width;
           settle();
         }}
-        onContentSizeChange={() => {
-          settle();
-          report();
-        }}
+        onContentSizeChange={settle}
         style={SNAPS}
         snapToOffsets={stops.at}
         decelerationRate="fast"
