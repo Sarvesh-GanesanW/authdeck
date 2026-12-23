@@ -96,7 +96,7 @@ export function useScanStep({
   const action = found ? (
     <View style={{ gap: 14 }}>
       <PrimaryButton label="Add account" busy={busy} onPress={() => void add()} />
-      <LinkButton label="Scan a different code" onPress={scanAgain} />
+      <LinkButton label={deckBridge ? 'Paste a different link' : 'Scan a different code'} onPress={scanAgain} />
     </View>
   ) : null;
 
