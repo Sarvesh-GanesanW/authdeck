@@ -17,7 +17,9 @@ await Promise.all([
 
 cpSync('src/renderer/index.html', `${outdir}/renderer/index.html`);
 cpSync('src/renderer/styles.css', `${outdir}/renderer/styles.css`);
-cpSync('src/renderer/fonts', `${outdir}/renderer/fonts`, { recursive: true });
+// The fonts are the app's own files, with their licence; the signs come with lucide's.
+cpSync('../app/assets/fonts', `${outdir}/renderer/fonts`, { recursive: true });
+cpSync('src/renderer/lucide-LICENSE.txt', `${outdir}/renderer/lucide-LICENSE.txt`);
 cpSync('src/cli', `${outdir}/cli`, { recursive: true });
 cpSync('resources/tray', `${outdir}/resources`, { recursive: true });
 cpSync('resources/icon.png', `${outdir}/resources/icon.png`);

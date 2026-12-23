@@ -3,8 +3,9 @@
  * Looks at everything visible and gives back what is wrong with it. `more` is true after it has
  * scrolled further down and there is something new to look at. With `back` it only scrolls up again.
  */
-export function audit({ first, back, cut = [] } = {}) {
-  const MIN_PRESS = 44;
+export function audit({ first, back, cut = [], press = 44 } = {}) {
+  // A finger needs 44; a window worked with a mouse says so with `press`.
+  const MIN_PRESS = press;
   const scrollers = () =>
     [...document.querySelectorAll('*')].filter((e) => {
       const s = getComputedStyle(e);

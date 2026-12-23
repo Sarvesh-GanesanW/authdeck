@@ -4,6 +4,7 @@ import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
 import { IPC, showsPairing, type AnchorRect, type CliPathState, type ViewState } from '../shared/state';
+import { HEADER_HEIGHT, WINDOW_LOOK } from '../shared/windowLook';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
 import { cliLayout, cliSystem } from './cliPathSystem';
@@ -15,9 +16,9 @@ import { AgentTray } from './tray';
 
 const platform = currentPlatform();
 const isMac = platform === 'macos';
+const isWindows = platform === 'windows';
 const resources = path.join(__dirname, 'resources');
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-const WINDOW_BACKGROUND = { dark: '#22262E', light: '#D9D3C5' };
 
 let window: BrowserWindow | null = null;
 let tray: AgentTray | null = null;
@@ -83,8 +84,14 @@ function checkAccessibility(): void {
   needsAccessibility = isMac && !systemPreferences.isTrustedAccessibilityClient(false);
 }
 
-function windowBackground(): string {
-  return nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light;
+function windowLook(): (typeof WINDOW_LOOK)[keyof typeof WINDOW_LOOK] {
+  return nativeTheme.shouldUseDarkColors ? WINDOW_LOOK.dark : WINDOW_LOOK.light;
+}
+
+/** Windows: the window buttons stand in the header, on its paper, above its line. */
+function titleBarOverlay(): { color: string; symbolColor: string; height: number } {
+  const { paper, ink } = windowLook();
+  return { color: paper, symbolColor: ink, height: HEADER_HEIGHT - 1 };
 }
 
 function createWindow(): BrowserWindow {
@@ -95,8 +102,10 @@ function createWindow(): BrowserWindow {
     minHeight: 500,
     show: false,
     title: 'AuthDeck Agent',
-    backgroundColor: windowBackground(),
+    backgroundColor: windowLook().paper,
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 20, y: 20 } } : {}),
+    // Linux keeps the frame of its window manager.
+    ...(isWindows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlay() } : {}),
     icon: isMac ? undefined : path.join(resources, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -308,7 +317,9 @@ if (!app.requestSingleInstanceLock()) {
     void host.stop().finally(() => app.exit(0));
   });
   nativeTheme.on('updated', () => {
-    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
+    if (!window || window.isDestroyed()) return;
+    window.setBackgroundColor(windowLook().paper);
+    if (isWindows) window.setTitleBarOverlay(titleBarOverlay());
   });
 
   void app.whenReady().then(() => {
