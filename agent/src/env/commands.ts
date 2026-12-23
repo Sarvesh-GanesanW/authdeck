@@ -155,7 +155,7 @@ export class EnvCommands {
     const use = command ? command.join(' ') : invocation;
     const subject: ActivitySubject = { kind, setName: location.setName, detail: target ? target.path : use, notIgnored: target ? !target.gitignored : false };
     const set = await this.checkCommandFile(kind, location, text, subject);
-    if (kind === 'run') subject.detail = `${use} · ${plural(set.live.length, 'variable')}`;
+    if (kind === 'run') subject.detail = `${use} with ${plural(set.live.length, 'variable')}`;
     const setId = set.file.header.set;
 
     const inGrant = this.releaseInGrant(location, set, recipient, use);

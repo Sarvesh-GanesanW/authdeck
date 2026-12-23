@@ -55,7 +55,7 @@ export function activityTitle(subject: ActivitySubject, end: RequestEnd): string
 export function activityOutcome(subject: ActivitySubject, end: RequestEnd): ActivityOutcome {
   switch (end.kind) {
     case 'allowed-once':
-      return { text: subject.notIgnored ? 'Allowed once · not ignored by git' : `Allowed once on ${end.by}`, tone: subject.notIgnored ? 'warn' : 'ok' };
+      return { text: subject.notIgnored ? 'Allowed once, not ignored by git' : `Allowed once on ${end.by}`, tone: subject.notIgnored ? 'warn' : 'ok' };
     case 'new-grant':
       return { text: `Allowed for 15 min on ${end.by}`, tone: subject.notIgnored ? 'warn' : 'ok' };
     case 'inside-grant':

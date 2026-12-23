@@ -68,7 +68,7 @@ describe('env release over the socket', () => {
     const activity = agent.envEvents.find((event) => event.type === 'env.activity');
     assert.ok(activity && activity.type === 'env.activity');
     assert.equal(activity.entry.title, 'Ran with acme-api');
-    assert.equal(activity.entry.detail, 'npm run dev · 2 variables');
+    assert.equal(activity.entry.detail, 'npm run dev with 2 variables');
     assert.equal(activity.entry.outcome.text, 'Allowed once on Pixel 8');
     for (const { value } of VALUES) assert.equal(agent.logLines.join('\n').includes(value), false, 'no value reaches the log');
   });
@@ -156,7 +156,7 @@ describe('env release over the socket', () => {
     assert.equal((await call.reply).ok, true);
     const row = agent.envEvents.find((event) => event.type === 'env.activity') as any;
     assert.equal(row.entry.title, 'Wrote .env for acme-api');
-    assert.equal(row.entry.outcome.text, 'Allowed once · not ignored by git');
+    assert.equal(row.entry.outcome.text, 'Allowed once, not ignored by git');
   });
 
   it('refuses a release request whose paths are not a set file in a git working tree', async () => {
