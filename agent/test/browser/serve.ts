@@ -60,9 +60,11 @@ const PAGES: SharedPage[] = [
     ],
   },
 ];
+// A second page, with a key that takes a moment, for the test of a whole website.
+if (process.env.SITE) PAGES.push({ id: 'more', name: 'Release', slots: [{ id: 'slow', label: 'Slow', icon: { kind: 'glyph', name: 'clock' }, color: 'c', action: { type: 'command', command: `"${process.execPath}" "${script}" slow`, mode: 'background' } }] });
 
 loadConfig(home);
-fs.writeFileSync(script, "console.log('4 tests passed');\nif (process.argv[2] === 'fail') process.exitCode = 3;\n");
+fs.writeFileSync(script, "console.log('4 tests passed');\nif (process.argv[2] === 'fail') process.exitCode = 3;\nif (process.argv[2] === 'slow') setTimeout(() => console.log('slept'), 1500);\n");
 updateConfig(home, (c) => {
   c.name = 'Test computer';
   c.devices = [{ deviceId: 'phone', deviceName: 'My phone', linkKey: 'not-used', pairedAt: '', lastSeenAt: '' }];
