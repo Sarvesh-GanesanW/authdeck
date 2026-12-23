@@ -67,7 +67,7 @@ function shortUrl(u: string): string {
   return u.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-/** Short text printed on the key's front edge. */
+/** Short text printed along the bottom of the key. */
 export function sublegend(action: Action | null, platform: Platform): string {
   if (!action) return '';
   switch (action.type) {
@@ -87,6 +87,11 @@ export function sublegend(action: Action | null, platform: Platform): string {
     case 'macro':
       return action.steps.length === 1 ? '1 step' : `${action.steps.length} steps`;
   }
+}
+
+/** True when a key's bottom line is read as code: the keys of a shortcut, or a command. */
+export function sublegendIsCode(action: Action | null): boolean {
+  return action?.type === 'hotkey' || action?.type === 'command';
 }
 
 /** One line describing what the key does, for menus and screen readers. */

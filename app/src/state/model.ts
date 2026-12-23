@@ -2,7 +2,7 @@ import type { Action, Platform } from '../protocol';
 import type { CapColor } from '../theme/colorways';
 
 export type KeyIcon =
-  // A pixel icon name such as "git-branch". Older decks may hold names from a previous icon set; see resolveGlyph.
+  // The name of a sign such as "git-branch". Older decks hold names of earlier sets; see resolveGlyph.
   | { kind: 'glyph'; name: string }
   // The app's own icon, fetched from the computer.
   | { kind: 'app'; appId: string }

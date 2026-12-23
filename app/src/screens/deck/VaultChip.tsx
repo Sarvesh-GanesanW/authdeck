@@ -1,9 +1,7 @@
 /**
- * The vault's state in the deck header, shown on pages with 2FA keys: a sunken chip
+ * The vault's state in the deck header, shown on pages with 2FA keys: a few words
  * ("Vault open, locks in 4 min", or "Locked") that opens the vault, and a Lock button.
  */
-import { View } from 'react-native';
-
 import { useAuthUi } from '../../auth/ui';
 import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
@@ -12,11 +10,10 @@ import { Press } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { SunkenFace, VOXEL } from '../../ui/voxel';
 import { HeaderButton, headerMetrics } from './HeaderButton';
 import { useSecond } from './otpClock';
 
-/** The chip and, while the vault is open, the Lock button. Nothing when there is no vault. */
+/** The words and, while the vault is open, the Lock button. Nothing when there is no vault. */
 export function VaultControls({ compact }: { compact: boolean }) {
   const vault = useVault();
   if (vault.status !== 'open' && vault.status !== 'locked') return null;
@@ -65,26 +62,19 @@ function VaultChip({ compact, open, locksAt }: { compact: boolean; open: boolean
       onPress={() => useAuthUi.getState().open('vault')}
       accessibilityRole="button"
       accessibilityLabel={`${spoken}. Opens the vault`}
-      scaleTo={0.97}
       style={{
         height: m.control,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: compact ? 6 : 10,
-        paddingLeft: compact ? 10 : 14,
-        paddingRight: compact ? 12 : 16,
-        // Lifts the text onto the same line as the raised buttons' labels beside it.
-        paddingBottom: VOXEL / 2,
+        gap: 7,
+        paddingHorizontal: compact ? 6 : 10,
         flexShrink: 0,
       }}
     >
-      <SunkenFace color={cw.plate} lip={cw.lip} />
-      <Glyph name={open ? 'unlock' : 'lock'} size={m.icon} color={open ? cw.ok : cw.textDim} />
-      <View style={{ position: 'relative' }}>
-        <Text variant="label" weight="medium" tone="dim" numberOfLines={1}>
-          {text}
-        </Text>
-      </View>
+      <Glyph name={open ? 'lock-open' : 'lock'} size={18} color={open ? cw.ok : cw.textDim} />
+      <Text variant="label" weight="medium" tone="dim" numberOfLines={1}>
+        {text}
+      </Text>
     </Press>
   );
 }

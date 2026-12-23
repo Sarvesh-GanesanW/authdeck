@@ -10,12 +10,10 @@ import { Glyph } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Bands, outlineBands, SunkenFace, VOXEL } from '../../ui/voxel';
+import { LINE, Outline, Plate } from '../../ui/paper';
 
-/** The camera sits in a sunken socket this many dp deep on each side. */
-const CAMERA_FRAME = 2 * VOXEL;
 
-/** How long a "not a AuthDeck code" message stays before the same code may trigger it again. */
+/** How long a "not an AuthDeck code" message stays before the same code may trigger it again. */
 const WRONG_CODE_COOLDOWN_MS = 2500;
 
 export function ScanSheet({
@@ -85,8 +83,8 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
     return (
       <View style={{ gap: 16, alignItems: 'flex-start' }}>
         <View style={styles.row}>
-          <Glyph name="camera" size={24} color={cw.textDim} />
-          <Text weight="semibold" style={{ flex: 1 }}>
+          <Glyph name="camera" size={20} color={cw.textDim} />
+          <Text weight="medium" style={{ flex: 1 }}>
             AuthDeck can't use the camera
           </Text>
         </View>
@@ -98,7 +96,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
         {permission.canAskAgain ? (
           <PrimaryButton label="Allow camera" icon="camera" onPress={() => void requestPermission()} />
         ) : (
-          <GhostButton label="Open Settings" icon="settings-cog" onPress={() => void Linking.openSettings()} />
+          <GhostButton label="Open Settings" icon="settings" onPress={() => void Linking.openSettings()} />
         )}
       </View>
     );
@@ -112,11 +110,10 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
           width: size ?? '100%',
           aspectRatio: 1,
           alignSelf: 'center',
-          padding: CAMERA_FRAME,
-          paddingTop: CAMERA_FRAME + VOXEL,
+          padding: LINE,
         }}
       >
-        <SunkenFace color={cw.plate} lip={cw.lip} steps={2} />
+        <Plate fill={cw.soft} line={cw.lineStrong} />
         <CameraView
           style={{ flex: 1 }}
           facing="back"
@@ -126,7 +123,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
         />
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <View style={{ width: '64%', aspectRatio: 1, opacity: 0.9 }}>
-            <Bands bands={outlineBands(2, VOXEL)} color={cw.focus} />
+            <Outline color="#FFFFFF" width={2} />
           </View>
         </View>
       </View>
@@ -134,7 +131,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
         {wrongCode === 'older'
           ? 'That QR code is from an older AuthDeck agent. Update the agent on the computer, then scan its new code.'
           : wrongCode === 'other'
-            ? "That QR code isn't a AuthDeck pairing code. Scan the one the agent prints when it starts."
+            ? "That QR code isn't an AuthDeck pairing code. Scan the one the agent prints when it starts."
             : 'AuthDeck shows the computer the code names before anything is paired.'}
       </Text>
     </View>

@@ -5,12 +5,10 @@ import { ScrollView, TextInput, View } from 'react-native';
 import type { AccountView } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
 import { deckBridge } from '../../platform/device';
-import { GhostButton } from '../../ui/controls';
+import { FieldFace, GhostButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
-import { useColorway, useScreen } from '../../ui/theme';
-import { SunkenFace, VOXEL } from '../../ui/voxel';
-import { fonts } from '../../theme/type';
+import { useColorway } from '../../ui/theme';
 import { AccountSheet } from './AccountSheet';
 import { accountDetail, accountGlyph, accountName, accountTag, matchesSearch } from './format';
 import { EmptyNote, Hint, ItemRow, SECTION_GAP, SectionWell, Tag } from './parts';
@@ -54,7 +52,7 @@ export function AccountsSection({ accounts, fill }: { accounts: AccountView[]; f
       {fill ? (
         <ScrollView
           style={{ flex: 1, marginHorizontal: -6 }}
-          contentContainerStyle={{ gap: SECTION_GAP, paddingHorizontal: 6, paddingBottom: VOXEL }}
+          contentContainerStyle={{ gap: SECTION_GAP, paddingHorizontal: 6, paddingBottom: 4 }}
           showsVerticalScrollIndicator={false}
         >
           {list}
@@ -90,33 +88,25 @@ function NoAccounts() {
 
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const cw = useColorway();
-  const { compact } = useScreen();
+  const text = useFieldText();
+  const [focused, setFocused] = useState(false);
   return (
-    <View
-      accessibilityRole="search"
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: compact ? 44 : 48, paddingLeft: 14, paddingRight: 6, paddingTop: VOXEL }}
-    >
-      <SunkenFace color={cw.surfaceAlt} lip={cw.lip} />
-      <Glyph name="search" size={24} color={cw.textFaint} />
+    <View accessibilityRole="search" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: TOUCH, paddingLeft: 12, paddingRight: 6 }}>
+      <FieldFace focused={focused} />
+      <Glyph name="search" size={18} color={cw.textFaint} />
       <TextInput
         value={value}
         onChangeText={onChange}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         placeholder="Search accounts"
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.focus}
+        selectionColor={cw.ring}
         accessibilityLabel="Search accounts"
         autoCorrect={false}
         autoCapitalize="none"
         clearButtonMode="while-editing"
-        style={{
-          position: 'relative',
-          flex: 1,
-          height: '100%',
-          color: cw.text,
-          fontFamily: fonts.plex.regular,
-          fontSize: compact ? 14 : 15,
-          paddingVertical: 0,
-        }}
+        style={[text, { flex: 1, minWidth: 0, height: '100%', paddingVertical: 0 }]}
       />
     </View>
   );

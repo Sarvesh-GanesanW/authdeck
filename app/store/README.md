@@ -8,8 +8,8 @@ How to get the builds from `npm run release:android` and `npm run release:ios` o
 | `privacy.md` | The privacy policy. It must be hosted at a public URL (see below) |
 | `data-safety.md` | Answers for Play's Data safety form and Apple's App Privacy section |
 | `review-notes.md` | Notes for App Review and Play's app access section |
-| `play-icon.png` | The 512 × 512 icon Play asks for on the listing (made by `npm run icons`) |
-| `play/feature-graphic.png` | Play's 1024 × 500 feature graphic. Its source is `play/feature-graphic.html`; the comment at its top says how to render it again |
+| `play-icon.png` | The 512 × 512 icon Play asks for on the listing (drawn with the logo, in `brand/authdeck` of the Groundwork repository) |
+| `play/feature-graphic.png` | Play's 1024 × 500 feature graphic (drawn with the logo, in `brand/authdeck` of the Groundwork repository) |
 | `play/screenshots/` | Play screenshots from the real app: `phone-01.png` to `phone-06.png` (1080 × 1920) and `tablet-01.png` to `tablet-03.png` (10" tablet, 1600 × 2560 and 2560 × 1600) |
 
 ## Identity
@@ -135,7 +135,7 @@ The set in `play/` (0.4.1) was taken in Android emulators (API 36) with demo mod
 
 | File | Shows |
 | --- | --- |
-| `play/feature-graphic.png` | The mark, "AuthDeck", "A deck of keys for the computer you code on", and six keys |
+| `play/feature-graphic.png` | The logo, "AuthDeck" and "A deck of keys for the computer you code on" |
 | `phone-01.png` | The Code page, the default deck for VS Code |
 | `phone-02.png` | The 2FA page: six example accounts as code keys with their timers |
 | `phone-03.png` | Approving an env set: the computer asks for `shop-api`'s `.env` for `npm run dev` |
@@ -150,7 +150,7 @@ Screens that show a recovery phrase or env set values block screenshots, so they
 
 ## Before every release
 
-- [ ] `npm run icons` if the icon changed, and commit the PNGs.
+- [ ] If the logo changed, run `brand/authdeck/into-repo.mjs` of the Groundwork repository, and commit what it brought.
 - [ ] Bump `version`, `ios.buildNumber`, `android.versionCode` in `app.json`.
 - [ ] `npm run release:android` shows your upload key's CN and SHA-256, not the debug key.
 - [ ] `npx expo config --type prebuild` shows the permissions, privacy manifest and `targetSdkVersion` you expect.

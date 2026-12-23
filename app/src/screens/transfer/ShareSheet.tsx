@@ -11,7 +11,7 @@ import { transfers, useFileTransferOffered, useTransfers } from '../../transfer/
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { Group } from '../settings/rows';
+import { Group, ROW_PAD } from '../settings/rows';
 import { FileLine } from './parts';
 import { sharedSummary } from './view';
 
@@ -64,7 +64,7 @@ export function ShareSheet() {
       ) : null}
       <Group>
         {items.map((item) => (
-          <View key={item.uri} style={{ paddingHorizontal: 18, paddingVertical: 14 }}>
+          <View key={item.uri} style={{ paddingHorizontal: ROW_PAD, paddingVertical: 12 }}>
             <FileLine name={item.name} size={item.size} />
           </View>
         ))}

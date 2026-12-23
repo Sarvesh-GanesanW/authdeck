@@ -1,23 +1,24 @@
 /**
- * One page of keys fitted to the space it has. Every slot has a socket; keys float
- * above them. In edit mode empty sockets show a plus, and keys can be dragged.
+ * One page of keys fitted to the space it has. In edit mode the empty places show as dashed outlines
+ * with a plus, and keys can be dragged; otherwise the tray is left alone.
  */
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 
+import { IN_DECK, TAP_START } from '../../platform/deviceNoun';
 import type { Platform } from '../../protocol';
 import type { Page } from '../../state/model';
 import { useStore } from '../../state/store';
+import { Art, Pictured } from '../../ui/art';
 import { Press } from '../../ui/controls';
-import { fonts } from '../../theme/type';
 import { Glyph } from '../../ui/Icon';
-import { keyMetrics } from '../../ui/Keycap';
+import { BIG_KEY } from '../../ui/keySize';
+import { Plate } from '../../ui/paper';
 import { useColorway } from '../../ui/theme';
 import { Text } from '../../ui/Text';
-import { SunkenFace } from '../../ui/voxel';
 import { DeckKeyView, type KeyHandlers } from './DeckKeyView';
-import { type Geo, gridGeometry, previewSlot, slotOrigin } from './grid';
+import { DESK_KEY, type Geo, gridGeometry, previewSlot, slotOrigin } from './grid';
 import { pageCells } from './twoFaPage';
 
 interface Props {
@@ -44,7 +45,7 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   const { agentId, page, width, height, editing, current, selectedId, dimmed, platform, showSublegend } = props;
   // A 2FA page lays out only what it holds (pageCells); a normal page, all its slots.
   const { cells, shown } = pageCells(page, editing);
-  const geo = useMemo(() => gridGeometry(cells, width, height), [cells, width, height]);
+  const geo = useMemo(() => gridGeometry(cells, width, height, IN_DECK ? DESK_KEY : undefined), [cells, width, height]);
   const slots = shown < page.slots.length ? page.slots.slice(0, shown) : page.slots;
   const geoSV = useSharedValue<Geo>(geo);
   const [preview, setPreview] = useState<{ from: number; to: number } | null>(null);
@@ -61,8 +62,9 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   const onPress = useCallback((i: number) => onKeyPress(pageId, i), [onKeyPress, pageId]);
   const onRemove = useCallback((i: number) => onKeyRemove(pageId, i), [onKeyRemove, pageId]);
   const isOtpPage = !!page.otp;
-  // A 2FA page offers one "Add account" spot, the first empty one; its other empty spots stay plain until editing.
+  // A 2FA page offers one "Add account" spot, the first empty one; its other empty spots show only while editing.
   const firstEmpty = isOtpPage && !editing ? page.slots.findIndex((k) => !k) : -1;
+  const blank = !isOtpPage && !editing && page.slots.every((k) => !k);
   const onSocket = useCallback(
     (i: number) => (isOtpPage ? onAddAccount(pageId, i) : onSocketPress(pageId, i)),
     [isOtpPage, onAddAccount, onSocketPress, pageId],
@@ -79,17 +81,12 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   return (
     <LayoutAnimationConfig skipEntering skipExiting>
       <View style={{ width, height }}>
-        {slots.map((k, i) => (
-          <Socket
-            key={`s${i}`}
-            geo={geo}
-            slot={i}
-            empty={!k}
-            editing={editing}
-            addsAccount={isOtpPage && (editing || i === firstEmpty)}
-            onPress={onSocket}
-          />
-        ))}
+        {slots.map((k, i) =>
+          !k && (editing || i === firstEmpty) ? (
+            <EmptyPlace key={`s${i}`} geo={geo} slot={i} addsAccount={isOtpPage} onPress={onSocket} />
+          ) : null,
+        )}
+        {blank ? <BlankPage /> : null}
         {slots.map((k, i) =>
           k ? (
             <DeckKeyView
@@ -100,7 +97,6 @@ export const PageGrid = memo(function PageGrid(props: Props) {
               geo={geo}
               geoSV={geoSV}
               editing={editing}
-              wobble={editing && current}
               selected={editing && k.id === selectedId}
               dimmed={dimmed}
               // Only a 2FA key's face changes with this; other keys skip re-rendering on a page switch.
@@ -120,56 +116,48 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   );
 });
 
+/** A page without keys, until somebody edits it. */
+function BlankPage() {
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+      <Pictured art={<Art name="empty" />}>
+        <Text variant="heading">No keys on this page</Text>
+        <Text tone="dim" center>
+          {TAP_START} Edit to add some.
+        </Text>
+      </Pictured>
+    </View>
+  );
+}
+
 /**
- * The sunken socket a key sits in. Empty ones become "add key" buttons in edit mode; on a
- * 2FA page they always offer to add an account. Memoised, so a page switch, which re-renders the
- * page, leaves its sockets alone.
+ * An empty place on the tray: an "add key" button in edit mode; on a 2FA page it always offers to
+ * add an account. Memoised, so a page switch, which re-renders the page, leaves the places alone.
  */
-const Socket = memo(function Socket({
+const EmptyPlace = memo(function EmptyPlace({
   geo,
   slot,
-  empty,
-  editing,
   addsAccount,
   onPress,
 }: {
   geo: Geo;
   slot: number;
-  empty: boolean;
-  editing: boolean;
   addsAccount: boolean;
   onPress: (slot: number) => void;
 }) {
   const cw = useColorway();
   const { x, y } = slotOrigin(geo, slot);
-  const m = keyMetrics(geo.cellW, geo.cellH, false);
-  const pressable = empty && (editing || addsAccount);
-  const style = {
-    position: 'absolute' as const,
-    left: x,
-    top: y,
-    width: m.w,
-    height: m.h,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: m.v === 4 ? 10 : 4,
-    opacity: empty && !pressable ? 0.55 : 1,
-  };
-  const face = <SunkenFace color={cw.socket} lip={cw.lip} steps={m.steps} v={m.v} lipDepth={2 * m.v} />;
-  if (!pressable) {
-    return (
-      <View style={style} pointerEvents="none">
-        {face}
-      </View>
-    );
-  }
-  const glyph = m.v === 4 ? (addsAccount ? 24 : 36) : addsAccount ? 12 : 24;
+  const big = Math.min(geo.cellW, geo.cellH) >= BIG_KEY;
   return (
-    <Press onPress={() => onPress(slot)} accessibilityLabel={addsAccount ? 'Add account' : `Add a key in slot ${slot + 1}`} scaleTo={0.94} style={style}>
-      {face}
-      <Glyph name="plus" size={glyph} color={cw.textFaint} />
+    <Press
+      onPress={() => onPress(slot)}
+      accessibilityLabel={addsAccount ? 'Add account' : `Add a key in slot ${slot + 1}`}
+      style={{ position: 'absolute', left: x, top: y, width: geo.cellW, height: geo.cellH, alignItems: 'center', justifyContent: 'center', gap: big ? 8 : 3 }}
+    >
+      <Plate line={cw.textFaint} dashed />
+      <Glyph name="plus" size={big ? 22 : 18} color={cw.textDim} />
       {addsAccount ? (
-        <Text numberOfLines={1} style={{ fontFamily: fonts.plex.medium, fontSize: m.v === 4 ? 14 : 11, lineHeight: m.v === 4 ? 18 : 14, color: cw.textFaint }}>
+        <Text numberOfLines={1} weight="medium" color={cw.textDim} style={{ fontSize: big ? 13 : 10.5, lineHeight: big ? 18 : 14 }}>
           Add account
         </Text>
       ) : null}

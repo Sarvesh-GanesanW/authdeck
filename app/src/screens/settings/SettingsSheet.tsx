@@ -67,7 +67,7 @@ export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose:
           />
           <SwitchRow
             label="Show shortcuts on keys"
-            detail="Prints the keys or command on the front edge of each key."
+            detail="Prints the keys or command along the bottom of each key."
             value={settings.sublegends}
             onChange={(v) => setSettings({ sublegends: v })}
           />
@@ -130,7 +130,7 @@ function ComputerSection({ onManage }: { onManage: () => void }) {
         <ValueRow label="Agent version" value={agent ? agent.version : 'Shown when connected'} />
         <ValueRow label="Address" value={`${host ?? computer.hosts[0] ?? 'Unknown'}:${computer.port}`} mono />
         <Row label="Installed apps" detail={appsNote}>
-          <GhostButton small label="Rescan" icon="refresh" disabled={!online || rescanning} onPress={() => void rescan()} />
+          <GhostButton small label="Rescan" icon="refresh-cw" disabled={!online || rescanning} onPress={() => void rescan()} />
         </Row>
         <Row label="All computers" detail="Switch, add, re-pair or forget computers.">
           <GhostButton small label="Manage" icon="chevron-right" onPress={onManage} />

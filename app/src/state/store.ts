@@ -55,7 +55,7 @@ interface State {
 type SavedState = Pick<State, 'deviceId' | 'computers' | 'activeId' | 'decks' | 'pageIndex' | 'settings'>;
 
 const DEFAULT_SETTINGS: Settings = {
-  colorway: 'graphite',
+  colorway: 'paper',
   haptics: true,
   keySounds: true,
   keepAwake: true,

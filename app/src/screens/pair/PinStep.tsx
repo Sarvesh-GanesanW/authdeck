@@ -10,36 +10,35 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { haptics } from '../../lib/haptics';
 import { GhostButton, IconButton } from '../../ui/controls';
-import { PANEL_FRONT, PanelFace } from '../../ui/Panel';
+import { PanelFace } from '../../ui/Panel';
+import { LINE, PANEL_FRAME } from '../../ui/paper';
 import { Text } from '../../ui/Text';
-import { useScreen } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
+import { useColorway, useScreen } from '../../ui/theme';
 import { computerDetail, OsTile } from './ComputerTile';
 import type { PairProblem, PairTarget } from './pairing';
 import { PinEntry, type PinSizes } from './PinEntry';
 import type { PairFlow } from './usePairFlow';
 
-/** Whole voxels, so nothing snaps. */
 const TABLET_PIN: PinSizes = { slotWidth: 60, slotHeight: 68, keyWidth: 88, keyHeight: 72, gap: 12 };
 const PHONE_GUTTER = 22;
-/** Room for the card's solid shadow, so a scrolling list doesn't clip it. */
-const PANEL_SHADOW = 2 * VOXEL;
+/** Room for the card's frame, so a scrolling list doesn't clip it. */
+const PANEL_ROOM = PANEL_FRAME + LINE;
 /** Room the phone step needs above the keypad (header, title, slots, message). */
 const PHONE_CHROME_HEIGHT = 340;
 
-/** Shrinks the tablet sizes, in whole voxels, until six slots and three keys fit `width`. */
+/** Shrinks the tablet sizes until six slots and three keys fit `width`. */
 function fitPinSizes(base: PinSizes, width: number): PinSizes {
   if (width <= 0) return base;
-  const fitSlot = Math.floor((width - base.gap * 5) / 6 / VOXEL) * VOXEL;
-  const fitKey = Math.floor((width - base.gap * 2) / 3 / VOXEL) * VOXEL;
+  const fitSlot = Math.floor((width - base.gap * 5) / 6);
+  const fitKey = Math.floor((width - base.gap * 2) / 3);
   const slotWidth = Math.min(base.slotWidth, fitSlot);
   const keyWidth = Math.min(base.keyWidth, fitKey);
   return {
     ...base,
     slotWidth,
-    slotHeight: Math.round((slotWidth * base.slotHeight) / base.slotWidth / VOXEL) * VOXEL,
+    slotHeight: Math.round((slotWidth * base.slotHeight) / base.slotWidth),
     keyWidth,
-    keyHeight: Math.round((keyWidth * base.keyHeight) / base.keyWidth / VOXEL) * VOXEL,
+    keyHeight: Math.round((keyWidth * base.keyHeight) / base.keyWidth),
   };
 }
 
@@ -64,9 +63,10 @@ function usePaste(pastePin: PairFlow['pastePin'], setNote: (n: string | null) =>
 }
 
 function ProblemText({ problem, note, busy, paired, target }: { problem: PairProblem | null; note: string | null; busy: boolean; paired: boolean; target: PairTarget }) {
+  const cw = useColorway();
   if (paired) {
     return (
-      <Text tone="focus" weight="semibold" accessibilityLiveRegion="polite">
+      <Text color={cw.ok} weight="medium" accessibilityLiveRegion="polite">
         {`Paired with ${target.name}`}
       </Text>
     );
@@ -81,7 +81,7 @@ function ProblemText({ problem, note, busy, paired, target }: { problem: PairPro
   if (problem) {
     return (
       <View style={{ gap: 4 }} accessibilityLiveRegion="assertive">
-        <Text tone="danger" weight="semibold">
+        <Text tone="danger" weight="medium">
           {problem.title}
         </Text>
         {problem.detail ? <Text tone="dim">{problem.detail}</Text> : null}
@@ -94,7 +94,7 @@ function ProblemText({ problem, note, busy, paired, target }: { problem: PairPro
 
 function RetryButton({ flow }: { flow: PairFlow }) {
   if (flow.problem?.kind !== 'unreachable' || flow.busy) return null;
-  return <GhostButton small label="Try again" icon="reload" onPress={flow.retry} />;
+  return <GhostButton small label="Try again" icon="rotate-cw" onPress={flow.retry} />;
 }
 
 /** Tablet: the picked computer, expanded in the list with its PIN pad. */
@@ -104,8 +104,8 @@ export function InlinePinCard({ flow, target, onCancel }: { flow: PairFlow; targ
   const paste = usePaste(flow.pastePin, setNote);
   return (
     <Animated.View
-      entering={FadeInDown.springify().dampingRatio(0.85)}
-      style={{ padding: 22, paddingBottom: 26 + PANEL_FRONT, marginRight: PANEL_SHADOW, marginBottom: PANEL_SHADOW, gap: 20 }}
+      entering={FadeInDown.duration(200)}
+      style={{ padding: 20, margin: PANEL_ROOM, gap: 20 }}
     >
       <PanelFace />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
@@ -148,7 +148,7 @@ export function PhonePinStep({ flow, target, onBack }: { flow: PairFlow; target:
   const [room, setRoom] = useState<number | null>(null);
   const sizes = phonePinSizes(width - insets.left - insets.right, (room ?? height) - insets.top - insets.bottom);
   return (
-    <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
+    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
       <ScrollView
         contentContainerStyle={{
           flexGrow: 1,
@@ -162,9 +162,9 @@ export function PhonePinStep({ flow, target, onBack }: { flow: PairFlow; target:
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <IconButton icon="chevron-left" label="Back to computers" onPress={onBack} />
-          <OsTile platform={target.platform} size={42} />
+          <OsTile platform={target.platform} />
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text weight="semibold">{target.name}</Text>
+            <Text variant="subhead">{target.name}</Text>
             <Text variant="label" tone="dim" numberOfLines={1}>
               {computerDetail(target.platform, target.hosts[0] ?? null)}
             </Text>

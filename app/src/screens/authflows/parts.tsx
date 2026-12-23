@@ -1,17 +1,17 @@
 /** Pieces the authenticator flows share: check-code digits, notices, phrase words and fields. */
 import * as ScreenCapture from 'expo-screen-capture';
 import { Children, type ReactNode, type Ref, useContext, useEffect, useId, useState } from 'react';
-import { Platform, TextInput, type TextInputInstance, type TextInputProps, type TextStyle, View } from 'react-native';
+import { Platform, TextInput, type TextInputInstance, type TextInputProps, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
-import { GhostButton } from '../../ui/controls';
+import { FieldFace, GhostButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { SecureSheet } from '../../ui/SecureSheet';
 import { InModalWindowContext, Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Bands, outlineBands, RaisedFace, Shape, SunkenFace, VOXEL } from '../../ui/voxel';
+import { Plate } from '../../ui/paper';
 import { fonts } from '../../theme/type';
 import { useSurfaceVisible } from '../../auth/surfaceVisibility';
 
@@ -94,12 +94,12 @@ export function FlowSheet({ view, maxWidth = 600, secure = false }: { view: Flow
   );
 }
 
-/** Six digits in voxel cells, split 3 + 3, as both devices show them. */
+/** Six digits, each on its own plate, split 3 + 3, as both devices show them. */
 export function CheckCode({ code, large }: { code: string; large?: boolean }) {
   const cw = useColorway();
   const { compact } = useScreen();
   const big = large && !compact;
-  const cell = big ? { width: 64, height: 84, font: 44 } : { width: 44, height: 60, font: 30 };
+  const cell = big ? { width: 60, height: 76, font: 38 } : { width: 42, height: 56, font: 28 };
   const digits = code.split('');
   const half = Math.ceil(digits.length / 2);
   const spoken = `Check code ${digits.slice(0, half).join(' ')}, ${digits.slice(half).join(' ')}`;
@@ -113,9 +113,9 @@ export function CheckCode({ code, large }: { code: string; large?: boolean }) {
       {digits.map((d, i) => (
         <View key={i} style={{ flexDirection: 'row', gap: big ? 8 : 6 }}>
           {i === half ? <View style={{ width: big ? 16 : 12 }} /> : null}
-          <View style={{ width: cell.width, height: cell.height, alignItems: 'center', justifyContent: 'center', paddingBottom: VOXEL }}>
-            <RaisedFace tone={cw.float} depth={VOXEL} shadow={cw.shadow} />
-            <Text style={{ fontFamily: fonts.plex.semibold, fontSize: cell.font, lineHeight: cell.font * 1.2, color: cw.text }}>{d}</Text>
+          <View style={{ width: cell.width, height: cell.height, alignItems: 'center', justifyContent: 'center' }}>
+            <Plate fill={cw.card} line={cw.lineStrong} />
+            <Text style={{ fontFamily: fonts.mono.regular, fontSize: cell.font, lineHeight: cell.font * 1.2, color: cw.text }}>{d}</Text>
           </View>
         </View>
       ))}
@@ -126,15 +126,16 @@ export function CheckCode({ code, large }: { code: string; large?: boolean }) {
 /** A tinted box with an icon: warnings and notes the user should not miss. */
 export function Notice({ tone = 'warn', icon, children }: { tone?: 'warn' | 'danger' | 'ok' | 'info'; icon?: GlyphName; children: ReactNode }) {
   const cw = useColorway();
-  const color = { warn: cw.run, danger: cw.dangerText, ok: cw.ok, info: cw.textDim }[tone];
-  const glyph = icon ?? (tone === 'ok' ? 'check' : tone === 'info' ? 'circle-info' : 'square-alert');
+  const color = { warn: cw.warn, danger: cw.danger, ok: cw.ok, info: cw.textDim }[tone];
+  const fill = { warn: cw.warnTint, danger: cw.dangerTint, ok: cw.okTint, info: cw.soft }[tone];
+  const glyph = icon ?? (tone === 'ok' ? 'check' : tone === 'info' ? 'info' : 'triangle-exclamation-point');
   return (
     <View
       accessibilityRole={tone === 'danger' ? 'alert' : undefined}
-      style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14 }}
+      style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}
     >
-      <Shape steps={1} color={cw.dark ? hexAlpha(color, 0.12) : hexAlpha(color, 0.16)} />
-      <Glyph name={glyph} size={24} color={color} />
+      <Plate fill={fill} line={tone === 'info' ? cw.line : color} />
+      <Glyph name={glyph} size={20} color={color} />
       <View style={{ flex: 1, gap: 4, paddingTop: 1 }}>{isPlainText(children) ? <Text variant="label">{children}</Text> : children}</View>
     </View>
   );
@@ -145,20 +146,13 @@ function isPlainText(children: ReactNode): boolean {
   return Children.toArray(children).every((c) => typeof c === 'string' || typeof c === 'number');
 }
 
-/** "#FFC857" + 0.12 -> "#FFC8571F". Colourway colours are 6-digit hex. */
-function hexAlpha(hex: string, alpha: number): string {
-  return `${hex}${Math.round(alpha * 255)
-    .toString(16)
-    .padStart(2, '0')}`;
-}
-
 /** The 12 words in two columns, numbered down the left column first, as written on paper. */
 export function PhraseWords({ words }: { words: string[] }) {
   const cw = useColorway();
   const half = Math.ceil(words.length / 2);
   const columns = [words.slice(0, half), words.slice(half)];
   return (
-    <Well steps={2} style={{ flexDirection: 'row', gap: 12, padding: 16, paddingTop: 16 + VOXEL }}>
+    <Well style={{ flexDirection: 'row', gap: 12, padding: 14 }}>
       {columns.map((column, c) => (
         <View key={c} style={{ flex: 1, gap: 10 }} accessibilityRole="list">
           {column.map((word, i) => {
@@ -168,13 +162,13 @@ export function PhraseWords({ words }: { words: string[] }) {
                 key={n}
                 accessible
                 accessibilityLabel={`Word ${n}: ${word}`}
-                style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 10 }}
+                style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingHorizontal: 10, paddingVertical: 8 }}
               >
-                <Shape steps={1} color={cw.control.top} />
+                <Plate fill={cw.card} line={cw.lineQuiet} />
                 <Text variant="caption" tone="faint" weight="medium" style={{ width: 20, textAlign: 'right' }}>
                   {n}
                 </Text>
-                <Text weight="semibold" selectable={false} style={{ fontSize: 16 }}>
+                <Text weight="medium" selectable={false} style={{ fontSize: 16 }}>
                   {word}
                 </Text>
               </View>
@@ -186,26 +180,22 @@ export function PhraseWords({ words }: { words: string[] }) {
   );
 }
 
-/** The voxel ring shows focus, so the browser's own outline is turned off (a web-only style). */
-const WEB_NO_OUTLINE = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
-
-/** A numbered sunken input for one phrase word, outlined when the word is wrong or unknown. */
+/** A numbered field for one phrase word, red when the word is wrong or unknown. */
 export function WordField({ number, flagged, ref, ...input }: TextInputProps & { number: number; flagged: boolean; ref?: Ref<TextInputInstance> }) {
   const cw = useColorway();
   const { compact } = useScreen();
   const [focused, setFocused] = useState(false);
-  const ring = flagged ? cw.danger : focused ? cw.focus : null;
+  const text = useFieldText();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: compact ? 48 : 52, paddingTop: VOXEL }}>
-      <SunkenFace color={cw.field} lip={cw.lip} />
-      {ring ? <Bands bands={outlineBands(1, VOXEL)} color={ring} /> : null}
+    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: compact ? TOUCH : 48 }}>
+      <FieldFace focused={focused} wrong={flagged} />
       <Text variant="caption" tone="faint" weight="medium" style={{ width: 34, textAlign: 'right' }}>
         {number}
       </Text>
       <TextInput
         ref={ref}
         placeholderTextColor={cw.textFaint}
-        selectionColor={cw.focus}
+        selectionColor={cw.ring}
         accessibilityLabel={`Word ${number}`}
         autoCapitalize="none"
         autoCorrect={false}
@@ -224,19 +214,15 @@ export function WordField({ number, flagged, ref, ...input }: TextInputProps & {
           input.onBlur?.(e);
         }}
         style={[
-          WEB_NO_OUTLINE,
+          text,
           {
-            // Positioned so it paints above the absolutely placed field faces on the web.
-            position: 'relative',
             flex: 1,
             minWidth: 0,
             alignSelf: 'stretch',
-            color: flagged ? cw.dangerText : cw.text,
+            color: flagged ? cw.danger : cw.text,
             paddingLeft: 10,
             paddingRight: 12,
-            paddingBottom: VOXEL,
-            fontFamily: fonts.plex.semibold,
-            fontSize: compact ? 15 : 16,
+            fontFamily: fonts.sans.regular,
           },
         ]}
       />

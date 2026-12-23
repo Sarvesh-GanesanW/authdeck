@@ -52,7 +52,7 @@ function LinkDetails({ link }: { link: PairLink }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <OsTile platform={null} size={48} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text weight="semibold">{link.name}</Text>
+          <Text weight="medium">{link.name}</Text>
           <Text variant="label" tone="dim">
             {link.hosts.length > 0 ? addresses : computerDetail(null, null)}
           </Text>

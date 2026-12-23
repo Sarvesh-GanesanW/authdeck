@@ -9,7 +9,6 @@ import { haptics } from '../../lib/haptics';
 import { Field, LinkButton, PrimaryButton } from '../../ui/controls';
 import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
-import { VOXEL } from '../../ui/voxel';
 import { announceAdded } from './addFlow';
 import { accountName, codeShape } from './format';
 import { Problems } from './Problems';
@@ -107,7 +106,7 @@ export function useScanStep({
 /** The account a QR code described, with its names editable before it is added. */
 function FoundCard({ account, onChange }: { account: NewAccount; onChange: (account: NewAccount) => void }) {
   return (
-    <Well steps={2} style={{ padding: 16, paddingTop: 16 + VOXEL, gap: 14 }}>
+    <Well style={{ padding: 16, gap: 14 }}>
       <Field label="Name on the key" value={account.issuer} onChangeText={(issuer) => onChange({ ...account, issuer })} placeholder="GitHub" />
       <Field
         label="Account"

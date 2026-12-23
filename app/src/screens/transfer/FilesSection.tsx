@@ -54,7 +54,7 @@ export function FilesSection() {
         <GhostButton grow label="Photos and videos" icon="image" disabled={picking} onPress={() => send(pickPhotosAndVideos)} />
         <GhostButton grow label="Files" icon="files" disabled={picking} onPress={() => send(pickFiles)} />
       </View>
-      <GhostButton label={moving > 0 ? `Transfers (${moving} moving)` : 'Transfers'} icon="list-box" onPress={() => setListOpen(true)} />
+      <GhostButton label={moving > 0 ? `Transfers (${moving} moving)` : 'Transfers'} icon="list" onPress={() => setListOpen(true)} />
       <Group>
         <SwitchRow
           label={`Save files from ${computer.name} without asking`}

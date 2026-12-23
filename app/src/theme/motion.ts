@@ -1,24 +1,30 @@
 /**
- * Motion tokens. Everything moves on springs described the way UIKit does:
- * a perceptual duration plus a damping ratio (1 = no bounce).
- * Use these instead of ad-hoc timings so the whole app feels like one system.
+ * Motion tokens. Short and exact: a press is down within 70 ms, things arrive in about a quarter of
+ * a second and leave faster. Use these instead of ad-hoc timings so the whole app moves alike.
  */
-import type { WithSpringConfig } from 'react-native-reanimated';
+import { Easing, type WithSpringConfig, type WithTimingConfig } from 'react-native-reanimated';
 
 export const springs = {
-  /** Finger down on a key or button: quick, no bounce. */
-  pressIn: { duration: 160, dampingRatio: 1 },
-  /** Finger up: pops back with a small overshoot. */
-  pressOut: { duration: 420, dampingRatio: 0.6 },
-  /** Toggles, tab indicator, selection rings. */
-  snappy: { duration: 340, dampingRatio: 0.82 },
-  /** Sheets, pages, panes: iOS default, critically damped. */
-  smooth: { duration: 480, dampingRatio: 1 },
-  /** Things arriving: toasts, new keys, context menus. */
-  bouncy: { duration: 520, dampingRatio: 0.7 },
-  /** Dragged key settling into a slot. */
-  settle: { duration: 420, dampingRatio: 0.78 },
+  /** Finger up: the plate comes back off its edge with a small overshoot. */
+  pressOut: { duration: 200, dampingRatio: 0.62 },
+  /** Switches, the tab's plate, outlines. */
+  snappy: { duration: 190, dampingRatio: 0.86 },
+  /** Sheets, pages, panes. */
+  smooth: { duration: 280, dampingRatio: 1 },
+  /** Things arriving: messages, menus, a new key. */
+  arrive: { duration: 260, dampingRatio: 0.84 },
+  /** A dragged key settling into its place. */
+  settle: { duration: 260, dampingRatio: 0.82 },
 } satisfies Record<string, WithSpringConfig>;
+
+export const timings = {
+  /** Finger down on a key or a button. */
+  press: { duration: 70, easing: Easing.out(Easing.quad) },
+  /** Things leaving. */
+  leave: { duration: 160, easing: Easing.out(Easing.quad) },
+  /** A colour or a sign changing in place, and everything for people who asked for less motion. */
+  fade: { duration: 150, easing: Easing.out(Easing.quad) },
+} satisfies Record<string, WithTimingConfig>;
 
 /** Rubber-band resistance used when dragging past an edge (UIScrollView constant). */
 export function rubberBand(offset: number, dimension: number, coefficient = 0.55): number {
@@ -28,6 +34,4 @@ export function rubberBand(offset: number, dimension: number, coefficient = 0.55
   return sign * (1 - 1 / ((x * coefficient) / dimension + 1)) * dimension;
 }
 
-export const JIGGLE_DEG = 1.3;
-export const JIGGLE_MS = 130;
 export const LONG_PRESS_MS = 420;

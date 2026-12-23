@@ -8,12 +8,11 @@ import { View } from 'react-native';
 import type { CaughtChangeView } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
 import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
+import { Plate } from '../../ui/paper';
 import { Glyph } from '../../ui/Icon';
-import { Well } from '../../ui/Panel';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 import { showFailure } from './feedback';
 import { caughtDetail, initialCaughtSelection } from './caughtReview';
 import { plural } from './format';
@@ -120,16 +119,15 @@ function CaughtRow({ change, checked, onToggle }: { change: CaughtChangeView; ch
   return (
     <Press
       onPress={onToggle}
-      scaleTo={0.98}
       accessibilityRole="checkbox"
       accessibilityState={{ checked }}
       accessibilityLabel={`${change.text}, by ${author}, ${change.madeAfter}`}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingTop: 12 + VOXEL, paddingBottom: 12 }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 12 }}
     >
-      <Well color={cw.surfaceAlt} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-      <Glyph name={checked ? 'checkbox-on' : 'checkbox'} size={24} color={checked ? cw.focus : cw.textFaint} />
+      <Plate fill={checked ? cw.tint : cw.card} line={checked ? cw.lineStrong : cw.lineQuiet} />
+      <Glyph name={checked ? 'square-check' : 'square'} size={20} color={checked ? cw.text : cw.textFaint} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text weight="semibold" numberOfLines={1}>
+        <Text weight="medium" numberOfLines={1}>
           {change.text}
         </Text>
         <Text variant="caption" tone="dim">

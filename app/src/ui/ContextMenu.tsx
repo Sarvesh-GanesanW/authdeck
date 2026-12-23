@@ -1,25 +1,35 @@
 /**
- * iOS-style context menu: the pressed item lifts in place over a dimmed backdrop
- * and a voxel menu springs out next to it.
+ * The menu of a key: the pressed key stays where it is while the page steps back under a veil, and a
+ * small sheet with what can be done opens next to it. With a mouse it is a menu like any other program's:
+ * small, at the pointer, over the page as it is, and the arrow keys walk through it.
  */
-import { type ReactNode, useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type HostInstance, Modal, StyleSheet, View } from 'react-native';
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '../lib/haptics';
-import { springs } from '../theme/motion';
+import { IN_DECK } from '../platform/deviceNoun';
+import { springs, timings } from '../theme/motion';
+import { Backdrop } from './Backdrop';
 import { Press } from './controls';
 import { Glyph, type GlyphName } from './Icon';
+import { webProps } from './keyboard';
+import { Frame, LINE, MENU_FRAME, Plate, Rule } from './paper';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
-import { RaisedFace, VOXEL } from './voxel';
 
 export interface Rect {
   x: number;
   y: number;
   width: number;
   height: number;
+}
+
+/** Where the mouse was when it asked for a menu. */
+export interface Point {
+  x: number;
+  y: number;
 }
 
 export interface MenuItem {
@@ -29,35 +39,44 @@ export interface MenuItem {
   onSelect: () => void;
 }
 
-const MENU_W = 260;
-const ROW_H = 50;
+const FINGER = { width: 240, row: 48, side: 14, gap: 12, icon: 18, away: 14, rules: true };
+const MOUSE = { width: 208, row: 32, side: 10, gap: 10, icon: 16, away: 6, rules: false };
+/** Space above the first and below the last row. */
+const MENU_PAD = 4;
 
 export function ContextMenu({
   anchor,
+  at,
   preview,
   items,
+  label,
   onClose,
 }: {
   /** Where the item sits on screen (from measureInWindow). Null hides the menu. */
   anchor: Rect | null;
+  /** Opened with the mouse: the menu starts here. */
+  at?: Point | null;
   /** The item drawn again on top, same size as anchor. */
-  preview: ReactNode;
+  preview?: ReactNode;
   items: MenuItem[];
+  /** What the menu belongs to, for screen readers. */
+  label?: string;
   onClose: () => void;
 }) {
   const cw = useColorway();
   const screen = useScreen();
-  const [shown, setShown] = useState<Rect | null>(anchor);
+  const [shown, setShown] = useState<{ rect: Rect; at: Point | null } | null>(anchor ? { rect: anchor, at: at ?? null } : null);
   const p = useSharedValue(0);
+  const list = useRef<HostInstance>(null);
 
   useEffect(() => {
     if (anchor) {
-      setShown(anchor);
+      setShown({ rect: anchor, at: at ?? null });
       haptics.lift();
       p.value = 0;
-      p.value = withSpring(1, springs.bouncy);
+      p.value = withSpring(1, springs.arrive);
     } else if (shown) {
-      p.value = withSpring(0, { ...springs.snappy, overshootClamping: true }, (done) => {
+      p.value = withTiming(0, timings.leave, (done) => {
         if (done) scheduleOnRN(setShown, null);
       });
     }
@@ -65,18 +84,24 @@ export function ContextMenu({
   }, [anchor]);
 
   const backdrop = useAnimatedStyle(() => ({ opacity: p.value }));
-  const lift = useAnimatedStyle(() => ({ transform: [{ scale: interpolate(p.value, [0, 1], [1, 1.07]) }] }));
+
   const menu = useAnimatedStyle(() => ({
     opacity: Math.min(1, p.value * 1.5),
-    transform: [{ scale: interpolate(p.value, [0, 1], [0.6, 1]) }],
+    transform: [{ translateY: interpolate(p.value, [0, 1], [-6, 0]) }],
   }));
 
   if (!shown) return null;
 
-  const menuH = items.length * ROW_H + 16 + 2 * VOXEL;
-  const below = shown.y + shown.height + 14 + menuH < screen.height - 16;
-  const top = below ? shown.y + shown.height + 14 : Math.max(16, shown.y - 14 - menuH);
-  const left = Math.min(Math.max(12, shown.x + shown.width / 2 - MENU_W / 2), screen.width - MENU_W - 12);
+  const { rect } = shown;
+  const mouse = IN_DECK || shown.at !== null;
+  const m = mouse ? MOUSE : FINGER;
+  const menuH = items.length * (m.row + (m.rules ? LINE : 0)) + 2 * MENU_PAD + 2 * (MENU_FRAME + LINE);
+  const start = shown.at ?? { x: rect.x, y: rect.y + rect.height + m.away };
+  const over = shown.at ? shown.at.y : rect.y - m.away;
+  const below = start.y + menuH < screen.height - (mouse ? 8 : 16);
+  const top = Math.max(mouse ? 8 : 16, below ? start.y : over - menuH);
+  const wanted = mouse ? start.x : rect.x + rect.width / 2 - m.width / 2;
+  const left = Math.min(Math.max(12, wanted), screen.width - m.width - 12);
 
   const choose = (item: MenuItem) => {
     onClose();
@@ -84,44 +109,48 @@ export function ContextMenu({
     setTimeout(item.onSelect, 120);
   };
 
+  /** Up and Down walk through the rows, round and round; Home and End go to the first and last. */
+  const walk = (e: KeyboardEvent) => {
+    const rows = [...((list.current as unknown as HTMLElement | null)?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const now = rows.indexOf(document.activeElement as HTMLElement);
+    const to = { ArrowDown: now + 1, ArrowUp: now < 0 ? rows.length - 1 : now - 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (to === undefined || rows.length === 0) return;
+    e.preventDefault();
+    rows[(to + rows.length) % rows.length]?.focus();
+  };
+
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
-        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: cw.scrim }]} onPress={onClose} accessibilityLabel="Close menu" />
+        <Backdrop color={mouse ? 'transparent' : cw.veil} label="Close menu" onClose={onClose} />
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: shown.x, top: shown.y, width: shown.width, height: shown.height }, lift]}>
-        {preview}
-      </Animated.View>
+      {mouse ? null : (
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }, backdrop]}>
+          {preview}
+        </Animated.View>
+      )}
       <Animated.View
+        ref={list}
         accessibilityRole="menu"
-        style={[
-          {
-            position: 'absolute',
-            left,
-            top,
-            width: MENU_W,
-            paddingTop: 8,
-            paddingBottom: 8 + 2 * VOXEL,
-            transformOrigin: below ? 'top center' : 'bottom center',
-          },
-          menu,
-        ]}
+        accessibilityLabel={label}
+        {...webProps({ tabIndex: -1, onKeyDown: walk })}
+        style={[{ position: 'absolute', left, top, width: m.width, paddingVertical: MENU_PAD, outlineWidth: 0 }, menu]}
       >
-        <RaisedFace tone={cw.float} steps={2} depth={2 * VOXEL} shadow={cw.shadow} />
+        <Frame strip={MENU_FRAME} />
+        <Plate fill={cw.card} line={cw.pen} />
         {items.map((item, i) => (
           <View key={item.label}>
-            {i > 0 ? <View style={{ height: 2, backgroundColor: cw.line, marginHorizontal: 16 }} /> : null}
+            {i > 0 && m.rules ? <Rule inset={14} /> : null}
             <Press
               onPress={() => choose(item)}
-              accessibilityRole="button"
+              accessibilityRole="menuitem"
               accessibilityLabel={item.label}
-              scaleTo={0.98}
-              style={{ height: ROW_H - 2, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              style={{ height: m.row, marginHorizontal: mouse ? MENU_PAD : 0, paddingHorizontal: m.side, flexDirection: 'row', alignItems: 'center', gap: m.gap }}
             >
-              <Text style={{ flex: 1 }} weight="medium" color={item.destructive ? cw.dangerText : cw.text}>
+              <Glyph name={item.icon} size={m.icon} color={item.destructive ? cw.danger : cw.textDim} />
+              <Text style={{ flex: 1 }} variant="subhead" weight={mouse ? 'regular' : 'medium'} color={item.destructive ? cw.danger : cw.text}>
                 {item.label}
               </Text>
-              <Glyph name={item.icon} size={24} color={item.destructive ? cw.dangerText : cw.text} />
             </Press>
           </View>
         ))}

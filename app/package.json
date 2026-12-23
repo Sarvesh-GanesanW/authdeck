@@ -4,8 +4,8 @@
   "license": "FSL-1.1-MIT",
   "main": "index.ts",
   "dependencies": {
-    "@expo-google-fonts/ibm-plex-mono": "^0.4.2",
-    "@expo-google-fonts/pixelify-sans": "^0.4.2",
+    "@expo-google-fonts/geist": "^0.4.2",
+    "@expo-google-fonts/geist-mono": "^0.4.3",
     "@expo/metro-runtime": "~58.0.17",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
@@ -14,7 +14,6 @@
     "@scure/bip39": "2.4.0",
     "expo": "~58.0.25",
     "expo-audio": "~58.0.12",
-    "expo-blur": "~58.0.6",
     "expo-build-properties": "~58.0.12",
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
@@ -36,7 +35,6 @@
     "expo-splash-screen": "~58.0.14",
     "expo-status-bar": "~58.0.5",
     "expo-system-ui": "~58.0.7",
-    "lucide-react-native": "^1.73.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -51,7 +49,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/react": "~19.3.0",
-    "pixelarticons": "^2.4.2",
+    "lucide-react-native": "^1.73.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
@@ -60,7 +58,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "icons": "node scripts/icons.mjs",
+    "signs": "node scripts/gen-signs.mjs",
     "release:android": "bash scripts/release-android.sh",
     "release:ios": "bash scripts/release-ios.sh",
     "test": "tsx --test \"test/**/*.test.ts\""

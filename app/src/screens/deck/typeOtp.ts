@@ -13,6 +13,7 @@ import { useLive } from '../../state/live';
 import type { DeckKey } from '../../state/model';
 import type { SecretClipboard } from '../../platform/adapters';
 import { device } from '../../platform/device';
+import { TAP_START } from '../../platform/deviceNoun';
 import { COPIED_CODE_CLEAR_MS, COPIED_DETAIL, COPIED_TITLE } from '../computerDeck/deckWords';
 
 /** How a code reaches the field: typed by the computer, or copied for the person to paste. */
@@ -59,7 +60,7 @@ export async function typeOtpCode(key: DeckKey, vault: VaultApi, computerName: s
     try {
       await vault.unlock();
     } catch (e) {
-      fail(key.id, plainMessage(e, 'The vault stayed locked.'), 'Tap the key to try again.');
+      fail(key.id, plainMessage(e, 'The vault stayed locked.'), `${TAP_START} the key to try again.`);
       return;
     }
   }

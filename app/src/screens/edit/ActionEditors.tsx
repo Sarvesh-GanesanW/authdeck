@@ -355,12 +355,12 @@ function StepCard({
   return (
     <Well raised accessibilityLabel={`Step ${n} of ${count}`}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Text weight="semibold" style={{ flex: 1 }}>
+        <Text weight="medium" style={{ flex: 1 }}>
           Step {n}
         </Text>
         <IconButton icon="chevron-up" label={`Move step ${n} up`} disabled={index === 0} onPress={() => onMove(-1)} />
         <IconButton icon="chevron-down" label={`Move step ${n} down`} disabled={index === count - 1} onPress={() => onMove(1)} />
-        <IconButton icon="trash" label={`Delete step ${n}`} disabled={count <= 1} tint={cw.dangerText} onPress={onRemove} />
+        <IconButton icon="trash" label={`Delete step ${n}`} disabled={count <= 1} tint={cw.danger} onPress={onRemove} />
       </View>
       <Choice<StepKind>
         label={`What step ${n} does`}

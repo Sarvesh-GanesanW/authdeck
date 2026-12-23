@@ -159,7 +159,7 @@ function PeerFacts({ join }: { join: JoinState }) {
           <Text variant="caption" tone="faint" style={{ width: FACT_LABEL_WIDTH }}>
             {label}
           </Text>
-          <Text variant="caption" weight="semibold" style={{ flex: 1 }}>
+          <Text variant="caption" weight="medium" style={{ flex: 1 }}>
             {value}
           </Text>
         </View>
@@ -196,7 +196,7 @@ function stuckView(join: JoinState, stuck: NonNullable<JoinState['stuck']>, ctx:
     footer: (
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <GhostButton grow label="Cancel this join" onPress={ctx.close} />
-        <PrimaryButton grow label="Start again" icon="refresh" onPress={ctx.tryAgain} />
+        <PrimaryButton grow label="Start again" icon="refresh-cw" onPress={ctx.tryAgain} />
       </View>
     ),
     body: (
@@ -220,7 +220,7 @@ function failedView(join: JoinState, ctx: JoinContext): FlowView {
     footer: (
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <GhostButton grow label="Close" onPress={ctx.close} />
-        <PrimaryButton grow label="Try again" icon="refresh" onPress={ctx.tryAgain} />
+        <PrimaryButton grow label="Try again" icon="refresh-cw" onPress={ctx.tryAgain} />
       </View>
     ),
     body: (

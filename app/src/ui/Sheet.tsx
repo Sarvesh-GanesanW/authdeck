@@ -1,6 +1,7 @@
 /**
- * Adaptive sheet. Phones: a voxel slab rising from the bottom that pushes the app back like
- * an iOS page sheet and swipes down to dismiss. Tablets and desktops: a centred panel.
+ * Adaptive sheet. Phones: a sheet of paper rising from the bottom, with a line of ink on top, that
+ * swipes down to dismiss. Tablets and computers: a centred panel inside a double frame. In the window of
+ * the computer deck it is always that panel, however narrow the window, and it stays where it is.
  */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
@@ -10,7 +11,6 @@ import {
   type LayoutChangeEvent,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
@@ -19,16 +19,19 @@ import {
 } from 'react-native';
 import { create } from 'zustand';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { rubberBand, springs } from '../theme/motion';
-import { IconButton } from './controls';
+import { IN_DECK } from '../platform/deviceNoun';
+import { rubberBand, springs, timings } from '../theme/motion';
+import { Backdrop } from './Backdrop';
+import { IconButton, TOUCH } from './controls';
+import { useKeyboardLayer, webProps } from './keyboard';
 import { KeyboardScrollMemory } from './keyboardScroll';
-import { PANEL_FRONT, PanelFace } from './Panel';
+import { PanelFace } from './Panel';
 import { Text } from './Text';
-import { useColorway, useDepth, useScreen } from './theme';
+import { useColorway, useScreen } from './theme';
 
 interface SheetProps {
   visible: boolean;
@@ -78,11 +81,13 @@ export function useRevealInSheet(): (target: Measurable | null) => void {
  */
 export const useInWindowSheets = create<{ open: number }>(() => ({ open: 0 }));
 
+/** The sheet itself takes the focus when it opens, so Enter presses nothing until Tab has chosen something. */
+const TAKES_FOCUS = webProps({ tabIndex: -1 });
+/** The same, and a dialog by name: in the app's own window there is no Modal around it that says so. */
+const OWN_DIALOG = webProps({ tabIndex: -1, role: 'dialog', 'aria-modal': true });
+
 /** Below this window height (a phone on its side) sheets and the pickers in them keep their chrome tight. */
 export const SHORT_WINDOW = 480;
-
-/** Open phone sheets; the app stays pushed back until the last one closes. */
-let openBottomSheets = 0;
 
 export function Sheet({ visible, onClose, title, subtitle, children, footer, maxWidth = 680, tall, noScroll, inWindow: inWindowProp = false }: SheetProps) {
   // A sheet opened while a secure sheet is open (its "are you sure?" question, say) belongs to that
@@ -97,31 +102,17 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const cw = useColorway();
   const screen = useScreen();
   const insets = useSafeAreaInsets();
-  const depth = useDepth();
   const [mounted, setMounted] = useState(visible);
   const progress = useSharedValue(0);
   const drag = useSharedValue(0);
-  const bottomSheet = screen.compact;
-
-  // Whether this sheet is counted in openBottomSheets. A sheet can unmount while open
-  // (its screen swapped for another), so the count is released on unmount too;
-  // otherwise the app would stay pushed back.
-  const pushedBack = useRef(false);
-  const releasePushBack = useCallback(() => {
-    if (!pushedBack.current) return;
-    pushedBack.current = false;
-    openBottomSheets = Math.max(0, openBottomSheets - 1);
-    depth.value = withSpring(openBottomSheets > 0 ? 1 : 0, springs.smooth);
-  }, [depth]);
-  useEffect(() => releasePushBack, [releasePushBack]);
+  const bottomSheet = screen.compact && !IN_DECK;
 
   useEffect(() => {
     if (visible) {
       setMounted(true);
       drag.value = 0;
     } else if (mounted) {
-      releasePushBack();
-      progress.value = withSpring(0, { ...springs.smooth, overshootClamping: true }, (done) => {
+      progress.value = withTiming(0, timings.leave, (done) => {
         if (done) scheduleOnRN(setMounted, false);
       });
     }
@@ -133,11 +124,6 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   useEffect(() => {
     if (!visible || !mounted) return;
     progress.value = withSpring(1, springs.smooth);
-    if (bottomSheet && !pushedBack.current) {
-      pushedBack.current = true;
-      openBottomSheets++;
-      depth.value = withSpring(1, springs.smooth);
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, mounted]);
 
@@ -160,16 +146,15 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
     setTimeout(() => {
       if (!visibleNow.current) return;
       drag.value = withSpring(0, springs.smooth);
-      if (bottomSheet) depth.value = withSpring(1, springs.smooth);
     }, 50);
-  }, [onClose, drag, depth, bottomSheet]);
+  }, [onClose, drag]);
   const pan = usePanGesture({
+    enabled: !IN_DECK,
     activeOffsetY: [-8, 8],
     onUpdate: (e) => {
       'worklet';
       const dy = e.translationY;
       drag.value = dy > 0 ? dy : rubberBand(dy, 300, 0.4);
-      if (bottomSheet) depth.value = 1 - Math.min(1, Math.max(0, dy) / (sheetH * 0.8));
     },
     onDeactivate: (e) => {
       'worklet';
@@ -177,8 +162,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
         scheduleOnRN(closeFromSwipe);
       } else {
         drag.value = withSpring(0, { ...springs.smooth, velocity: e.velocityY });
-        if (bottomSheet) depth.value = withSpring(1, springs.smooth);
-      }
+        }
     },
   });
 
@@ -190,13 +174,13 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
     return {
       opacity: Math.min(1, progress.value * 1.6),
       transform: [
-        { translateY: interpolate(progress.value, [0, 1], [36, 0]) + drag.value },
-        { scale: interpolate(progress.value, [0, 1], [0.94, 1]) },
+        { translateY: interpolate(progress.value, [0, 1], [14, 0]) + drag.value },
       ],
     };
   });
 
   const coveredBySecureSheet = secureOpen && !inWindow;
+  const keyboardLayer = useKeyboardLayer(inWindow && mounted && visible, onClose);
 
   // In the app window there is no Modal to take the back button: the sheet takes it while open.
   useEffect(() => {
@@ -235,26 +219,29 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const short = screen.height < SHORT_WINDOW;
   const topGap = short ? 8 : 24;
   // Bottom sheets span the window, so in landscape they keep clear of a notch or camera cutout.
-  const sidePad = bottomSheet ? 20 : 28;
+  const sidePad = bottomSheet ? 18 : IN_DECK ? (screen.compact ? 16 : 22) : 26;
+  // Between a panel and the edge of the window, its frame included.
+  const around = IN_DECK && screen.compact ? 14 : 24;
   const sides = bottomSheet ? { paddingLeft: sidePad + insets.left, paddingRight: sidePad + insets.right } : { paddingHorizontal: sidePad };
 
   if (!mounted || coveredBySecureSheet) return null;
 
   const header = (
     <GestureDetector gesture={pan}>
-      <View style={[{ paddingTop: bottomSheet ? (short ? 6 : 10) : 22, paddingBottom: 12 }, sides]}>
+      <View style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
         {bottomSheet ? (
-          <View style={{ alignSelf: 'center', width: 36, height: 4, backgroundColor: cw.textFaint, opacity: 0.7, marginBottom: short ? 8 : 14 }} />
+          <View style={{ alignSelf: 'center', width: 32, height: 3, borderRadius: 1.5, backgroundColor: cw.lineQuiet, marginBottom: short ? 6 : 12 }} />
         ) : null}
         {title ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            <View style={{ flex: 1, gap: 3 }}>
+          // The close sign has no plate, so its own margin reaches into the sheet's.
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginRight: -10 }}>
+            <View style={{ flex: 1, gap: IN_DECK ? 2 : 4, minHeight: TOUCH, justifyContent: 'center' }}>
               <Text variant="title" accessibilityRole="header">
                 {title}
               </Text>
               {subtitle ? <Text tone="dim">{subtitle}</Text> : null}
             </View>
-            <IconButton icon="close" label="Close" onPress={onClose} />
+            <IconButton icon="x" label="Close" onPress={onClose} />
           </View>
         ) : null}
       </View>
@@ -266,7 +253,7 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const layer = (
     <GestureHandlerRootView style={inWindow ? [StyleSheet.absoluteFill, styles.inWindow] : { flex: 1 }} onLayout={keyboard.onLayout}>
       <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
-        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: cw.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+        <Backdrop color={cw.veil} label="Close" onClose={onClose} />
       </Animated.View>
       <KeyboardAvoidingView
         // In the app window the sheet makes room for the keyboard itself (useKeyboardOverlap).
@@ -274,13 +261,15 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           StyleSheet.absoluteFill,
-          bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: 24 },
-          inWindow && keyboard.overlap > 0 ? { paddingBottom: keyboard.overlap + (bottomSheet ? 0 : 24) } : null,
+          bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: around },
+          inWindow && keyboard.overlap > 0 ? { paddingBottom: keyboard.overlap + (bottomSheet ? 0 : around) } : null,
         ]}
         pointerEvents="box-none"
       >
         <Animated.View
+          ref={keyboardLayer}
           accessibilityViewIsModal
+          {...(inWindow ? OWN_DIALOG : TAKES_FOCUS)}
           renderToHardwareTextureAndroid={moving}
           shouldRasterizeIOS={moving}
           style={[
@@ -293,10 +282,11 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
               : {
                   width: '100%',
                   maxWidth,
-                  maxHeight: Math.min(screen.height * 0.88, room - 48),
-                  height: tall ? Math.min(screen.height * 0.84, room - 48) : undefined,
-                  paddingBottom: 24 + PANEL_FRONT,
+                  maxHeight: Math.min(screen.height * 0.88, room - 2 * around),
+                  height: tall ? Math.min(screen.height * 0.84, room - 2 * around, IN_DECK ? 860 : Infinity) : undefined,
+                  paddingBottom: IN_DECK ? sidePad - 4 : 24,
                 },
+            styles.quietFocus,
             card,
           ]}
         >
@@ -312,9 +302,10 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
               }}
               scrollEventThrottle={32}
               style={{ flexGrow: tall ? 1 : 0, flexShrink: 1 }}
-              contentContainerStyle={[bodyPad, { paddingBottom: 8, gap: 22 }]}
+              contentContainerStyle={[bodyPad, { paddingTop: 2, paddingBottom: 8, gap: IN_DECK ? 18 : 22 }]}
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
+              // A mouse needs to see that there is more, and something to drag.
+              showsVerticalScrollIndicator={IN_DECK}
             >
               <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
             </ScrollView>
@@ -375,4 +366,6 @@ function scrollIntoSight(scroll: ScrollViewInstance | null, input: Measurable | 
 const styles = StyleSheet.create({
   // Above the app's other root views; toasts and notices are drawn after AuthHost and stay on top.
   inWindow: { zIndex: 1000, elevation: 1000 },
+  // It is the place to start from, not something to press: no ring.
+  quietFocus: { outlineWidth: 0 },
 });

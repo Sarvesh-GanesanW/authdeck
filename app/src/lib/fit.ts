@@ -12,20 +12,28 @@ export interface GridFit {
   height: number;
 }
 
-export function fitGrid(count: number, boxW: number, boxH: number, gap: number, aspect = 1.06): GridFit {
+/** How far the grid's shape may be from the box's, as a share of the key size, before another column count wins. */
+const SHAPE_WEIGHT = 0.1;
+
+/**
+ * `largest`: keys never grow past this. In a wide window many column counts give keys of that size, and
+ * the one whose grid is shaped most like the box wins, so the keys lie in a block and not in a strip.
+ */
+export function fitGrid(count: number, boxW: number, boxH: number, gap: number, aspect = 1.06, largest?: { width: number; height: number }): GridFit {
   const n = Math.max(1, count);
   let best: GridFit | null = null;
   let bestScore = -1;
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
-    const w = (boxW - gap * (cols - 1)) / cols;
-    const h = (boxH - gap * (rows - 1)) / rows;
+    const w = Math.min((boxW - gap * (cols - 1)) / cols, largest?.width ?? Infinity);
+    const h = Math.min((boxH - gap * (rows - 1)) / rows, largest?.height ?? Infinity);
     if (w <= 0 || h <= 0) continue;
     // Size of a key with the ideal aspect that fits in the cell.
     const size = Math.min(w, h / aspect);
     // Prefer fuller last rows when sizes tie closely.
     const fill = n / (cols * rows);
-    const score = size * (0.97 + 0.03 * fill);
+    const shape = largest ? Math.abs(Math.log((w * cols * boxH) / (h * rows * boxW))) : 0;
+    const score = size * (0.97 + 0.03 * fill) * (1 - SHAPE_WEIGHT * Math.min(1, shape));
     if (score > bestScore) {
       bestScore = score;
       // Let cells stretch a little beyond the ideal shape, but not into slabs.

@@ -8,8 +8,12 @@ export interface RowView {
   name: string;
   /** "To MacBook" / "From MacBook". */
   direction: string;
+  /** "42 MB", where the status doesn't say it. */
+  size: string | null;
   /** 0 to 1. */
   progress: number;
+  /** What the line under the name shows: still on its way, there, or stopped for good. */
+  way: 'under-way' | 'done' | 'stopped';
   /** "1.1 GB of 1.8 GB", "Paused", "Saved as report (1).pdf"… */
   status: string;
   /** "12 MB/s", while running. */
@@ -41,6 +45,8 @@ export function rowView(row: TransferRow, computerName: string, platform: string
   const base = {
     name: row.name,
     direction: directionWords(row.direction, computerName),
+    size: null,
+    way: 'under-way' as const,
     progress: row.size > 0 ? Math.min(1, row.bytesDone / row.size) : row.state === 'done' ? 1 : 0,
     speed: null,
     timeLeft: null,
@@ -48,7 +54,7 @@ export function rowView(row: TransferRow, computerName: string, platform: string
     note: null,
   };
   // Resume or Try again waits for one of the download slots.
-  if (row.queued) return { ...base, status: 'Waiting to start', actions: ['cancel'] };
+  if (row.queued) return { ...base, size: sizeWords(row.size), status: 'Waiting to start', actions: ['cancel'] };
   switch (row.state) {
     case 'running':
       return {
@@ -63,15 +69,15 @@ export function rowView(row: TransferRow, computerName: string, platform: string
       return { ...base, status: `${pause.label} at ${amountWords(row)}`, note: pause.note, actions: ['cancel', 'resume'] };
     }
     case 'waiting-token':
-      return { ...base, status: `Waiting for ${computerName}`, actions: ['cancel'] };
+      return { ...base, size: sizeWords(row.size), status: `Waiting for ${computerName}`, actions: ['cancel'] };
     case 'failed':
-      return { ...base, status: `Stopped at ${amountWords(row)}`, problem: row.failure?.message ?? 'It stopped.', actions: row.failure?.canRetry === false ? ['remove'] : ['remove', 'retry'] };
+      return { ...base, way: 'stopped', status: `Stopped at ${amountWords(row)}`, problem: row.failure?.message ?? 'It stopped.', actions: row.failure?.canRetry === false ? ['remove'] : ['remove', 'retry'] };
     case 'cancelled':
-      return { ...base, status: 'Cancelled', actions: ['remove'] };
+      return { ...base, size: sizeWords(row.size), way: 'stopped', status: 'Cancelled', actions: ['remove'] };
     case 'done':
       return row.direction === 'download'
-        ? { ...base, status: `Saved as ${row.savedName ?? row.name}`, actions: row.savedUri ? ['remove', 'open'] : ['remove'] }
-        : { ...base, status: `Sent, ${sizeWords(row.size)}`, actions: ['remove'] };
+        ? { ...base, size: sizeWords(row.size), way: 'done', status: `Saved as ${row.savedName ?? row.name}`, actions: row.savedUri ? ['remove', 'open'] : ['remove'] }
+        : { ...base, way: 'done', status: `Sent, ${sizeWords(row.size)}`, actions: ['remove'] };
   }
 }
 

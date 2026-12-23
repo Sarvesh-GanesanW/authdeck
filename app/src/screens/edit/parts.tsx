@@ -7,15 +7,13 @@ import type { Platform } from '../../protocol';
 import { useLive } from '../../state/live';
 import { useStore } from '../../state/store';
 import { Glyph, type GlyphName } from '../../ui/Icon';
-import { Well as SunkenWell } from '../../ui/Panel';
+import { FieldFace } from '../../ui/controls';
+import { Plate, Rule } from '../../ui/paper';
 import { Text } from '../../ui/Text';
-import { useColorway, useScreen } from '../../ui/theme';
-import { RaisedFace, SunkenFace, VOXEL } from '../../ui/voxel';
+import { useColorway } from '../../ui/theme';
 import { appNameFromId } from './actionModel';
 
-const WELL_PAD = 16;
-/** Front face of a raised card inside a well. */
-const CARD_DEPTH = VOXEL;
+const WELL_PAD = 14;
 
 /** Facts about the computer and page every action editor needs. */
 export interface EditorEnv {
@@ -70,7 +68,7 @@ export function Section({ label, children, gap = 12 }: { label?: string; childre
   );
 }
 
-/** A sunken block that groups related controls; `raised` makes a block that stands on it instead. */
+/** A quiet area that groups related controls; `raised` makes a sheet that lies on it instead. */
 export function Well({
   children,
   gap = 16,
@@ -79,42 +77,29 @@ export function Well({
 }: {
   children: ReactNode;
   gap?: number;
-  /** For a block inside another Well: a raised card, so it stands apart. */
+  /** For a group inside another Well: a sheet of its own, so it stands apart. */
   raised?: boolean;
   accessibilityLabel?: string;
 }) {
   const cw = useColorway();
-  if (raised) {
-    return (
-      <View accessibilityLabel={accessibilityLabel} style={{ padding: WELL_PAD, paddingBottom: WELL_PAD + CARD_DEPTH, gap }}>
-        <RaisedFace tone={cw.float} steps={2} depth={CARD_DEPTH} shadow={cw.shadow} />
-        {children}
-      </View>
-    );
-  }
   return (
-    <View accessibilityLabel={accessibilityLabel}>
-      <SunkenWell style={{ padding: WELL_PAD, paddingTop: WELL_PAD + VOXEL, gap }}>{children}</SunkenWell>
+    <View accessibilityLabel={accessibilityLabel} style={{ padding: WELL_PAD, gap }}>
+      <Plate fill={raised ? cw.card : cw.soft} line={raised ? cw.lineQuiet : cw.line} />
+      {children}
     </View>
   );
 }
 
-/** A sunken groove between sections. */
+/** A thin line between sections. */
 export function Divider() {
-  const cw = useColorway();
-  return <View style={{ height: VOXEL / 2, backgroundColor: cw.lip }} />;
+  return <Rule />;
 }
 
-/**
- * The sunken frame of a text input with extras beside it (search icon, clear button).
- * Lays its children out in a row; the top padding keeps them clear of the lip.
- */
-export function InputFrame({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const cw = useColorway();
-  const { compact } = useScreen();
+/** The frame of a text input with extras beside it (a search sign, a button to clear it), in a row. */
+export function InputFrame({ children, focused, style }: { children: ReactNode; focused?: boolean; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', minHeight: compact ? 48 : 52, paddingTop: VOXEL }, style]}>
-      <SunkenFace color={cw.field} lip={cw.lip} />
+    <View style={[{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }, style]}>
+      <FieldFace focused={focused} />
       {children}
     </View>
   );
@@ -122,9 +107,9 @@ export function InputFrame({ children, style }: { children: ReactNode; style?: S
 
 type NoticeTone = 'info' | 'warn' | 'ok' | 'fail';
 
-const NOTICE_GLYPH: Record<NoticeTone, GlyphName> = { info: 'circle-info', warn: 'square-alert', ok: 'checkbox-on', fail: 'cancel' };
+const NOTICE_GLYPH: Record<NoticeTone, GlyphName> = { info: 'info', warn: 'triangle-exclamation-point', ok: 'check', fail: 'circle-x' };
 
-/** One inline message: what is going on and what to do about it. */
+/** One inline message: what is going on and what to do about it. The whole of it is tinted. */
 export function Notice({
   tone = 'info',
   title,
@@ -137,22 +122,24 @@ export function Notice({
   children?: ReactNode;
 }) {
   const cw = useColorway();
-  const color = { info: cw.textDim, warn: cw.run, ok: cw.ok, fail: cw.dangerText }[tone];
+  const color = { info: cw.textDim, warn: cw.warn, ok: cw.ok, fail: cw.danger }[tone];
+  const fill = { info: cw.sel, warn: cw.warnTint, ok: cw.okTint, fail: cw.dangerTint }[tone];
   return (
     <Animated.View
       entering={FadeIn.duration(180)}
       accessibilityLiveRegion="polite"
       accessible
       accessibilityLabel={[title, detail].filter(Boolean).join('. ')}
-      style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}
+      style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 11, paddingHorizontal: 12 }}
     >
-      <Glyph name={NOTICE_GLYPH[tone]} size={24} color={color} />
-      <View style={{ flex: 1, gap: 4 }}>
-        <Text variant="label" weight="medium" color={tone === 'info' ? cw.text : color}>
+      <Plate fill={fill} />
+      <Glyph name={NOTICE_GLYPH[tone]} size={18} color={color} />
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text variant="label" weight="medium">
           {title}
         </Text>
         {detail ? (
-          <Text variant="label" tone="dim">
+          <Text variant="label">
             {detail}
           </Text>
         ) : null}
@@ -166,8 +153,8 @@ export function Notice({
 export function SettingRow({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text>{title}</Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text variant="subhead">{title}</Text>
         {typeof detail === 'string' ? (
           <Text variant="label" tone="dim">
             {detail}

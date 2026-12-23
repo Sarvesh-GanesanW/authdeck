@@ -1,5 +1,5 @@
 /**
- * A header button that shows while files are moving: an arrow for the direction and a thin bar for
+ * A header button that shows while files are moving: an arrow for the direction and a thin line for
  * how far they are together. It opens the transfer list.
  */
 import { View } from 'react-native';
@@ -9,9 +9,8 @@ import { haptics } from '../../lib/haptics';
 import { useTransfers } from '../../transfer/app';
 import { Glyph } from '../../ui/Icon';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
-import { HeaderButton } from '../deck/HeaderButton';
-import { useTransferUi } from './parts';
+import { HeaderButton, headerMetrics } from '../deck/HeaderButton';
+import { ProgressLine, useTransferUi } from './parts';
 import { activeRows, overallProgress } from './view';
 
 export function TransferIndicator({ compact }: { compact: boolean }) {
@@ -35,10 +34,10 @@ export function TransferIndicator({ compact }: { compact: boolean }) {
         useTransferUi.getState().openList();
       }}
     >
-      <View style={{ alignItems: 'center', gap: 2 }}>
-        <Glyph name={glyph} size={24} color={cw.text} />
-        <View style={{ width: 24, height: VOXEL / 2, backgroundColor: cw.line }}>
-          <View style={{ width: `${percent}%`, height: VOXEL / 2, backgroundColor: cw.caps.a.top }} />
+      <View style={{ alignItems: 'center', gap: 4 }}>
+        <Glyph name={glyph} size={headerMetrics(compact).icon - 2} color={cw.text} />
+        <View style={{ width: 22 }}>
+          <ProgressLine percent={percent} way="under-way" />
         </View>
       </View>
     </HeaderButton>

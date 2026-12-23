@@ -154,7 +154,7 @@ describe('join requests', () => {
   it('asks the owner to compare a teammate\'s name and six words', () => {
     const model = joinSheet(aJoin(), 'MacBook Pro', '.authdeck/acme-api.env');
     assert.equal(model.title, 'Chen Wei asks to join');
-    assert.equal(model.subtitle, 'acme-api · from commit 9b07d13');
+    assert.equal(model.subtitle, 'acme-api, from commit 9b07d13');
     assert.equal(model.compare, 'Ask Chen Wei to read the six words on their phone and pick each one as you hear it. Approve only if the name and all six words match.');
     assert.equal(model.effect, "Approving signs a new member list and wraps the key for Chen Wei's phone. Commit .authdeck/acme-api.env on MacBook Pro to send it.");
     assert.deepEqual([model.declineLabel, model.approveLabel], ['Decline', 'Approve']);

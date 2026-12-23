@@ -5,18 +5,13 @@ import { View } from 'react-native';
 import { formatHotkey, keyLabel, modifierGlyph, modifierName } from '../../lib/describe';
 import { haptics } from '../../lib/haptics';
 import { type HotkeyAction, type Modifier, NAMED_KEYS, type Platform, PRINTABLE_PUNCTUATION } from '../../protocol';
-import { PressBlock, Switch } from '../../ui/controls';
+import { PressPlate, Switch } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 import { AppChoice } from './AppPicker';
 import { Section, SettingRow, useEnv } from './parts';
-
-/** Front face of a mini key; the top travels this far when pressed. */
-const MINI_DEPTH = 2 * VOXEL;
-const MINI_STEPS = 2;
 
 /**
  * Modifiers shown per platform. On macOS meta is the same key as mod (⌘);
@@ -79,29 +74,28 @@ function MiniCap({
   role?: 'switch' | 'button' | 'radio';
 }) {
   const cw = useColorway();
-  const tone = on ? cw.caps.a : cw.caps.mod;
+  // Chosen is tint with an evergreen line: the filled colour stays with the view's one main button.
+  const tone = on ? { fill: cw.tint, line: cw.primary.fill, ink: cw.text } : cw.caps.alpha;
   const checked = role === 'switch' ? { checked: on } : role === 'radio' ? { selected: on } : undefined;
   return (
-    <PressBlock
+    <PressPlate
       tone={tone}
-      steps={MINI_STEPS}
-      depth={MINI_DEPTH}
       onPress={onPress}
       accessibilityRole={role}
       accessibilityState={checked}
       accessibilityLabel={accessibilityLabel}
       style={{ width, height }}
-      contentStyle={{ alignItems: 'center', justifyContent: 'center', gap: 1, paddingHorizontal: 4, paddingBottom: VOXEL }}
+      contentStyle={{ alignItems: 'center', justifyContent: 'center', gap: 0, paddingHorizontal: 4 }}
     >
-      <Text variant="mono" weight="semibold" color={tone.legend} numberOfLines={1} style={{ fontSize: bottom ? 20 : 18 }}>
+      <Text variant="mono" color={tone.ink} numberOfLines={1} style={{ fontSize: bottom ? 18 : top.length > 5 ? 13 : 16, lineHeight: bottom ? 24 : 22 }}>
         {top}
       </Text>
       {bottom ? (
-        <Text variant="mono" color={tone.legend} numberOfLines={1} style={{ fontSize: 11 }}>
+        <Text variant="mono" color={tone.ink} numberOfLines={1} style={{ fontSize: 11, lineHeight: 15 }}>
           {bottom}
         </Text>
       ) : null}
-    </PressBlock>
+    </PressPlate>
   );
 }
 
@@ -111,8 +105,8 @@ export function HotkeyEditor({ action, onChange }: { action: HotkeyAction; onCha
   const { compact } = useScreen();
   const [picking, setPicking] = useState(false);
   const [wantsFocusApp, setWantsFocusApp] = useState(false);
-  const capW = compact ? 62 : 70;
-  const capH = compact ? 68 : 76;
+  const capW = compact ? 58 : 64;
+  const capH = compact ? 56 : 60;
 
   const isOn = (m: Modifier) => sameKeys(m, platform).some((x) => action.modifiers.includes(x));
   const toggle = (m: Modifier) => {
@@ -126,7 +120,7 @@ export function HotkeyEditor({ action, onChange }: { action: HotkeyAction; onCha
 
   return (
     <View style={{ gap: 18 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
         {SHOWN_MODIFIERS[platform].map((m) => (
           <MiniCap
             key={m}
@@ -139,7 +133,7 @@ export function HotkeyEditor({ action, onChange }: { action: HotkeyAction; onCha
             accessibilityLabel={modifierName(m, platform)}
           />
         ))}
-        <Glyph name="plus" size={24} color={cw.textFaint} />
+        <Glyph name="plus" size={16} color={cw.textFaint} />
         <MiniCap
           top={action.key ? keyLabel(action.key, platform) : 'Key'}
           bottom={action.key ? undefined : 'Choose'}
@@ -154,7 +148,7 @@ export function HotkeyEditor({ action, onChange }: { action: HotkeyAction; onCha
       <Text tone="dim" accessibilityLiveRegion="polite">
         {shortcut ? (
           <>
-            Presses <Text variant="mono" weight="semibold">{shortcut}</Text> on {platformLabel(platform)}
+            Presses <Text variant="mono" weight="medium">{shortcut}</Text> on {platformLabel(platform)}
           </>
         ) : (
           'Choose the key to press. Modifiers are optional.'
@@ -209,17 +203,17 @@ function KeyPickerSheet({
   onPick: (key: string) => void;
 }) {
   const { compact } = useScreen();
-  const size = compact ? 50 : 58;
+  const size = compact ? 46 : 52;
   const group = (title: string, keys: readonly string[], wide = false) => (
     <Section label={title} gap={10}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }} accessibilityRole="radiogroup" accessibilityLabel={title}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }} accessibilityRole="radiogroup" accessibilityLabel={title}>
         {keys.map((k) => (
           <MiniCap
             key={k}
             top={keyLabel(k, platform)}
             on={k === selected}
-            width={wide ? size + 30 : size}
-            height={size + 4}
+            width={wide ? size + 34 : size}
+            height={size}
             role="radio"
             accessibilityLabel={spokenKey(k)}
             onPress={() => {

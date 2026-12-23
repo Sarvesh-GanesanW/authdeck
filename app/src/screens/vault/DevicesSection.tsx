@@ -133,10 +133,10 @@ export function BackupSection({ recovery, storage }: Pick<VaultSnapshot, 'recove
     <>
       <SectionHeading title="Backup" style={{ marginTop: 14 }} />
       <ItemRow
-        icon={saved && !finishing ? 'check' : 'square-alert'}
-        iconColor={saved && !finishing ? cw.ok : cw.run}
+        icon={saved && !finishing ? 'check' : 'triangle-exclamation-point'}
+        iconColor={saved && !finishing ? cw.ok : cw.warn}
         title={finishing ? 'Finishing your new phrase…' : saved ? 'Recovery phrase saved' : neverSet ? 'Set up your recovery phrase' : 'Not saved yet'}
-        titleColor={saved && !finishing ? undefined : cw.run}
+        titleColor={saved && !finishing ? undefined : cw.warn}
         detail={
           finishing
             ? `Your new vault and phrase are on ${THIS_DEVICE}. AuthDeck finishes saving the vault to the computer when the computer is connected and the vault is open.`
@@ -150,7 +150,7 @@ export function BackupSection({ recovery, storage }: Pick<VaultSnapshot, 'recove
       <ItemRow icon="folder" title="Vault folder" detail={folder} />
       <View style={{ alignItems: 'flex-start' }}>
         {finishing ? null : (
-          <GhostButton small icon={neverSet ? 'key' : 'reload'} label={neverSet ? 'Set up recovery phrase' : 'Make a new phrase'} onPress={() => open('recovery-setup')} />
+          <GhostButton small icon={neverSet ? 'key' : 'rotate-cw'} label={neverSet ? 'Set up recovery phrase' : 'Make a new phrase'} onPress={() => open('recovery-setup')} />
         )}
       </View>
     </>

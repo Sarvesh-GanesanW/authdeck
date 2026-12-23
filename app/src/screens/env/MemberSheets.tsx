@@ -10,8 +10,7 @@ import { Choice, GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
-import { fonts } from '../../theme/type';
+import { Plate } from '../../ui/paper';
 import { showFailure } from '../vault/feedback';
 import { EnvRow, FactTable } from './parts';
 import { envSheets, useEnvSheets } from './sheetState';
@@ -96,8 +95,9 @@ function Steps({ steps }: { steps: string[] }) {
     <View style={{ gap: 14 }} accessibilityRole="list">
       {steps.map((step, i) => (
         <View key={step} style={{ flexDirection: 'row', gap: 12 }} accessible accessibilityLabel={`Step ${i + 1}: ${step}`}>
-          <View style={{ width: 28, height: 28 + VOXEL, alignItems: 'center', justifyContent: 'center', paddingBottom: VOXEL, backgroundColor: cw.surfaceAlt }}>
-            <Text variant="label" weight="semibold">
+          <View style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+            <Plate fill={cw.card} line={cw.lineStrong} />
+            <Text variant="label" weight="medium">
               {String(i + 1)}
             </Text>
           </View>
@@ -132,11 +132,11 @@ export function RotateSheet() {
         <>
           <View style={{ gap: 12 }}>
             {shown.rotate.map((name) => (
-              <EnvRow key={name} icon="reload" title={name} mono lines={[]} />
+              <EnvRow key={name} icon="rotate-cw" title={name} mono lines={[]} />
             ))}
           </View>
           {shown.after ? (
-            <Text variant="caption" tone="dim" style={{ fontFamily: fonts.plex.regular }}>
+            <Text variant="caption" tone="dim">
               {shown.after}
             </Text>
           ) : null}

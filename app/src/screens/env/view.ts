@@ -118,17 +118,17 @@ export type LineTone = 'ok' | 'warning' | 'danger' | 'dim';
 export interface SetRowView {
   title: string;
   tag: string;
-  /** "12 variables · 4 members". */
+  /** "12 variables, 4 members". */
   detail: string;
   /** The line under it, coloured by `tone`. */
   status: string;
   tone: LineTone;
 }
 
-/** "12 variables · 4 members", "4 variables · only you". */
+/** "12 variables, 4 members", "4 variables, only you". */
 export function setCounts(set: Pick<EnvSetView, 'variableCount' | 'memberCount' | 'role'>): string {
   const members = set.memberCount === 1 && set.role === 'owner' ? 'only you' : plural(set.memberCount, 'member');
-  return `${plural(set.variableCount, 'variable')} · ${members}`;
+  return `${plural(set.variableCount, 'variable')}, ${members}`;
 }
 
 /**
@@ -146,7 +146,7 @@ export function setRow(set: EnvSetView, now: number): SetRowView {
   if (!set.computerOnline) return { ...base, status: `${set.computerName} is offline`, tone: 'warning' };
   if (set.role === 'member' && set.ownerLabel) return { ...base, status: `${personName(set.ownerLabel)} owns it`, tone: 'dim' };
   if (set.lastReleasedAt !== null) return { ...base, status: `Last released ${when(set.lastReleasedAt, now)}`, tone: 'dim' };
-  return { ...base, status: `Not released yet · on ${set.computerName}`, tone: 'dim' };
+  return { ...base, status: `Not released yet, on ${set.computerName}`, tone: 'dim' };
 }
 
 /** The heading over a refused set's sentence: this device checked the file and wouldn't take it. */
@@ -200,24 +200,24 @@ export function setAbilities(role: EnvSetView['role']): SetAbilities {
   };
 }
 
-/** The sheet's subtitle: "acme/api · .authdeck/acme-api.env", "tidepool/web · read-only on this phone". */
+/** The sheet's subtitle: "acme/api, .authdeck/acme-api.env", "tidepool/web, read-only on this phone". */
 export function setSubtitle(set: EnvSetView): string {
   const where = set.repo ?? set.computerName;
-  if (set.role === 'removed') return `${where} · read-only on ${THIS_DEVICE}`;
-  if (set.role === 'outside') return `${where} · ${THIS_DEVICE} isn't in it`;
-  return `${where} · ${set.file}`;
+  if (set.role === 'removed') return `${where}, read-only on ${THIS_DEVICE}`;
+  if (set.role === 'outside') return `${where}, ${THIS_DEVICE} isn't in it`;
+  return `${where}, ${set.file}`;
 }
 
-/** "Variables · 12", or for a removed set "Variables, as of 14 Nov". */
+/** "12 variables", or for a removed set "Variables, as of 14 Nov". */
 export function variablesHeading(set: EnvSetView, count: number): string {
   if (set.role === 'removed' && set.syncedAt !== null) return `Variables, as of ${day(set.syncedAt)}`;
-  return `Variables · ${count}`;
+  return plural(count, 'variable');
 }
 
-/** "v4 · Maya · 12 Nov"; while revealed, "Hides in 0:24 · v5 · Maya · today 11:20". */
+/** "v4, Maya, 12 Nov"; while revealed, "Hides in 0:24. v5, Maya, today 11:20". */
 export function variableMeta(variable: EnvVariableView, now: number, hidesInSeconds: number | null = null): string {
-  const meta = `v${variable.version} · ${variable.by} · ${when(variable.time, now)}`;
-  return hidesInSeconds === null ? meta : `Hides in ${minutesSeconds(hidesInSeconds)} · ${meta}`;
+  const meta = `v${variable.version}, ${variable.by}, ${when(variable.time, now)}`;
+  return hidesInSeconds === null ? meta : `Hides in ${minutesSeconds(hidesInSeconds)}. ${meta}`;
 }
 
 /** A member row's line: "This phone", "Joined 12 Nov". */
@@ -313,7 +313,7 @@ export interface RequestFact {
 export interface RequestButton {
   answer: EnvRequestAnswer;
   label: string;
-  /** The main, accent button. */
+  /** The main, filled button. */
   primary: boolean;
 }
 
@@ -563,7 +563,7 @@ export function joinSheet(request: EnvJoinRequestView, computerName: string | nu
   if (request.via === 'own-device') {
     return {
       title: `${request.label} asks to join`,
-      subtitle: `${request.setName} · your other device`,
+      subtitle: `${request.setName}, your other device`,
       compare: request.code
         ? `Check that ${request.label} shows this same code before you approve.`
         : `Answer to show a 6-digit code here and on ${request.label}. You approve only after comparing them.`,
@@ -574,7 +574,7 @@ export function joinSheet(request: EnvJoinRequestView, computerName: string | nu
   }
   return {
     title: `${who} asks to join`,
-    subtitle: request.commit ? `${request.setName} · from commit ${request.commit}` : request.setName,
+    subtitle: request.commit ? `${request.setName}, from commit ${request.commit}` : request.setName,
     compare: `Ask ${who} to read the six words on their phone and pick each one as you hear it. Approve only if the name and all six words match.`,
     effect: `Approving signs a new member list and wraps the key for ${who}'s phone.${commitTo}`,
     approveLabel: 'Approve',

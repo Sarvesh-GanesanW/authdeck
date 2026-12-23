@@ -97,7 +97,7 @@ export function VaultIntro({ onClose }: SurfaceProps) {
         </View>
         {vault.computerOnline ? null : (
           <Notice tone="warn">
-            Your computer isn't connected right now. Codes still work on this device, but typing them and syncing the vault wait until it is back.
+            Your computer isn't connected right now. Codes still work on this device, but typing them and syncing the vault wait until it is back.{' '}
             {vaultFeatures.multiDevice ? 'Joining and restoring need it online.' : 'Restoring needs it online.'}
           </Notice>
         )}
@@ -119,7 +119,7 @@ function Point({ icon, text }: { icon: GlyphName; text: string }) {
   const cw = useColorway();
   return (
     <View style={{ flexDirection: 'row', gap: 14, alignItems: 'flex-start' }}>
-      <Glyph name={icon} size={24} color={cw.focus} />
+      <Glyph name={icon} size={20} color={cw.link} />
       <Text style={{ flex: 1 }}>{text}</Text>
     </View>
   );

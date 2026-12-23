@@ -7,17 +7,17 @@ import { RequestError } from '../../net/client';
 import { connection } from '../../net/connection';
 import type { FsEntry, FsListResult } from '../../protocol';
 import { fonts } from '../../theme/type';
-import { Choice, GhostButton, IconButton, Press, PrimaryButton } from '../../ui/controls';
+import { Choice, GhostButton, IconButton, Press, PrimaryButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { SHORT_WINDOW, Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Shape, VOXEL } from '../../ui/voxel';
+import { LINE, Plate } from '../../ui/paper';
 import { breadcrumbs } from './actionModel';
 import { InputFrame, Notice, useEnv, useOnline } from './parts';
 
-const ROW_H = 54;
+const ROW_H = 48;
 /**
  * Below SHORT_WINDOW (a phone on its side) the places and the path share one row, the
  * computer's name is left out and rows are shorter, so the list keeps room for a few folders.
@@ -136,8 +136,8 @@ function FolderPickerSheet({
                 detail={failure.hint ?? (failure.notFound ? 'It may have been moved or deleted.' : undefined)}
               >
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-                  <GhostButton small label="Try again" icon="refresh" onPress={() => go(listing?.path ?? (startPath || undefined))} />
-                  <GhostButton small label="Go to home folder" icon="home" onPress={() => go(undefined)} />
+                  <GhostButton small label="Try again" icon="refresh-cw" onPress={() => go(listing?.path ?? (startPath || undefined))} />
+                  <GhostButton small label="Go to home folder" icon="house" onPress={() => go(undefined)} />
                 </View>
               </Notice>
             ) : null}
@@ -175,7 +175,7 @@ function Places({ listing, onGo }: { listing: FsListResult; onGo: (path: string)
         wrap={false}
         value={listing.path}
         onChange={onGo}
-        options={listing.roots.map((r) => ({ value: r.path, label: r.name, icon: r.path === listing.home ? 'home' : 'folder' }))}
+        options={listing.roots.map((r) => ({ value: r.path, label: r.name, icon: r.path === listing.home ? ('house' as const) : ('folder' as const) }))}
       />
     </ScrollView>
   );
@@ -199,16 +199,16 @@ function Places({ listing, onGo }: { listing: FsListResult; onGo: (path: string)
             const last = i === crumbs.length - 1;
             return (
               <View key={c.path} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                {i > 0 ? <Glyph name="chevron-right" size={12} color={cw.textFaint} /> : null}
+                {i > 0 ? <Glyph name="chevron-right" size={14} color={cw.textFaint} /> : null}
                 <Press
                   onPress={() => onGo(c.path)}
                   disabled={last}
                   accessibilityLabel={`Go to ${c.name}`}
-                  style={{ paddingHorizontal: 6, paddingVertical: 8 }}
+                  style={{ paddingHorizontal: 6, minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Text
                     variant="label"
-                    weight={last ? 'semibold' : 'regular'}
+                    weight={last ? 'medium' : 'regular'}
                     tone={last ? 'normal' : 'dim'}
                   >
                     {c.name}
@@ -243,7 +243,7 @@ function Entries({
     return <Notice title="This folder is empty" detail="Use it as it is, or go up a level." />;
   }
   return (
-    <Well style={{ flex: 1, opacity: loading ? 0.5 : 1, padding: VOXEL, paddingTop: 2 * VOXEL }}>
+    <Well style={{ flex: 1, opacity: loading ? 0.5 : 1, padding: LINE }}>
       <FlatList
         data={listing.entries}
         keyExtractor={(e) => e.path}
@@ -257,7 +257,6 @@ function Entries({
           return (
             <Press
               onPress={() => (dir ? onOpenDir(item.path) : onSelectFile(on ? null : item))}
-              scaleTo={0.985}
               accessibilityRole={dir ? 'button' : 'radio'}
               accessibilityState={dir ? undefined : { selected: on }}
               accessibilityLabel={dir ? `Folder ${item.name}. Open` : `File ${item.name}`}
@@ -269,15 +268,15 @@ function Entries({
                 paddingHorizontal: 12,
               }}
             >
-              {on ? <Shape steps={1} color={cw.surface} /> : null}
-              <Glyph name={dir ? 'folder' : 'file'} size={24} color={dir ? cw.focus : cw.textDim} />
+              {on ? <Plate fill={cw.tint} /> : null}
+              <Glyph name={dir ? 'folder' : 'file'} size={20} color={dir ? cw.link : cw.textDim} />
               <Text style={{ flex: 1 }} numberOfLines={1}>
                 {item.name}
               </Text>
               {dir ? (
-                <Glyph name="chevron-right" size={24} color={cw.textFaint} />
+                <Glyph name="chevron-right" size={20} color={cw.textFaint} />
               ) : on ? (
-                <Glyph name="check" size={24} color={cw.focus} />
+                <Glyph name="check" size={20} color={cw.link} />
               ) : null}
             </Press>
           );
@@ -307,7 +306,8 @@ export function PathField({
   pickerTitle?: string;
 }) {
   const cw = useColorway();
-  const { compact } = useScreen();
+  const text = useFieldText();
+  const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
   return (
     <View style={{ gap: 7 }}>
@@ -315,21 +315,23 @@ export function PathField({
         {label}
       </Text>
       <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-        <InputFrame style={{ flex: 1, paddingLeft: 16 }}>
+        <InputFrame focused={focused} style={{ flex: 1, paddingLeft: 14 }}>
           <TextInput
             value={value}
             onChangeText={onChange}
             placeholder={placeholder}
             placeholderTextColor={cw.textFaint}
-            selectionColor={cw.focus}
+            selectionColor={cw.ring}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             accessibilityLabel={label}
             autoCorrect={false}
             autoCapitalize="none"
-            style={{ position: 'relative', flex: 1, paddingVertical: 10, color: cw.text, fontFamily: fonts.plex.regular, fontSize: compact ? 15 : 16 }}
+            style={[{ flex: 1, minWidth: 0, paddingVertical: 10 }, text, value ? { fontFamily: fonts.mono.regular, fontSize: 14 } : null]}
           />
           {value ? (
-            <Press onPress={() => onChange('')} accessibilityLabel={`Clear ${label.toLowerCase()}`} hitSlop={6} style={{ padding: 12 }}>
-              <Glyph name="close" size={24} color={cw.textDim} />
+            <Press onPress={() => onChange('')} accessibilityLabel={`Clear ${label.toLowerCase()}`} style={{ width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' }}>
+              <Glyph name="x" size={18} color={cw.textDim} />
             </Press>
           ) : null}
         </InputFrame>

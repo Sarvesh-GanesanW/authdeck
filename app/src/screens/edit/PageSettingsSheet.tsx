@@ -167,7 +167,7 @@ function KeyCountStepper({ count, keyCount, onChange }: { count: number; keyCoun
           }}
         >
           <IconButton icon="minus" label="Fewer spots" disabled={!canShrink} onPress={() => step(-1)} />
-          <Text variant="lead" weight="semibold" center style={{ minWidth: 44 }}>
+          <Text variant="lead" weight="medium" center style={{ minWidth: 44 }}>
             {count}
           </Text>
           <IconButton icon="plus" label="More spots" disabled={!canGrow} onPress={() => step(1)} />

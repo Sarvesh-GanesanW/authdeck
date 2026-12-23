@@ -1,20 +1,19 @@
-/** Searchable grid of every pixel symbol, with a few coding favourites first. */
+/** Searchable grid of every sign, with a few coding favourites first. */
 import { useEffect, useMemo, useState } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
-import { PressBlock } from '../../ui/controls';
+import { PressPlate } from '../../ui/controls';
 import { Glyph, type GlyphName, resolveGlyph } from '../../ui/Icon';
-import { GLYPH_NAMES } from '../../ui/pixelIcons';
+import { GLYPH_NAMES } from '../../ui/signs';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
 import { searchable } from './actionModel';
 import { SearchField } from './AppPicker';
 import { Notice } from './parts';
 
-const TILE = 64;
+const TILE = 56;
 const GAP = 8;
 
 const SUGGESTED: GlyphName[] = [
@@ -24,35 +23,35 @@ const SUGGESTED: GlyphName[] = [
   'git-branch',
   'git-pull-request',
   'git-merge',
-  'git-commit',
-  'github',
+  'git-commit-horizontal',
+  'git-compare',
   'play',
   'bug',
-  'debug',
+  'bug-play',
   'test-tube',
   'zap',
-  'refresh',
+  'refresh-cw',
   'search',
-  'script',
+  'scroll-text',
   'database',
   'server',
-  'docker',
+  'container',
   'cloud',
   'globe',
   'folder',
   'file-text',
   'package',
-  'tools',
+  'hammer',
   'save',
   'copy',
   'clipboard',
   'undo',
   'redo',
   'eye',
-  'layout',
-  'text-colums',
-  'message',
-  'robot',
+  'panel-left',
+  'columns-2',
+  'message-square',
+  'bot',
   'sparkles',
   'upload',
   'download',
@@ -97,10 +96,8 @@ export function GlyphPickerSheet({
   const [query, setQuery] = useState('');
   const [width, setWidth] = useState(0);
   const glyphs = useMemo(() => matchGlyphs(query), [query]);
-  // Leave room for the solid shadow of the last column, which the list would clip.
-  const room = width - VOXEL;
-  const columns = Math.max(1, Math.floor((room + GAP) / (TILE + GAP)));
-  const tileW = (room - GAP * (columns - 1)) / columns;
+  const columns = Math.max(1, Math.floor((width + GAP) / (TILE + GAP)));
+  const tileW = (width - GAP * (columns - 1)) / columns;
 
   useEffect(() => {
     if (visible) setQuery('');
@@ -141,9 +138,9 @@ export function GlyphPickerSheet({
               accessibilityLabel="Symbols"
               renderItem={({ item }) => {
                 const on = item === chosen;
-                const tone = on ? cw.caps.a : cw.control;
+                const tone = on ? { fill: cw.tint, line: cw.lineStrong, ink: cw.text } : { fill: cw.card, line: cw.line, ink: cw.text };
                 return (
-                  <PressBlock
+                  <PressPlate
                     tone={tone}
                     onPress={() => {
                       haptics.tick();
@@ -154,10 +151,10 @@ export function GlyphPickerSheet({
                     accessibilityState={{ selected: on }}
                     accessibilityLabel={spokenName(item)}
                     style={{ width: tileW, height: TILE }}
-                    contentStyle={{ alignItems: 'center', justifyContent: 'center', paddingBottom: VOXEL }}
+                    contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
                   >
-                    <Glyph name={item} size={24} color={on ? cw.caps.a.legend : cw.text} />
-                  </PressBlock>
+                    <Glyph name={item} size={22} color={tone.ink} />
+                  </PressPlate>
                 );
               }}
             />

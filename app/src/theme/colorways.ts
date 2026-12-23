@@ -1,34 +1,24 @@
 /**
- * Colorways: every colour the app draws with.
- * Keys pick one of five block tones; the rest of the UI uses the surface and block tokens.
+ * Colorways: every colour the app draws with, the survey-map colours of Groundwork: cool paper with
+ * pine ink, evergreen for the one thing to do, copper where something waits for an answer, brick for
+ * danger and green for done. Keys pick one of five tones; the rest of the app uses these tokens.
  */
 
 export type CapColor = 'alpha' | 'mod' | 'a' | 'b' | 'c';
 export const CAP_COLORS: CapColor[] = ['alpha', 'mod', 'a', 'b', 'c'];
 
-export interface CapTone {
-  /** Swatch name shown to the user (e.g. "Amber"). */
-  name: string;
-  /** Lit top and left edge of the block. */
-  hi: string;
-  /** Top face, main colour. */
-  top: string;
-  /** Shaded right edge, and the line where the top meets the front face. */
-  shade: string;
-  /** Front face, where the sublegend is printed. */
-  front: string;
-  /** Icon and label colour on the top surface. */
-  legend: string;
-  /** Sublegend colour on the skirt. */
-  sub: string;
+/** A flat plate: its paper, the line around it, and what is written on it. */
+export interface PlateTone {
+  fill: string;
+  line: string;
+  ink: string;
 }
 
-/** A neutral voxel block: lit edge, top face, shaded edge, front face. */
-export interface BlockTone {
-  hi: string;
-  top: string;
-  shade: string;
-  front: string;
+export interface CapTone extends PlateTone {
+  /** Swatch name shown to the user (e.g. "Copper"). */
+  name: string;
+  /** The quieter second line on a key. */
+  sub: string;
 }
 
 export type ColorwayId = 'graphite' | 'paper' | 'tide';
@@ -38,146 +28,195 @@ export interface Colorway {
   name: string;
   about: string;
   dark: boolean;
-  /** App background (the deck's case). */
-  case: string;
-  /** Recessed area the keys sit in. */
-  plate: string;
-  /** Empty socket in edit mode. */
-  socket: string;
-  socketStem: string;
-  /** Panels, sheets, dialogs. */
-  surface: string;
-  /** Raised blocks inside a panel. */
-  surfaceAlt: string;
-  /** Text inputs. */
-  field: string;
-  line: string;
+
+  /** The page itself, and the fine dots on it where things lie on it. */
+  page: string;
+  dot: string;
+  /** Sheets, panels, fields, menus. */
+  card: string;
+  /** Quiet areas inside a sheet, and anything switched off. */
+  soft: string;
+  /** What the pointer or a finger rests on. */
+  sel: string;
+  /** Behind an open sheet. */
+  veil: string;
+
   text: string;
   textDim: string;
   textFaint: string;
+
+  /** Lines between rows. */
+  line: string;
+  /** Lines around controls. */
+  lineStrong: string;
+  /** Lines around things switched off, and dashed empty places. */
+  lineQuiet: string;
+  /** The outer line of what lifts (menus, boxes, panels), and of a chosen key. */
+  pen: string;
+
+  /** The one filled button of a view. */
+  primary: PlateTone;
+  /** Every other button. */
+  control: PlateTone;
+  /** The button that destroys something. */
+  destroy: PlateTone;
+  /** Chosen things: a tab, an option, a row. */
+  tint: string;
+  /** Links, and the line that walks around a running key. */
+  link: string;
+  /** The ring of the keyboard and of a field being written in. */
+  ring: string;
+
   ok: string;
-  run: string;
+  okTint: string;
+  warn: string;
+  warnTint: string;
   danger: string;
-  /** Text on the danger colour, and danger text on surfaces. */
-  dangerText: string;
-  scrim: string;
-  /** Selection ring and links. */
-  focus: string;
-  /** Hard drop shadow under raised blocks (never blurred). */
-  shadow: string;
-  /** Dark lip along the top of sunken areas: plate, sockets, fields, grooves. */
-  lip: string;
-  /** Neutral raised controls: header buttons, secondary buttons, chips. */
-  control: BlockTone;
-  /** Things floating above the deck: banners and menus. */
-  float: BlockTone;
+  dangerTint: string;
+  /** Messages lie on the opposite of the page. */
+  message: { fill: string; ink: string; dim: string; link: string; ok: string; danger: string };
+
+  /** The drawings: a hill's rings from the outside in, their line, the way across and its finished flag. */
+  art: { hills: [string, string, string, string]; line: string; way: string; done: string };
+
   caps: Record<CapColor, CapTone>;
 }
 
-const graphite: Colorway = {
-  id: 'graphite',
-  name: 'Graphite',
-  about: 'Dark and calm next to a monitor.',
-  dark: true,
-  case: '#22262E',
-  plate: '#191C22',
-  socket: '#14161B',
-  socketStem: '#4B515D',
-  surface: '#2A2E37',
-  surfaceAlt: '#22262E',
-  field: '#1D2027',
-  line: 'rgba(255,255,255,0.09)',
-  text: '#F0EADC',
-  textDim: '#A9B1BF',
-  textFaint: '#7F8898',
-  ok: '#62E3A0',
-  run: '#FFC857',
-  danger: '#FF6B5E',
-  dangerText: '#FF9B8A',
-  scrim: 'rgba(10,12,16,0.62)',
-  focus: '#E8AD44',
-  shadow: 'rgba(0,0,0,0.32)',
-  lip: 'rgba(0,0,0,0.38)',
-  control: { hi: '#3A404C', top: '#2E333D', shade: '#272B33', front: '#1F2329' },
-  float: { hi: '#454B59', top: '#343A46', shade: '#2D323D', front: '#262A33' },
-  caps: {
-    alpha: { name: 'Graphite', hi: '#535C6E', top: '#434A58', shade: '#3A404C', front: '#2B3039', legend: '#F0EADC', sub: '#A9B1BF' },
-    mod: { name: 'Charcoal', hi: '#3E4451', top: '#30353F', shade: '#2A2E37', front: '#1F2329', legend: '#CBD1DB', sub: '#949DAC' },
-    a: { name: 'Amber', hi: '#F6C976', top: '#E8AD44', shade: '#D09833', front: '#A87425', legend: '#2A1C07', sub: '#1A1103' },
-    b: { name: 'Teal', hi: '#7ACFBD', top: '#5CB7A3', shade: '#4CA18E', front: '#3F8E7D', legend: '#0B231E', sub: '#04120E' },
-    c: { name: 'Iris', hi: '#B8B9F5', top: '#9C9DE9', shade: '#8A8BD9', front: '#7778C6', legend: '#16173A', sub: '#0B0C24' },
-  },
-};
+const INK = '#14231C';
+const INK_2 = '#42534A';
+/** The line around a key and a control: dark enough to show where it is, thin enough to stay quiet. */
+const RULE = '#6B8175';
 
 const paper: Colorway = {
   id: 'paper',
   name: 'Paper',
-  about: 'Light blocks for bright rooms.',
+  about: 'Cool paper with pine ink.',
   dark: false,
-  case: '#D9D3C5',
-  plate: '#C6BFAE',
-  socket: '#B8B09E',
-  socketStem: '#958D7C',
-  surface: '#EAE5DA',
-  surfaceAlt: '#DED8CB',
-  field: '#F6F2EA',
-  line: 'rgba(40,36,28,0.12)',
-  text: '#2B2925',
-  textDim: '#5E594F',
-  textFaint: '#7A7468',
-  ok: '#1E9E5A',
-  run: '#D08F14',
-  danger: '#C0392B',
-  dangerText: '#A93226',
-  scrim: 'rgba(40,36,28,0.38)',
-  focus: '#C9483A',
-  shadow: 'rgba(70,58,36,0.24)',
-  lip: 'rgba(70,58,36,0.18)',
-  control: { hi: '#FFFDF7', top: '#ECE7DC', shade: '#DCD6C9', front: '#BDB5A3' },
-  float: { hi: '#FFFFFF', top: '#FBF8F2', shade: '#ECE7DC', front: '#CFC8B8' },
+  page: '#F4F6F2',
+  dot: '#CBD5CB',
+  card: '#FFFFFF',
+  soft: '#F9FAF7',
+  sel: '#E7ECE5',
+  veil: 'rgba(226,233,225,0.84)',
+  text: INK,
+  textDim: INK_2,
+  textFaint: '#596A61',
+  line: '#DEE4DB',
+  lineStrong: RULE,
+  lineQuiet: '#C3CEC5',
+  pen: '#2F4A3E',
+  primary: { fill: '#14533F', line: '#14533F', ink: '#FFFFFF' },
+  control: { fill: '#FFFFFF', line: RULE, ink: INK },
+  destroy: { fill: '#A8361F', line: '#A8361F', ink: '#FFFFFF' },
+  tint: '#E0EBE3',
+  link: '#0F6148',
+  ring: '#14533F',
+  ok: '#226846',
+  okTint: '#D3E6D8',
+  warn: '#7A4315',
+  warnTint: '#F5E6D6',
+  danger: '#A2321D',
+  dangerTint: '#F7DFD7',
+  message: { fill: INK, ink: '#F4F6F2', dim: '#BAC8C0', link: '#A5DDBF', ok: '#8FD3AF', danger: '#F2A08C' },
+  art: { hills: ['#F0F5EF', '#E1ECE3', '#CEE1D3', '#B6D2C0'], line: '#6E9480', way: '#B4532A', done: '#2F8159' },
   caps: {
-    alpha: { name: 'Paper', hi: '#FFFDF7', top: '#F1ECE1', shade: '#E2DCCF', front: '#CFC7B6', legend: '#2B2925', sub: '#4A463E' },
-    mod: { name: 'Stone', hi: '#CBC5B6', top: '#B9B2A3', shade: '#ABA494', front: '#958D7C', legend: '#26241F', sub: '#2E2B25' },
-    a: { name: 'Red', hi: '#DE6C5D', top: '#C9483A', shade: '#B53E31', front: '#8F2E23', legend: '#FFF4EC', sub: '#FFE6DA' },
-    b: { name: 'Navy', hi: '#4778A6', top: '#2F5D8A', shade: '#29527A', front: '#1E3F5F', legend: '#F2F5FA', sub: '#E3EAF3' },
-    c: { name: 'Olive', hi: '#93B271', top: '#7A9A5A', shade: '#6C8A4F', front: '#4F6838', legend: '#F5F8EF', sub: '#EEF3E6' },
+    alpha: { name: 'White', fill: '#FFFFFF', line: RULE, ink: INK, sub: INK_2 },
+    mod: { name: 'Sand', fill: '#EDE6D6', line: RULE, ink: INK, sub: INK_2 },
+    a: { name: 'Copper', fill: '#F3DFCB', line: RULE, ink: INK, sub: INK_2 },
+    b: { name: 'Green', fill: '#D3E6D8', line: RULE, ink: INK, sub: INK_2 },
+    c: { name: 'Blue', fill: '#D2E5EC', line: RULE, ink: INK, sub: INK_2 },
   },
 };
+
+const NIGHT_INK = '#EAF1EC';
+const NIGHT_INK_2 = '#BAC8C0';
+const NIGHT_RULE = '#5D7468';
+
+const graphite: Colorway = {
+  id: 'graphite',
+  name: 'Ink',
+  about: 'Dark and calm next to a monitor.',
+  dark: true,
+  page: '#0F1713',
+  dot: '#24332B',
+  card: '#16211B',
+  soft: '#131C17',
+  sel: '#203029',
+  veil: 'rgba(7,12,10,0.82)',
+  text: NIGHT_INK,
+  textDim: NIGHT_INK_2,
+  textFaint: '#9FB0A7',
+  line: '#25342C',
+  lineStrong: NIGHT_RULE,
+  lineQuiet: '#3B4E45',
+  pen: '#7F978B',
+  primary: { fill: '#7FCBA4', line: '#7FCBA4', ink: '#0D2018' },
+  control: { fill: '#16211B', line: NIGHT_RULE, ink: NIGHT_INK },
+  destroy: { fill: '#D5745D', line: '#D5745D', ink: '#1C0B06' },
+  tint: '#1F3C30',
+  link: '#8FD3B3',
+  ring: '#7FCBA4',
+  ok: '#8FD3AF',
+  okTint: '#214736',
+  warn: '#F0BB8E',
+  warnTint: '#3B2A1B',
+  danger: '#F2A08C',
+  dangerTint: '#45251D',
+  message: { fill: NIGHT_INK, ink: INK, dim: INK_2, link: '#14533F', ok: '#226846', danger: '#A8361F' },
+  art: { hills: ['#17241D', '#1B2C23', '#21372B', '#284435'], line: '#5C8671', way: '#E39A6B', done: '#5FB287' },
+  caps: {
+    alpha: { name: 'Slate', fill: '#1D2B23', line: NIGHT_RULE, ink: NIGHT_INK, sub: NIGHT_INK_2 },
+    mod: { name: 'Sand', fill: '#393526', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#CFCEC2' },
+    a: { name: 'Copper', fill: '#46301F', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#D8CCC2' },
+    b: { name: 'Green', fill: '#214736', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#C3D5CA' },
+    c: { name: 'Blue', fill: '#1B3A48', line: NIGHT_RULE, ink: NIGHT_INK, sub: '#C2D3DA' },
+  },
+};
+
+const SEA_INK = '#132227';
+const SEA_INK_2 = '#405257';
+const SEA_RULE = '#5F7880';
 
 const tide: Colorway = {
   id: 'tide',
   name: 'Tide',
-  about: 'White blocks on deep teal.',
-  dark: true,
-  case: '#1D2B33',
-  plate: '#142027',
-  socket: '#0F191F',
-  socketStem: '#3F5664',
-  surface: '#24353F',
-  surfaceAlt: '#1D2B33',
-  field: '#172630',
-  line: 'rgba(255,255,255,0.09)',
-  text: '#EAF1F3',
-  textDim: '#A3B5BD',
-  textFaint: '#7D919A',
-  ok: '#62E3A0',
-  run: '#FFC857',
-  danger: '#FF6B5E',
-  dangerText: '#FF9B8A',
-  scrim: 'rgba(6,14,18,0.62)',
-  focus: '#58C4DD',
-  shadow: 'rgba(0,0,0,0.32)',
-  lip: 'rgba(0,0,0,0.38)',
-  control: { hi: '#3A5260', top: '#2A3D47', shade: '#23343D', front: '#1A2930' },
-  float: { hi: '#46606D', top: '#30474F', shade: '#293D46', front: '#203038' },
+  about: 'Pale blue paper with ink.',
+  dark: false,
+  page: '#DEEBF0',
+  dot: '#B4CBD3',
+  card: '#FFFFFF',
+  soft: '#F2F7F9',
+  sel: '#D8E7ED',
+  veil: 'rgba(212,229,236,0.84)',
+  text: SEA_INK,
+  textDim: SEA_INK_2,
+  textFaint: '#4D5F65',
+  line: '#D2E1E6',
+  lineStrong: SEA_RULE,
+  lineQuiet: '#B7CBD2',
+  pen: '#2B4852',
+  primary: { fill: '#024F61', line: '#024F61', ink: '#FFFFFF' },
+  control: { fill: '#FFFFFF', line: SEA_RULE, ink: SEA_INK },
+  destroy: { fill: '#A8361F', line: '#A8361F', ink: '#FFFFFF' },
+  tint: '#CFE3EA',
+  link: '#005369',
+  ring: '#024F61',
+  ok: '#1F5E40',
+  okTint: '#D3E6D8',
+  warn: '#723E12',
+  warnTint: '#F5E6D6',
+  danger: '#98301B',
+  dangerTint: '#F7DFD7',
+  message: { fill: SEA_INK, ink: '#F2F7F9', dim: '#B8CACF', link: '#9BD6E6', ok: '#8FD3AF', danger: '#F2A08C' },
+  art: { hills: ['#EDF5F7', '#D3E7EE', '#C3DCE4', '#AFD0DC'], line: '#5E8C9A', way: '#B4532A', done: '#2F8159' },
   caps: {
-    alpha: { name: 'Foam', hi: '#FFFFFF', top: '#E6ECEE', shade: '#D3DCDF', front: '#AFBEC4', legend: '#1A2830', sub: '#23343D' },
-    mod: { name: 'Slate', hi: '#4E6A79', top: '#3C5563', shade: '#344B58', front: '#263843', legend: '#DCE6EA', sub: '#B7C7CE' },
-    a: { name: 'Lagoon', hi: '#7ED8EC', top: '#58C4DD', shade: '#48B1CA', front: '#2F8BA2', legend: '#08232B', sub: '#04171D' },
-    b: { name: 'Sun', hi: '#FAE39A', top: '#F2D06B', shade: '#E0BD58', front: '#B8963A', legend: '#2A2306', sub: '#201A03' },
-    c: { name: 'Rose', hi: '#F2B0C3', top: '#E58FA8', shade: '#D37E97', front: '#B25E77', legend: '#2E0F19', sub: '#22070F' },
+    alpha: { name: 'White', fill: '#FFFFFF', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    mod: { name: 'Sand', fill: '#EDE6D6', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    a: { name: 'Copper', fill: '#F3DFCB', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    b: { name: 'Green', fill: '#D3E6D8', line: SEA_RULE, ink: SEA_INK, sub: SEA_INK_2 },
+    c: { name: 'Blue', fill: '#C3DEE8', line: SEA_RULE, ink: SEA_INK, sub: '#33454A' },
   },
 };
 
 export const COLORWAYS: Record<ColorwayId, Colorway> = { graphite, paper, tide };
-export const COLORWAY_LIST: Colorway[] = [graphite, paper, tide];
+export const COLORWAY_LIST: Colorway[] = [paper, graphite, tide];

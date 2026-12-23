@@ -9,7 +9,6 @@ import type { VoidedChangeView } from '../../auth/contract';
 import { useVault } from '../../auth/useVault';
 import { GhostButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
-import { useColorway } from '../../ui/theme';
 import { showFailure } from './feedback';
 import { Alert } from './parts';
 
@@ -32,9 +31,8 @@ export function VoidedChangesNotice({ changes }: { changes: VoidedChangeView[] }
 
 /** The hint under a warning, in the warning's ink (as Alert sets plain-string children). */
 function AlertHint({ text }: { text: string }) {
-  const cw = useColorway();
   return (
-    <Text variant="caption" color={cw.run} style={{ opacity: 0.85 }}>
+    <Text variant="caption">
       {text}
     </Text>
   );

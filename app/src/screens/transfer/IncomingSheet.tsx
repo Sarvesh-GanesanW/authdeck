@@ -13,7 +13,7 @@ import type { IncomingOffer } from '../../transfer/controller';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { Group } from '../settings/rows';
+import { Group, ROW_PAD } from '../settings/rows';
 import { FileLine } from './parts';
 import { incomingSentence } from './view';
 
@@ -77,11 +77,11 @@ export function IncomingSheet() {
 
 export function OfferRow({ offer }: { offer: IncomingOffer }) {
   return (
-    <View style={{ gap: 10, paddingHorizontal: 18, paddingVertical: 12 }}>
+    <View style={{ gap: 8, paddingHorizontal: ROW_PAD, paddingVertical: 10 }}>
       <FileLine name={offer.name} size={offer.size} />
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
-        <GhostButton small label="Decline" onPress={() => decline(offer.offerId)} />
-        <GhostButton small label="Save" icon="download" onPress={() => save(offer.offerId)} />
+        <GhostButton small label="Decline" accessibilityLabel={`Decline ${offer.name}`} onPress={() => decline(offer.offerId)} />
+        <GhostButton small label="Save" accessibilityLabel={`Save ${offer.name}`} icon="download" onPress={() => save(offer.offerId)} />
       </View>
     </View>
   );

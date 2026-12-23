@@ -21,7 +21,7 @@ import { useEnv } from './source';
 import { listWords, LOADS_CODE_LINE, nextVersion, pasteSummary, readByWords, VARIABLE_NAME_RULE } from './view';
 import { THIS_DEVICE } from '../../platform/deviceNoun';
 
-const CODE_FIELD = { fontFamily: fonts.plex.medium } as const;
+const CODE_FIELD = { fontFamily: fonts.mono.medium } as const;
 /** Gboard suggests (and learns) words unless the field is a password-type field. */
 const NO_SUGGESTIONS = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false, autoComplete: 'off', importantForAutofill: 'no' } as const;
 

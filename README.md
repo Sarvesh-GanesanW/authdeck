@@ -27,7 +27,7 @@ No phone or tablet? From 0.5, AuthDeck Agent can show the deck in a window on th
 
 You start with four pages (Code, Git, Run and Apps) set up for VS Code on your platform. Tap Edit to move keys around, change what they do or add your own. Long-press a key for its menu. AuthDeck can also switch pages on its own when you change apps on your computer.
 
-Keys click when you press them (you can turn that off), a small light on each key shows how its last run went, and a running command marches a line of pixels around its key. There are three colour schemes: Graphite, Paper and Tide.
+Keys click when you press them (you can turn that off), a small dot on each key shows how its last run went, and a running command walks a thin line around its key. There are three colour schemes: Paper, Ink and Tide.
 
 ## Using AuthDeck with no phone
 
@@ -175,9 +175,9 @@ The connection between the app and the agent is encrypted, and both ends prove w
 
 ## Credits
 
-- [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince, under the SIL Open Font License. The copy in `app/assets/fonts` has its fi and fl ligatures removed, because they read as other letters at small sizes.
-- [IBM Plex Mono](https://github.com/IBM/plex), under the SIL Open Font License.
-- [pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, under the MIT License.
+- [Geist and Geist Mono](https://github.com/vercel/geist-font) by Vercel, under the SIL Open Font License (`app/assets/fonts/OFL-Geist.txt`).
+- [Lucide](https://github.com/lucide-icons/lucide), the signs in the app, under the ISC License. Some of them come from [Feather](https://github.com/feathericons/feather) by Cole Bemis, under the MIT License.
+- The window of AuthDeck Agent and the website use [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License, and [pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, under the MIT License.
 - The key sounds are synthesised by [app/scripts/gen-sounds.mjs](app/scripts/gen-sounds.mjs).
 
 ## Support

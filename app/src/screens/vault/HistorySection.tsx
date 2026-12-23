@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import type { HistoryItem, VaultSnapshot } from '../../auth/contract';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { VOXEL } from '../../ui/voxel';
+import { Dot, LINE } from '../../ui/paper';
 import { clockTime, historyTime } from './format';
 import { Alert, EmptyNote, Hint, StatusLight } from './parts';
 
@@ -44,7 +44,7 @@ export function HistoryBody({ history, rollbackWarning }: HistoryProps) {
 
 export function ChainStatus({ chainOk }: { chainOk: boolean }) {
   const cw = useColorway();
-  return chainOk ? <StatusLight label="Chain verified" color={cw.ok} /> : <StatusLight label="Chain not verified" color={cw.run} />;
+  return chainOk ? <StatusLight label="Chain verified" color={cw.ok} /> : <StatusLight label="Chain not verified" color={cw.warn} />;
 }
 
 /**
@@ -59,7 +59,7 @@ function bylineText(item: HistoryItem): string {
 
 function HistoryRow({ item, first }: { item: HistoryItem; first: boolean }) {
   const cw = useColorway();
-  const light = item.status === 'applied' ? cw.ok : item.status === 'rejected' ? cw.danger : cw.run;
+  const light = item.status === 'applied' ? cw.ok : item.status === 'rejected' ? cw.danger : cw.warn;
   const who = bylineText(item);
   const by = item.status === 'rejected' ? `from ${who}, rejected` : item.status === 'waiting' ? `by ${who}, waiting` : `by ${who}`;
   return (
@@ -70,17 +70,18 @@ function HistoryRow({ item, first }: { item: HistoryItem; first: boolean }) {
         alignItems: 'flex-start',
         gap: 12,
         paddingVertical: 12,
-        paddingHorizontal: 4,
-        borderTopWidth: first ? 0 : VOXEL / 2,
+        borderTopWidth: first ? 0 : LINE,
         borderTopColor: cw.line,
       }}
     >
-      <View style={{ width: 10, height: 10, marginTop: 5, marginRight: 4, backgroundColor: light }} />
-      <Text variant="caption" tone="dim" style={{ width: 76, marginTop: 1 }}>
+      <View style={{ marginTop: 6 }}>
+        <Dot color={light} />
+      </View>
+      <Text variant="caption" tone="dim" style={{ width: 76 }}>
         {historyTime(item.time)}
       </Text>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text weight="semibold">{item.text}</Text>
+        <Text weight="medium">{item.text}</Text>
         <Text variant="caption" tone="dim">
           {item.status === 'waiting' && item.reason ? `${by}. ${item.reason}` : by}
         </Text>

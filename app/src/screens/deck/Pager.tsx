@@ -19,6 +19,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { rubberBand, springs } from '../../theme/motion';
+import { useInert } from '../../ui/keyboard';
 
 const PAGE_GAP = 48;
 /**
@@ -137,8 +138,11 @@ function PageSlot({
   children: ReactNode;
 }) {
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: (i - pos.value) * stride }] }));
+  // In a window the Tab key would otherwise walk through the pages off to the side.
+  const aside = useInert(!current);
   return (
     <Animated.View
+      ref={aside}
       style={[{ position: 'absolute', left: 0, top: 0, width, height }, style]}
       importantForAccessibility={current ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!current}

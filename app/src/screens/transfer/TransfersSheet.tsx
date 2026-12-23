@@ -1,4 +1,7 @@
-/** Every transfer this phone knows: progress, speed and time left, with Pause, Resume, Cancel, Try again and Open. */
+/**
+ * Every transfer this phone knows, one row each: what it is, where it goes, how far it is and why it
+ * waits, with Pause, Resume, Try again or Open in words and a cross that cancels or removes it.
+ */
 import { Platform, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -8,22 +11,24 @@ import { transfers, useTransfers } from '../../transfer/app';
 import { isFinished, MAX_RUNNING_TRANSFERS, type TransferRow } from '../../transfer/controller';
 import { openReceivedFile } from '../../transfer/open';
 import { useLive } from '../../state/live';
-import { GhostButton } from '../../ui/controls';
+import { Art, Pictured } from '../../ui/art';
+import { GhostButton, IconButton } from '../../ui/controls';
 import type { GlyphName } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { Group, Section } from '../settings/rows';
+import { useColorway } from '../../ui/theme';
+import { Group, ROW_PAD, Section } from '../settings/rows';
 import { OfferRow, SAVED_WHERE } from './IncomingSheet';
-import { FileLine, ProgressTrack } from './parts';
+import { FileLine, FileName, ProgressTrack } from './parts';
 import { ACTION_LABELS, type RowAction, rowView } from './view';
 
 const ACTION_ICONS: Record<RowAction, GlyphName> = {
   pause: 'pause',
   resume: 'play',
-  cancel: 'close',
-  retry: 'reload',
+  cancel: 'x',
+  retry: 'rotate-cw',
   open: 'file',
-  remove: 'trash',
+  remove: 'x',
 };
 
 const report = (title: string) => (err: unknown) => {
@@ -63,7 +68,7 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
       subtitle="Files moving between this phone and your computers."
       maxWidth={640}
       tall
-      footer={anyFinished ? <GhostButton label="Clear finished" icon="close" onPress={() => void transfers?.clearFinished().catch(report("Couldn't clear the list"))} /> : undefined}
+      footer={anyFinished ? <GhostButton label="Clear finished" onPress={() => void transfers?.clearFinished().catch(report("Couldn't clear the list"))} /> : undefined}
     >
       {offers.length > 0 ? (
         <Section title="Waiting for you" footer={SAVED_WHERE}>
@@ -87,7 +92,16 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
         </Section>
       ) : null}
       {rows.length === 0 && offers.length === 0 && waiting === 0 ? (
-        <Text tone="dim">Nothing yet. Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.</Text>
+        <View style={{ paddingVertical: 12 }}>
+          <Pictured art={<Art name="empty" size={176} />}>
+            <Text variant="heading" style={{ textAlign: 'center' }}>
+              Nothing sent or received yet
+            </Text>
+            <Text tone="dim" style={{ textAlign: 'center' }}>
+              Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.
+            </Text>
+          </Pictured>
+        </View>
       ) : rows.length === 0 ? null : (
         <Group>
           {rows.map((row) => (
@@ -106,42 +120,56 @@ function QueuedRow({ name, size, onCancel }: { name: string; size: number; onCan
     onCancel().catch(report(`Couldn't cancel ${name}`));
   };
   return (
-    <View style={{ gap: 10, paddingHorizontal: 18, paddingVertical: 12 }}>
-      <FileLine name={name} size={size} />
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
-        <GhostButton small icon={ACTION_ICONS.cancel} label={ACTION_LABELS.cancel} onPress={cancel} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 6 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <FileLine name={name} size={size} />
       </View>
+      <IconButton icon={ACTION_ICONS.cancel} onPress={cancel} label={`${ACTION_LABELS.cancel} ${name}`} />
     </View>
   );
 }
 
+/** Cancelling and removing are the cross at the end of the row; everything else says what it does. */
+const inWords = (action: RowAction) => action !== 'cancel' && action !== 'remove';
+
 function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
+  const cw = useColorway();
   const view = rowView(row, computerName, Platform.OS);
+  const act = (action: RowAction) => () => runAction(row, action);
   return (
-    <View style={{ gap: 8, paddingHorizontal: 18, paddingVertical: 14 }}>
-      <View style={{ gap: 2 }}>
-        <Text weight="semibold" numberOfLines={1} ellipsizeMode="middle">
-          {view.name}
-        </Text>
+    <View style={{ gap: 8, paddingHorizontal: ROW_PAD, paddingVertical: 12 }}>
+      <View style={{ gap: 1 }}>
+        <FileName name={view.name} />
         <Text variant="caption" tone="dim">
-          {view.direction}
+          {view.size ? `${view.direction}, ${view.size}` : view.direction}
         </Text>
       </View>
-      <ProgressTrack progress={view.progress} label={`${view.name}, ${view.status}`} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 }}>
-        <Text variant="label" tone="dim" style={{ flexShrink: 1 }}>
-          {view.status}
-        </Text>
-        {view.speed ? (
-          <Text variant="label" tone="dim">
-            {view.speed}
+      <ProgressTrack progress={view.progress} way={view.way} label={`${view.name}, ${view.status}`} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 1 }}>
+          <Text variant="label" numberOfLines={2} color={view.way === 'done' ? cw.ok : undefined} style={{ flexShrink: 1 }}>
+            {view.status}
           </Text>
-        ) : null}
-        {view.timeLeft ? (
-          <Text variant="label" tone="dim">
-            {view.timeLeft}
-          </Text>
-        ) : null}
+          {view.speed ? (
+            <Text variant="label" tone="dim">
+              {view.speed}
+            </Text>
+          ) : null}
+          {view.timeLeft ? (
+            <Text variant="label" tone="dim">
+              {view.timeLeft}
+            </Text>
+          ) : null}
+        </View>
+        {view.actions.filter(inWords).map((action) => (
+          <GhostButton key={action} small icon={ACTION_ICONS[action]} label={ACTION_LABELS[action]} accessibilityLabel={`${ACTION_LABELS[action]} ${view.name}`} onPress={act(action)} />
+        ))}
+        {view.actions.filter((action) => !inWords(action)).map((action) => (
+          // The cross ends where the row's text ends, its touch area reaches into the margin.
+          <View key={action} style={{ marginRight: 4 - ROW_PAD }}>
+            <IconButton icon={ACTION_ICONS[action]} onPress={act(action)} label={`${ACTION_LABELS[action]} ${view.name}`} />
+          </View>
+        ))}
       </View>
       {view.note ? (
         <Text variant="caption" tone="dim">
@@ -153,11 +181,6 @@ function TransferRowView({ row, computerName }: { row: TransferRow; computerName
           {view.problem}
         </Text>
       ) : null}
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10 }}>
-        {view.actions.map((action) => (
-          <GhostButton key={action} small icon={ACTION_ICONS[action]} label={ACTION_LABELS[action]} onPress={() => runAction(row, action)} />
-        ))}
-      </View>
     </View>
   );
 }

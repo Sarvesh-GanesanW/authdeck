@@ -5,7 +5,8 @@
  */
 import { deckBridgeIn } from './adapters';
 
-const IN_DECK = deckBridgeIn(globalThis) !== null;
+/** The app runs in the window of the computer deck: with a mouse and a keyboard, on a desk. */
+export const IN_DECK = deckBridgeIn(globalThis) !== null;
 
 /** "this phone" / "this deck", mid-sentence. */
 export const THIS_DEVICE = IN_DECK ? 'this deck' : 'this phone';
@@ -13,3 +14,6 @@ export const THIS_DEVICE = IN_DECK ? 'this deck' : 'this phone';
 export const THIS_DEVICE_START = IN_DECK ? 'This deck' : 'This phone';
 /** "the phone" / "the deck". */
 export const THE_DEVICE = IN_DECK ? 'the deck' : 'the phone';
+/** "tap" / "click", and the same at the start of a sentence. */
+export const TAP = IN_DECK ? 'click' : 'tap';
+export const TAP_START = IN_DECK ? 'Click' : 'Tap';

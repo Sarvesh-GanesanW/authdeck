@@ -112,13 +112,13 @@ const ISSUER_GLYPHS: [RegExp, GlyphName][] = [
   [/steam|epic|xbox|playstation|nintendo|battle/i, 'gamepad'],
 ];
 
-/** The pixel icon in an account's tile, guessed from the issuer. */
+/** The sign in an account's tile, guessed from the issuer. */
 export function accountGlyph(account: Pick<AccountView, 'issuer' | 'team'>): GlyphName {
   if (account.team) return 'users';
   return ISSUER_GLYPHS.find(([pattern]) => pattern.test(account.issuer))?.[1] ?? 'key';
 }
 
-/** The pixel icon in a device's tile, guessed from its name. */
+/** The sign in a device's tile, guessed from its name. */
 export function deviceGlyph(device: Pick<DeviceView, 'name'>): GlyphName {
   return /pad|tab/i.test(device.name) ? 'tablet' : 'phone';
 }

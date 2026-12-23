@@ -204,7 +204,7 @@ function platformOf(v: unknown): Platform | null {
   return v === 'macos' || v === 'windows' || v === 'linux' ? v : null;
 }
 
-/** Accepts a AuthDeck backup file, or a bare `{ "pages": [...] }` deck. */
+/** Accepts an AuthDeck backup file, or a bare `{ "pages": [...] }` deck. */
 export function parseBackup(text: string): ParsedBackup {
   let json: unknown;
   try {
@@ -225,7 +225,7 @@ export function parseBackup(text: string): ParsedBackup {
     return { ok: true, deck: parsed, from, keyCount };
   } catch (e) {
     if (!(e instanceof ShapeError)) throw e;
-    return { ok: false, problem: `That file is not a AuthDeck deck (${e.message}). Pick a file exported from AuthDeck.` };
+    return { ok: false, problem: `That file is not an AuthDeck deck (${e.message}). Pick a file exported from AuthDeck.` };
   }
 }
 
