@@ -5,7 +5,7 @@ import { WORD_GAP } from '../../../app/src/ui/wordGap';
 import type { TransferRowView } from '../shared/transfers';
 import { icon, landDrawing, logo, shape, signDrawing } from './art';
 import { button, dot, h, key, pinDigits, textField, type Child } from './dom';
-import { backgroundPlace, clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, timeLeft, type OutcomeView, type Tone } from './format';
+import { clockTime, cliPathView, lastSeen, outcomeView, showInFolderLabel, statusOf, stayingNote, timeLeft, type OutcomeView, type Tone } from './format';
 import type { IconName } from './icons';
 import { closeLicences, licencesPage, openLicences, showsLicences } from './licences';
 import { websiteClock, websitesView } from './websites';
@@ -404,10 +404,9 @@ function footer(state: ViewState): Child[] {
   );
   const children: Child[] = [toggle];
   if (showsPairing(state)) {
-    const place = backgroundPlace(state.platform);
-    const note = `Closing this window keeps the agent running in ${place}.`;
+    const note = stayingNote(state.platform);
     // A narrow window has room for the short form only.
-    children.push(h('span', { class: 'note', attrs: { title: note } }, [h('span', { class: 'note-long' }, [note]), h('span', { class: 'note-short' }, [`Stays running in ${place}.`])]));
+    children.push(h('span', { class: 'note', attrs: { title: note.long } }, [h('span', { class: 'note-long' }, [note.long]), h('span', { class: 'note-short' }, [note.short])]));
     // No phone or tablet: the computer itself can be the deck.
     if (state.agent.state === 'running') children.push(deckButton(state, true));
     return children;

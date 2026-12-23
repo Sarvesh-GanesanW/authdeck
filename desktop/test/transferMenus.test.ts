@@ -40,6 +40,14 @@ describe('settings menu', () => {
     assert.equal(settingsMenuItems({ short: 'x', full: 'x' }, false, { chooseReceiveDir: () => {} })[2]!.label, 'Choose another folder…');
   });
 
+  it('ends the program too where a tray may be missing', () => {
+    let ended = 0;
+    const items = settingsMenuItems({ short: 'x', full: 'x' }, false, { chooseReceiveDir: () => {}, quit: () => ended++ });
+    assert.deepEqual(items.slice(3).map((item) => item.label ?? item.type), ['separator', 'Quit AuthDeck Agent']);
+    (items[4]!.click as () => void)();
+    assert.equal(ended, 1);
+  });
+
   it('escapes & in the folder label on Windows and Linux while keeping the tooltip raw', () => {
     const nonMac = settingsMenuItems({ short: '~\\R&D\\Files', full: 'C:\\Users\\Ada\\R&D\\Files' }, false, { chooseReceiveDir: () => {} });
     assert.equal(nonMac[1]!.label, '~\\R&&D\\Files');

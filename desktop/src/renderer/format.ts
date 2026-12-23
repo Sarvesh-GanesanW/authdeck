@@ -106,11 +106,14 @@ export function outcomeView(outcome: ActivityOutcome): OutcomeView {
   }
 }
 
-/** Where the agent keeps running after the window closes. */
-export function backgroundPlace(platform: Platform): string {
-  if (platform === 'macos') return 'the menu bar';
-  if (platform === 'windows') return 'the system tray';
-  return 'the tray';
+/**
+ * What closing the window does, in full and for a narrow window. Many Linux desktops show no tray,
+ * so none is promised there.
+ */
+export function stayingNote(platform: Platform): { long: string; short: string } {
+  if (platform === 'linux') return { long: 'Closing this window keeps the agent running. Start AuthDeck again to see it.', short: 'Stays running.' };
+  const place = platform === 'macos' ? 'the menu bar' : 'the system tray';
+  return { long: `Closing this window keeps the agent running in ${place}.`, short: `Stays running in ${place}.` };
 }
 
 export interface CliPathView {

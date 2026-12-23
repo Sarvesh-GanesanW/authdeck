@@ -466,6 +466,7 @@ function openSettings(anchor: AnchorRect): void {
       void sending.chooseReceiveDir().catch((err: unknown) => {
         console.error(`File transfer: chooseReceiveDir failed: ${(err as Error).message}`);
       }),
+    quit: platform === 'linux' ? quit : undefined,
   });
   Menu.buildFromTemplate(items).popup({ window, x: Math.round(anchor.left), y: Math.round(anchor.bottom) });
 }
