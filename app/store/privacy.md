@@ -4,7 +4,7 @@ Effective TBD (the 0.5 release date). Applies to the AuthDeck app for iPhone, iP
 
 ## The short version
 
-AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository if you choose to.
+AuthDeck collects nothing. There's no account, no analytics, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository, or through a Groundwork project you connect, if you choose to. A website sees keys of yours only once you put its address on a list in AuthDeck Agent.
 
 ## What stays on your phone or tablet
 
@@ -53,6 +53,8 @@ The file also holds, readable by anyone who can read your project: the variable 
 
 AuthDeck never commits, pushes or uploads these files, and never contacts a git host. You commit and push them with your own git, to a repository you chose, like any other file in your project, and teammates read them from their copy. Who can see the file is decided by who can read that repository. Nothing goes through us.
 
+If you connect a folder to a Groundwork project with `authdeck env connect`, that project keeps the set files in place of the repository. AuthDeck Agent then sends the locked file, and the requests of teammates who ask to join, to the Groundwork address you connected, and fetches them from there. The file holds the same as in a repository: values stay encrypted, and what is listed above as readable can be read by whoever may read the project's secrets page there. Nothing is sent to Groundwork until you connect a folder.
+
 When a computer asks for a set's values and you allow it, your phone sends them to that computer only, encrypted for the one command you allowed (or, with "Allow for 15 minutes", for AuthDeck Agent's memory, where they stay until the 15 minutes end, the set file changes, the computer locks or sleeps, or the agent stops). The computer then has them in plain text, in that command, or in a `.env` file if you asked for one. When you send changes from your computer, the new values travel to your phone over the encrypted connection, and the phone encrypts and signs them.
 
 ## Files you send
@@ -68,11 +70,19 @@ You can send files from your phone or tablet to your computer, and from your com
   Saving into Downloads/AuthDeck goes through Android's own file store, which needs no storage permission.
 - **Photos on iPhone and iPad:** if iOS asks whether AuthDeck may access your photos, AuthDeck uses that only to read the photos and videos you pick to send.
 
+## Websites you allow
+
+AuthDeck Agent has a list of websites that may show your deck. It is empty until you add an address, and a browser on your computer is let in only with a PIN the agent shows for that website. While a website is on the list, your phone, tablet or computer deck gives the computer its keys, except those with two-factor codes or secret text. The website gets the names of your pages, the name of the device each page is from, each key's name, sign and colour, when it was last pressed and how that ended, and the names of the project folders you added. When it presses a key that runs a command in the background, it also gets the end of what the command printed. When it starts or wraps up work in a folder, it gets the branch, the commits made on it and how much changed. It never gets what a key does, where a folder is, a two-factor code or anything from your vault.
+
+A website on the list can offer keys of its own to your phone. When you press one, the agent tells that website which key it was. Take a website off the list, and its browsers are cut off and the keys kept for websites are deleted once none is left.
+
+What a website does with what it gets is up to that website, so read its own privacy policy.
+
 ## What travels over your network
 
 When you press a key, the app sends the action to your paired computer, for example "open this app", "run this command" or "type this code". The computer carries it out and sends back the result. So that you can put apps on keys, the agent sends the app the list of apps installed on your computer, with their icons.
 
-Every connection between the app and your computer is encrypted, and both ends prove who they are before anything else is sent. This traffic goes only to the computers you pair with, never through any server of ours; the app and agent use none.
+Every connection between the app and your computer is encrypted, and both ends prove who they are before anything else is sent. This traffic goes only to the computers you pair with, never through any server of ours.
 
 When another of your devices joins an env set, the two devices' names and the set's name pass through your computer in plain text, so both screens can show them.
 
