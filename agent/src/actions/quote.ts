@@ -10,11 +10,6 @@ export function psQuote(value: string): string {
   return `'${value.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
 }
 
-/** Value for powershell.exe -EncodedCommand (base64 of UTF-16LE), which avoids command-line quoting entirely. */
-export function encodePowerShellCommand(script: string): string {
-  return Buffer.from(script, 'utf16le').toString('base64');
-}
-
 /** VBScript string literal: double quotes are doubled. */
 export function vbsQuote(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
