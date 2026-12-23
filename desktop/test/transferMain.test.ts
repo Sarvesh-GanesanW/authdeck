@@ -987,6 +987,7 @@ describe('renderer.ts dragover dropEffect when file transfer is off (Bug 9)', ()
 
     let pushState!: (state: ViewState) => void;
     const fakeWindow = {
+      addEventListener: () => {},
       authdeck: {
         onState: (listener: (state: ViewState) => void) => {
           pushState = listener;
