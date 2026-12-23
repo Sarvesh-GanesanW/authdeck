@@ -412,8 +412,8 @@ export function useFieldText() {
 }
 
 /** A text field under its label. */
-export function Field({ label, autoFocus = false, ...input }: Omit<TextInputProps, 'ref'> & { label: string }) {
-  const field = useFirstFocus(autoFocus);
+export function Field({ label, autoFocus = false, focusAgain, ...input }: Omit<TextInputProps, 'ref'> & { label: string; focusAgain?: number }) {
+  const field = useFirstFocus(autoFocus, focusAgain);
   const cw = useColorway();
   const text = useFieldText();
   const [focused, setFocused] = useState(false);

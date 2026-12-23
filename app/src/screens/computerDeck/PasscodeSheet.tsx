@@ -44,6 +44,7 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blockedUntil, setBlockedUntil] = useState<number | null>(null);
+  const [wrongTries, setWrongTries] = useState(0);
   const waitSeconds = useSecondsLeft(blockedUntil);
   const blocked = waitSeconds > 0;
   const asksCurrent = request.mode !== 'set';
@@ -69,6 +70,7 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
     setError(words);
     if (until !== undefined) setBlockedUntil(until);
     setCurrent('');
+    setWrongTries((n) => n + 1);
   };
 
   const submit = async () => {
@@ -127,7 +129,10 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
           onChangeText={setCurrent}
           secureTextEntry
           autoFocus
+          focusAgain={wrongTries}
           autoCapitalize="none"
+          // Stays in the field: a browser would take the writing away after Return, a wrong try and all.
+          blurOnSubmit={false}
           onSubmitEditing={() => (ready ? void submit() : undefined)}
         />
       ) : null}
@@ -140,6 +145,8 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
             onChangeText={setAgain}
             secureTextEntry
             autoCapitalize="none"
+            // Stays in the field: a browser would take the writing away after Return, a wrong try and all.
+            blurOnSubmit={false}
             onSubmitEditing={() => (ready ? void submit() : undefined)}
           />
         </>

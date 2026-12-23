@@ -31,8 +31,9 @@ const seen = (e: HTMLElement) => e.getClientRects().length > 0 && !e.closest('[i
 /**
  * Ref for the field a sheet starts in. In a browser a sheet isn't in the page yet when its field is
  * made, and a sheet under it holds on to the focus for a moment longer, so this asks again until it has it.
+ * A new number in `again` asks once more, for a field that lost the focus to Return or to a button.
  */
-export function useFirstFocus(on: boolean): RefObject<TextInputInstance | null> {
+export function useFirstFocus(on: boolean, again = 0): RefObject<TextInputInstance | null> {
   const ref = useRef<TextInputInstance>(null);
   useEffect(() => {
     if (!ON_WEB || !on) return;
@@ -45,7 +46,7 @@ export function useFirstFocus(on: boolean): RefObject<TextInputInstance | null> 
     };
     ask(20);
     return () => cancelAnimationFrame(frame);
-  }, [on]);
+  }, [on, again]);
   return ref;
 }
 

@@ -300,7 +300,10 @@ export function windowParts(h) {
         await t.write('Current passcode', `wrong ${i}`);
         await t.press('Save passcode');
         await t.settle();
-        if (i === 0) await t.look('A wrong passcode');
+        if (i === 0) {
+          t.expect((await focused(t)) === 'Current passcode', `after a wrong passcode the writing goes to "${await focused(t)}"`);
+          await t.look('A wrong passcode');
+        }
       }
       await t.reads(/Too many wrong passcodes/);
       await t.look('Too many wrong passcodes', { cut: [] });
@@ -370,6 +373,8 @@ export function windowParts(h) {
       await t.write('Passcode', 'not this one');
       await type(t, 'Enter');
       await t.reads(/isn't right|wrong|didn't match|not the/i);
+      await t.settle();
+      t.expect((await focused(t)) === 'Passcode', `after a wrong passcode the writing goes to "${await focused(t)}"`);
       await t.look('Enter the passcode, a wrong one');
       await t.write('Passcode', PASSCODE);
       await type(t, 'Enter');
