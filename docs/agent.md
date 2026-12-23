@@ -277,8 +277,8 @@ that branch. List only folders where that is all right.
 
 Each browser gets its own key when it pairs, made by the browser's Web Crypto and kept in its
 IndexedDB. It can't be exported: no script on the page can read it, not even the website's own. So
-someone who takes the website over can use the key while the page is open in your browser, but can't
-take it away and use it somewhere else. The agent also accepts these browsers only from this
+someone who takes the website over can use the key in your browser, mostly while a page of the website
+is open and for moments also without one, but can't take it away and use it somewhere else. The agent also accepts these browsers only from this
 computer and only with the address of their website. Clearing the site's data in the browser deletes
 the key; pair again with a new PIN.
 

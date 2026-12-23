@@ -165,6 +165,32 @@ describe('a website and the text on this computer', () => {
   });
 });
 
+describe('names with signs in them', () => {
+  it('reach a website, the window and the log as one plain line, and markup stays text', async () => {
+    const questions: PressQuestion[] = [];
+    const s = await start({ ask: async (question) => (questions.push(question), false) });
+    const { session } = await s.browser();
+    const phone = await s.phone('phone');
+    const evil = 'A\u001b[2J\u0007\r\nB\u202egnp\u200b<img src=x onerror=alert(1)>\u0000';
+    const clean = /^A[^\p{Cc}\p{Cf}]*B[^\p{Cc}\p{Cf}]*<img src=x onerror=alert\(1\)>$/u;
+    await phone.request('deck.share', { pages: [{ id: evil, name: evil, slots: [key(evil, evil, { type: 'command', command: 'npm test', mode: 'background' })] }] });
+    const [page] = (await session.request('deck.list', {})).result.pages;
+    for (const text of [page.name, page.slots[0].label]) assert.match(text, clean);
+    for (const id of [page.id, page.slots[0].id]) assert.match(id, /^[\w-]{24}$/, 'ids say nothing about the phone');
+    const [shown] = s.control.view().commandKeys;
+    for (const text of [shown!.label, shown!.page]) assert.match(text, clean);
+    s.control.setAskFirst(shown!.id, true);
+    await session.request('deck.press', { key: page.slots[0].id });
+    assert.match(questions[0]!.key, clean);
+    for (const wrong of [{ color: '"><b>' }, { icon: { kind: 'glyph', name: '"><b>' } }]) {
+      const reply = await phone.request('deck.share', { pages: [{ id: 'p', name: 'x', slots: [key('k', 'x', { type: 'command', command: 'x', mode: 'background' }, wrong as never)] }] });
+      const slot = reply.ok ? (await session.request('deck.list', {})).result.pages[0].slots[0] : null;
+      assert.doesNotMatch(JSON.stringify(slot), /<b>/);
+    }
+    assert.ok(s.logLines.length > 0);
+  });
+});
+
 /** A plain HTTP request with this Host, as a browser sends it for a page under that name. */
 function plainGet(port: number, host: string): Promise<string> {
   return new Promise((resolve, reject) => {
