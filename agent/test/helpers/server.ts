@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { ActionRunner } from '../../src/actions/runner';
 import { AppCatalog } from '../../src/apps/catalog';
 import type { AgentConfig } from '../../src/config';
@@ -18,6 +19,9 @@ export const TEST_PIN = '123456';
 
 /** Old name kept for the tests that import it: a paired device with an open channel. */
 export type TestClient = LinkedDevice;
+
+/** An address for the socket of env sets that no installed agent uses. */
+export const testEnvSocket = (home: string) => (process.platform === 'win32' ? `\\\\.\\pipe\\authdeck-test-${crypto.randomUUID()}` : path.join(home, 'agent.sock'));
 
 const newSecret = () => toBase64Url(crypto.randomBytes(16));
 

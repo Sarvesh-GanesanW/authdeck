@@ -38,7 +38,7 @@ import { fromBase64Url, toBase64Url } from '../../src/vault/bytes';
 import { generateDeviceKeys, type DeviceKeys } from '../../src/vault/crypto';
 import type { VaultStore } from '../../src/vaultStore';
 import { newDeviceKey, pairByQr, type LinkedDevice } from '../helpers/link';
-import { agentLinkKey, testConfig, testPairing } from '../helpers/server';
+import { agentLinkKey, testConfig, testEnvSocket, testPairing } from '../helpers/server';
 
 export const random = (length: number) => new Uint8Array(crypto.randomBytes(length));
 export const T0 = 1_763_000_000_000;
@@ -146,7 +146,7 @@ export async function startEnvAgent(options: { requestTtlMs?: number; withEnv?: 
   const envEvents: EnvAgentEvent[] = [];
   const logLines: string[] = [];
   const home = options.home ?? tempDir();
-  const socketPath = path.join(home, 'agent.sock');
+  const socketPath = testEnvSocket(home);
   const env = new EnvAgent({
     home,
     socketPath,

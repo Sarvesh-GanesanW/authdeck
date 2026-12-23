@@ -72,6 +72,8 @@ export interface AgentOptions {
   onEnvEvent?: EnvAgentEventListener;
   /** Asks at this computer before a marked key runs for a website. Without it such a key is refused. */
   onAsk?: AskHere;
+  /** Another address for the socket of env sets. On Windows it is one per user, so tests give their own and never meet an installed agent. */
+  envSocket?: string;
 }
 
 export interface RunningAgent {
@@ -115,7 +117,7 @@ function currentUserName(): string {
 async function startEnv(home: string, options: AgentOptions, log: (line: string) => void): Promise<EnvAgent | null> {
   let env: EnvAgent;
   try {
-    env = new EnvAgent({ home, socketPath: envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent });
+    env = new EnvAgent({ home, socketPath: options.envSocket ?? envSocketPath(home, process.platform, currentUserName()), platform: process.platform, agentVersion: AGENT_VERSION, log, onEvent: options.onEnvEvent });
     await env.start();
   } catch (err) {
     log(`Env sets are off: ${(err as Error).message}`);

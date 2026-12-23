@@ -32,7 +32,7 @@ import { isFocusInfo, isMethodResult, isProtocolError, LIMITS as APP_LIMITS } fr
 import { PROTOCOL_VERSION, WS_PATH, type RunParams } from '../src/protocol';
 import { AgentServer, logSafe, MAX_PENDING_CONNECTIONS, MAX_PENDING_PER_ADDRESS, MAX_SESSIONS_PER_DEVICE, MAX_SIGNED_IN, RESERVED_FOR_KNOWN, type ServerDeps } from '../src/server';
 import { connectDevice, newDeviceKey, pairByQr, type LinkedDevice } from './helpers/link';
-import { agentLinkKey, testConfig, testPairing } from './helpers/server';
+import { agentLinkKey, testConfig, testEnvSocket, testPairing } from './helpers/server';
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -259,7 +259,7 @@ describe('unpairing when agent.json is busy', () => {
   it('cuts the device off even if the write fails', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-revoke-'));
     process.env.AUTHDECK_HOME = home;
-    const agent = await startAgent({ port: 0, dryRun: true }, () => {});
+    const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
     const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']);
     try {
       const window = agent.openPairing();
@@ -290,7 +290,7 @@ describe('the pairing check reads the cached config', () => {
     };
     let agent: Awaited<ReturnType<typeof startAgent>>;
     try {
-      agent = await startAgent({ port: 0, dryRun: true }, () => {});
+      agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
     } finally {
       (fs as { watch: unknown }).watch = realWatch;
     }
@@ -362,7 +362,7 @@ describe('a config watch that never fires', () => {
     (fs as { watch: unknown }).watch = () => Object.assign(new EventEmitter(), { close() {}, unref() { return this; }, ref() { return this; } });
     let agent: Awaited<ReturnType<typeof startAgent>>;
     try {
-      agent = await startAgent({ port: 0, dryRun: true }, () => {});
+      agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
     } finally {
       (fs as { watch: unknown }).watch = realWatch;
     }

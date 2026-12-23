@@ -13,6 +13,7 @@ import { AGENT_LOCK_WAIT_MS, loadConfig, loadLinkKey, saveConfig, updateConfig }
 import { Pairing } from '../src/pairing';
 import type { AgentEvent } from '../src/events';
 import { connectDevice, newDeviceKey, pairByQr } from './helpers/link';
+import { testEnvSocket } from './helpers/server';
 
 const SRC = path.join(import.meta.dirname, '..', 'src');
 const homes: string[] = [];
@@ -133,7 +134,7 @@ describe('a running agent', () => {
     process.env.AUTHDECK_HOME = home;
     const lines: string[] = [];
     const events: AgentEvent[] = [];
-    const agent = await startAgent({ port: 0, dryRun: true, onEvent: (event) => events.push(event) }, (line) => lines.push(line));
+    const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true, onEvent: (event) => events.push(event) }, (line) => lines.push(line));
     try {
       const started = loadConfig(home);
       assert.notEqual(started.pin, '424242');
@@ -167,7 +168,7 @@ describe('the computer name', () => {
     const home = tempHome();
     loadConfig(home);
     process.env.AUTHDECK_HOME = home;
-    const agent = await startAgent({ port: 0, dryRun: true }, () => {});
+    const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
     try {
       updateConfig(home, (c) => (c.name = 'Renamed Mac'));
       // Wait for the config watch to pick the new name up, however long load makes that take.
@@ -194,7 +195,7 @@ describe('authdeck-agent pair', () => {
       const home = tempHome();
       loadConfig(home);
       process.env.AUTHDECK_HOME = home;
-      const agent = await startAgent({ port: 0, dryRun: true }, () => {});
+      const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
       try {
         const child = spawn(
           process.execPath,

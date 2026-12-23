@@ -15,8 +15,9 @@ import { EnvAgent, registryPath } from '../../src/env/envAgent';
 import { ENV_JOIN_REQUEST_RATE } from '../../src/env/joins';
 import { loadConfig } from '../../src/config';
 import { ENV_EXIT_FOR, ENV_SOCKET_MAX_LINE_BYTES, ENV_SOCKET_VERSION, envSocketPath } from '../../src/envSocketContract';
-import { ENV_FEATURE } from '../../src/protocol';
+import { DECK_FEATURE, ENV_FEATURE, WORK_FEATURE } from '../../src/protocol';
 import { createJoinRequest } from '../../src/vault/approval';
+import { testEnvSocket } from '../helpers/server';
 import { generateDeviceKeys } from '../../src/vault/crypto';
 import {
   callSocket,
@@ -286,9 +287,9 @@ describe('ENV_FEATURE in startAgent', () => {
     const home = tempDir();
     loadConfig(home);
     process.env.AUTHDECK_HOME = home;
-    const agent = await startAgent({ port: 0, dryRun: true }, () => {});
+    const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, () => {});
     try {
-      assert.deepEqual((await hello(agent.port)).features, [ENV_FEATURE]);
+      assert.deepEqual((await hello(agent.port)).features, [ENV_FEATURE, DECK_FEATURE, WORK_FEATURE]);
       const socketPath = envSocketPath(home, process.platform, 'unused');
       if (process.platform !== 'win32') assert.ok(fs.statSync(socketPath).isSocket());
       assert.deepEqual(agent.env.grants(), []);
@@ -304,9 +305,9 @@ describe('ENV_FEATURE in startAgent', () => {
     fs.writeFileSync(registryPath(home), '{ not json');
     process.env.AUTHDECK_HOME = home;
     const lines: string[] = [];
-    const agent = await startAgent({ port: 0, dryRun: true }, (line) => lines.push(line));
+    const agent = await startAgent({ port: 0, envSocket: testEnvSocket(home), dryRun: true }, (line) => lines.push(line));
     try {
-      assert.equal((await hello(agent.port)).features, undefined);
+      assert.deepEqual((await hello(agent.port)).features, [DECK_FEATURE, WORK_FEATURE]);
       assert.ok(lines.some((line) => line.startsWith('Env sets are off:')));
       assert.equal(agent.env.endGrant('x'), false);
     } finally {
