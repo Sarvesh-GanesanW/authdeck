@@ -15,4 +15,6 @@ test('the installers put the text beside the program, and the deb among its docu
   const { name, build } = JSON.parse(readFileSync(new URL('package.json', import.meta.url), 'utf8'));
   assert.ok(build.extraResources.some((r) => r.to === 'THIRD-PARTY-LICENCES.txt'));
   assert.ok(build.deb.fpm.some((f) => f.endsWith(`=/usr/share/doc/${name}/THIRD-PARTY-LICENCES.txt`)));
+  // The text names no library of the AppImage's own usr/lib: the build fails if one is there again.
+  assert.equal(build.afterAllArtifactBuild, './scripts/appImage.mjs');
 });

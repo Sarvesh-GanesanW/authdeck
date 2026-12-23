@@ -6,6 +6,8 @@
 import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import path from 'node:path';
 
+import { leaveOutLibraries } from './appImage.mjs';
+
 const EXECUTABLE_EXTENSION = { darwin: '.app', mas: '.app', win32: '.exe', linux: '' };
 
 export const AGENT_FUSES = {
@@ -20,6 +22,8 @@ export const AGENT_FUSES = {
 /** @param {import('app-builder-lib').AfterPackContext} context */
 export default async function afterPack(context) {
   const { appOutDir, electronPlatformName, packager } = context;
+  // The AppImage is packed later, from tools that bring no libraries (see appImage.mjs).
+  if (electronPlatformName === 'linux') await leaveOutLibraries(context.outDir, packager.config.toolsets?.appimage);
   const name = electronPlatformName === 'linux' ? packager.executableName : packager.appInfo.productFilename;
   const executable = path.join(appOutDir, `${name}${EXECUTABLE_EXTENSION[electronPlatformName]}`);
   // Flipping a fuse edits the binary; an Apple silicon Mac runs none without a valid signature,

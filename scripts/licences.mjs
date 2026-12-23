@@ -398,17 +398,13 @@ function copiedIn(files, packageDirs) {
 
 /** The long texts several parts point to; each is printed once, at the end. */
 const GNU = {
-  'gpl-3.0.txt': 'GNU General Public License, version 3',
-  'lgpl-2.0.txt': 'GNU Library General Public License, version 2',
   'lgpl-2.1.txt': 'GNU Lesser General Public License, version 2.1',
-  'lgpl-3.0.txt': 'GNU Lesser General Public License, version 3',
 };
 
 /** Electron and what the installers add to AuthDeck Agent. */
 function desktopExtras() {
   const electron = path.join(desktopDir, 'node_modules', 'electron');
   const builder = path.join(desktopDir, 'node_modules', 'electron-builder');
-  const source = (name) => `Source code: https://packages.ubuntu.com/source/focal/${name} and https://launchpad.net/ubuntu/+source/${name}`;
   const entry = (name, version, licence, text, full = []) => ({
     name,
     version,
@@ -416,7 +412,6 @@ function desktopExtras() {
     text: full.length ? `${text}\n\nThe full text is further down: ${full.map((file) => GNU[file]).join('; ')}.` : text,
     full,
   });
-  const notes = (...parts) => parts.join('\n\n');
   return [
     entry('Electron', readJson(path.join(electron, 'package.json')).version, 'MIT', tidy(read(path.join(electron, 'LICENSE')))),
     entry('electron-builder (the installer scripts and the start script of the AppImage)', readJson(path.join(builder, 'package.json')).version, 'MIT', tidy(read(path.join(builder, 'LICENSE')))),
@@ -427,12 +422,6 @@ function desktopExtras() {
     entry('Windows installer: WinShell plug-in', '', 'Freeware', 'WinShell plug-in for NSIS, written by Anders, who gives it away as freeware.\nhttps://nsis.sourceforge.io/WinShell_plug-in'),
     entry('Linux AppImage: AppImage runtime', '12', 'MIT', licenceText('appimage-runtime.txt')),
     entry('Linux AppImage: squashfuse', '', 'BSD-2-Clause', licenceText('squashfuse.txt')),
-    entry('Linux AppImage: libXss', '', 'MIT', licenceText('libxss.txt')),
-    entry('Linux AppImage: libXtst', '', 'MIT', licenceText('libxtst.txt')),
-    entry('Linux AppImage: libnotify', '', 'LGPL-2.1-or-later', notes(licenceText('libnotify.txt'), source('libnotify')), ['lgpl-2.1.txt']),
-    entry('Linux AppImage: GConf', '', 'LGPL-2.0-or-later', notes(licenceText('gconf.txt'), source('gconf')), ['lgpl-2.0.txt']),
-    entry('Linux AppImage: libappindicator', '', 'GPL-3.0 AND LGPL-2.1', notes(licenceText('libappindicator.txt'), source('libappindicator')), ['gpl-3.0.txt', 'lgpl-2.1.txt', 'lgpl-3.0.txt']),
-    entry('Linux AppImage: libindicator', '', 'GPL-3.0', notes(licenceText('libindicator.txt'), source('libindicator')), ['gpl-3.0.txt']),
   ];
 }
 
