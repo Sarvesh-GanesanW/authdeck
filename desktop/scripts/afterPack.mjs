@@ -23,7 +23,7 @@ export const AGENT_FUSES = {
 export default async function afterPack(context) {
   const { appOutDir, electronPlatformName, packager } = context;
   // The AppImage is packed later, from tools that bring no libraries (see appImage.mjs).
-  if (electronPlatformName === 'linux') await leaveOutLibraries(context.outDir, packager.config.toolsets?.appimage);
+  if (electronPlatformName === 'linux') await leaveOutLibraries(packager.config.toolsets?.appimage);
   const name = electronPlatformName === 'linux' ? packager.executableName : packager.appInfo.productFilename;
   const executable = path.join(appOutDir, `${name}${EXECUTABLE_EXTENSION[electronPlatformName]}`);
   // Flipping a fuse edits the binary; an Apple silicon Mac runs none without a valid signature,

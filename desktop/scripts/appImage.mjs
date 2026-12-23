@@ -13,17 +13,19 @@ import os from 'node:os';
 import path from 'node:path';
 
 const X64 = 1; // builder-util's Arch.x64
+const COPY = path.join(os.tmpdir(), 'authdeck-appimage-tools-');
 
-/** Points electron-builder at a copy, in `outDir`, of its AppImage tools without their libraries. */
-export async function leaveOutLibraries(outDir, toolset) {
-  const copy = path.resolve(outDir, '.appimage-tools');
-  if (process.env.APPIMAGE_TOOLS_PATH === copy) return;
+/** Points electron-builder at a copy of its AppImage tools without their libraries, new for every build. */
+export async function leaveOutLibraries(toolset) {
+  if (process.env.APPIMAGE_TOOLS_PATH?.startsWith(COPY)) return;
   const require = createRequire(createRequire(import.meta.url).resolve('electron-builder/package.json'));
   const { getAppImageTools } = require('app-builder-lib/out/toolsets/linux');
   // Fetches the tools first, when this computer doesn't have them yet.
   const { runtimeLibraries } = await getAppImageTools(toolset ?? '0.0.0', X64);
   const tools = path.resolve(runtimeLibraries, '..', '..');
-  fs.cpSync(tools, copy, { recursive: true, filter: (from) => !path.resolve(from).startsWith(runtimeLibraries + path.sep) });
+  const copy = fs.mkdtempSync(COPY);
+  // Symlinks stay as they are written: followed, they would point back into the tools they came from.
+  fs.cpSync(tools, copy, { recursive: true, verbatimSymlinks: true, filter: (from) => !path.resolve(from).startsWith(runtimeLibraries + path.sep) });
   process.env.APPIMAGE_TOOLS_PATH = copy;
 }
 
@@ -51,5 +53,7 @@ export default function checkAppImages({ artifactPaths }) {
     const libraries = librariesIn(appImage);
     if (libraries.length) throw new Error(`${appImage} carries libraries in usr/lib: ${libraries.join(', ')}. See scripts/appImage.mjs.`);
   }
+  const copy = process.env.APPIMAGE_TOOLS_PATH;
+  if (copy?.startsWith(COPY)) fs.rmSync(copy, { recursive: true, force: true });
   return [];
 }
