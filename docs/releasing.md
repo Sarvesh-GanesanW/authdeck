@@ -15,6 +15,31 @@ Agent is built from all of them:
 (cd agent && npm ci) && (cd app && npm ci) && (cd desktop && npm ci)
 ```
 
+## Licence texts
+
+What is given away carries the licences of what it is made with, in a file named
+`THIRD-PARTY-LICENCES.txt` for each of the three programs. The installers put it beside AuthDeck Agent,
+the deb also into `/usr/share/doc/authdeck-agent-desktop/`, and the app shows its own under Settings,
+Licences. After installing or updating a package, write the texts again and commit them:
+
+```sh
+node scripts/licences.mjs
+```
+
+The tests of each folder fail while a shipped package is missing from its text. The native libraries of
+the app are read from a table in the script, because Gradle and CocoaPods resolve them. Before a release
+of the app, check the table against what they really take:
+
+```sh
+(cd app/android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath > dependencies.txt)
+node scripts/licences.mjs --gradle app/android/dependencies.txt
+node scripts/licences.mjs --pods app/ios/Podfile.lock
+```
+
+`app/android` and `app/ios` are there once a release script has run (`expo prebuild` makes them).
+
+## The files
+
 | File in `dist/` | Where | Command |
 | --- | --- | --- |
 | `AuthDeck-Agent-<version>-win-x64.exe` | Windows | `cd desktop && npm run dist:win -- --publish never` |
