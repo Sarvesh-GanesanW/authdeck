@@ -1,5 +1,9 @@
 # The AuthDeck website
 
+The website of AuthDeck is part of Groundwork now: its pages and the downloads are made there. This
+folder is kept only for its history, and `site/deploy.sh` stops at once. What follows says how the
+old site was built and published.
+
 Static pages in `src/` (the home page and the privacy policy), with the Graphite, Paper and Tide colourways, voxel keys
 with hard shadows, Pixelify Sans for titles and IBM Plex Mono for text. The hero shows a demo
 video; the deck in the keys section is a demo you can tap. Nothing on the page talks to a

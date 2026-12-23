@@ -1,7 +1,9 @@
 # Making a release
 
-Every file of a release carries the same version and comes from the same commit. The website's build
-(`node site/build.mjs`) stops when one of the eight files below is missing from `dist/`.
+Every file of a release carries the same version and comes from the same commit.
+
+The website of AuthDeck is part of Groundwork now: its pages and the downloads are published from
+there. The `site/` folder here is kept only for its history, and `site/deploy.sh` stops at once.
 
 Before you start: the version stands in `agent/package.json`, `app/package.json`, `desktop/package.json`
 and `app/app.json`, with `ios.buildNumber` and `android.versionCode` one higher than in the last release.
@@ -48,6 +50,10 @@ node scripts/licences.mjs --pods app/ios/Podfile.lock
 | `AuthDeck-<version>-android.apk`<br>`AuthDeck-<version>-android-arm64.apk`<br>(and `AuthDeck-<version>-android.aab` for Google Play) | the computer with the upload key, Android SDK and JDK 21 | `cd app && npm run release:android` |
 | `AuthDeck-<version>-ios-unsigned.ipa` | a Mac with Xcode and CocoaPods | `cd app && env -u APPLE_TEAM_ID npm run release:ios` |
 
+The AppImage is packed without the old libraries electron-builder would put in its `usr/lib`, several
+of them under the GPL or LGPL, and the Linux build fails if one is there again
+(`desktop/scripts/appImage.mjs`).
+
 Check before you publish:
 
 - **Android:** the script prints who signed each package. It has to be `CN=DevDeck` with the SHA-256 in
@@ -56,5 +62,5 @@ Check before you publish:
 - **Mac:** sign with the same certificate as last time. macOS remembers the Accessibility permission by
   it, so with another one people have to allow AuthDeck Agent again. `codesign --verify --deep --strict
   "dist/mac-arm64/AuthDeck Agent.app"` says nothing when all is well.
-- **All:** put the files into one `dist/`, then run `node site/build.mjs`. It writes the page with the
-  sizes and the SHA-256 of each file, and `site/deploy.sh` publishes it.
+- **All:** put the files into one `dist/` and note the size and the SHA-256 of each for the download
+  page.
