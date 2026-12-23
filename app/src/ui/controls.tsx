@@ -200,7 +200,7 @@ export function GhostButton({
       onPress={onPress}
       disabled={disabled}
       accessibilityLabel={label}
-      style={{ height: small ? TOUCH : 48, flexGrow: grow ? 1 : 0 }}
+      style={{ height: small ? TOUCH : 48, flexGrow: grow ? 1 : 0, minWidth: TOUCH }}
       contentStyle={[styles.row, { paddingHorizontal: small ? 14 : 18, gap: 8 }]}
     >
       {icon ? <Glyph name={icon} size={18} color={color} /> : null}
