@@ -28,8 +28,10 @@ function renderHeader(state: ViewState): void {
   chip.className = `status ${status.tone}`;
   chip.setAttribute('title', status.text);
   document.getElementById('status-text')!.textContent = status.text;
-  document.getElementById('back-slot')!.hidden = !(showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0));
-  document.getElementById('websites')!.hidden = state.agent.state !== 'running' || showsWebsites(state);
+  const leaves = showsWebsites(state) || (showsPairing(state) && usableDevices(state) > 0);
+  document.getElementById('back-slot')!.hidden = !leaves;
+  // One way at a time: the button stands where Done stands in a view that is left with it.
+  document.getElementById('websites')!.hidden = state.agent.state !== 'running' || leaves;
   renderSettings(state.receiveDir);
 }
 

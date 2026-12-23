@@ -639,7 +639,7 @@ async function main() {
         const { context, page, look } = await open(browser, SIZES[1], scheme, false);
         const before = problems.size;
         const pressed = await pressAll(page, look, all);
-        await behaviour(page, look, all);
+        await behaviour(page, look, states(Date.now()));
         const kinds = ['copy', 'new-pin', 'pair-another', 'start-at-sign-in', 'runner', 'cli-path', 'open-settings', 'retry', 'end-all-grants', 'back', 'end-grant', 'unpair', 'open-deck', 'reset-deck', 'send-files', 'settings', 'cancel', 'show', 'websites', 'site-add', 'site-allow', 'site-pin', 'site-remove', 'browser-remove', 'folder-add', 'folder-remove', 'folder-editor', 'ask'];
         const never = kinds.filter((kind) => !pressed.has(kind));
         expect(never.length === 0, 'the window', look, `no state has the button ${never.join(', ')}`);
