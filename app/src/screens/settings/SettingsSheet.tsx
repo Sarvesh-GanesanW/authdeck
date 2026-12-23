@@ -10,9 +10,11 @@ import { connection } from '../../net/connection';
 import { IN_DECK } from '../../platform/deviceNoun';
 import { useLive } from '../../state/live';
 import { useActiveComputer, useActiveDeck, useStore } from '../../state/store';
-import { GhostButton } from '../../ui/controls';
+import { GhostButton, Press } from '../../ui/controls';
+import { Glyph } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
+import { useColorway } from '../../ui/theme';
 import { pickAfterEditUnlock } from '../deck/editGate';
 import { OsTile } from '../pair/ComputerTile';
 import { AuthenticatorSection } from './AuthenticatorSection';
@@ -20,6 +22,7 @@ import { ColorwayPicker } from './ColorwayPicker';
 import { ComputerSheet } from './ComputerSheet';
 import { type ConfirmRequest, ConfirmSheet } from './ConfirmSheet';
 import { backupFileName, backupJson, parseBackup, pickBackupText, saveBackupFile } from './deckBackup';
+import { LicencesSheet } from './LicencesSheet';
 import { Group, Row, Section, SwitchRow, ValueRow } from './rows';
 
 const APP_VERSION = appConfig.expo.version;
@@ -29,8 +32,11 @@ export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose:
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const [showComputers, setShowComputers] = useState(false);
-  // Closing settings closes the stacked computer list too, so it doesn't pop back next time.
+  const [showLicences, setShowLicences] = useState(false);
+  const cw = useColorway();
+  // Closing settings closes the stacked computer list and licences too, so they don't pop back next time.
   if (!visible && showComputers) setShowComputers(false);
+  if (!visible && showLicences) setShowLicences(false);
 
   return (
     <Sheet visible={visible} onClose={onClose} title="Settings" maxWidth={720} tall>
@@ -82,10 +88,19 @@ export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose:
       <Section title="About">
         <Group>
           <ValueRow label="AuthDeck" value={`Version ${APP_VERSION}`} />
+          {/* The window of the computer deck is a part of AuthDeck Agent, which has its own page of them. */}
+          {IN_DECK ? null : (
+            <Press onPress={() => setShowLicences(true)} accessibilityLabel="Licences">
+              <Row label="Licences">
+                <Glyph name="chevron-right" size={18} color={cw.textDim} />
+              </Row>
+            </Press>
+          )}
         </Group>
       </Section>
 
       <ComputerSheet visible={showComputers} onClose={() => setShowComputers(false)} onLeave={onClose} />
+      <LicencesSheet visible={showLicences} onClose={() => setShowLicences(false)} />
     </Sheet>
   );
 }

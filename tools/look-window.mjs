@@ -256,6 +256,7 @@ export function windowParts(h) {
 
     'window editing': (t) => PARTS.edit(t),
     'window notices': (t) => PARTS.notices(t),
+    'window licences': (t) => PARTS.licences(t),
 
     async 'window settings'(t) {
       const platform = { paper: 'windows', graphite: 'macos', tide: 'linux' }[t.scheme];

@@ -725,6 +725,29 @@ const PARTS = {
     await t.look('Icons that are hidden', { cut: [/…$/, /Internationalisation/] });
   },
 
+  /** The page of licences, from the row under the version number. The computer deck has none. */
+  async licences(t) {
+    await t.open(savedState(t.scheme));
+    await t.press('Settings');
+    if (t.inWindow) {
+      await t.reads(/^Version /);
+      t.expect((await t.button('Licences').count()) === 0, 'the computer deck has a row of licences of its own');
+      return;
+    }
+    await t.press('Licences');
+    await t.reads('What is included');
+    await t.settle();
+    t.expect((await t.page.getByRole('heading', { name: 'What is included' }).filter({ visible: true }).count()) === 1, 'the list of what is included has no heading');
+    // The page is very long: its beginning stands for all of it.
+    t.where = 'Licences';
+    const { problems: seen } = await t.page.evaluate(audit, { first: true, cut: [], press: 44 });
+    for (const text of seen) t.problem(text);
+    await t.page.evaluate(audit, { back: true });
+    checked++;
+    await t.closeSheet();
+    await t.reads(/^Version /);
+  },
+
   async computers(t) {
     await t.open(savedState(t.scheme, { computers: 2 }));
     await t.press('Settings');
