@@ -196,6 +196,14 @@ async function sendFile(h: Harness, offer: any, content: Buffer): Promise<HttpRe
   return call(h, 'POST', `/ft/v1/transfers/${offer.transferId}/finish`, offer.token, Buffer.from(JSON.stringify({ sha256: hashes })));
 }
 
+/** The .part files once at most `count` are left: a busy computer takes its time to delete the others. */
+async function partsOnceOnly(count: number, receiveDir: string): Promise<string[]> {
+  const parts = () => fs.readdirSync(path.join(receiveDir, '.authdeck-partial'));
+  for (let waited = 0; waited < 5000 && parts().length > count; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setTimeout(resolve, 50)); // what must stay gets the time to vanish
+  return parts();
+}
+
 describe('file.offer and the upload routes', () => {
   it('a phone sends a file: sanitized name, pinned port, chunks, finish, quarantine mark, progress and the end event', async () => {
     const h = await start();
@@ -342,10 +350,10 @@ describe('tokens and lifetimes', () => {
     await call(h, 'GET', `/ft/v1/transfers/${started.transferId}`, started.token);
     h.advance(UNSTARTED_TTL_MS);
     h.files.sweep();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const parts = await partsOnceOnly(1, h.receiveDir);
     assert.equal((await phone.request('file.token', { transferId: idle.transferId })).error?.code, 'not_found');
     assert.ok((await phone.request('file.token', { transferId: started.transferId })).result.token);
-    assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), [`${started.transferId}.part`]);
+    assert.deepEqual(parts, [`${started.transferId}.part`]);
     assert.ok(h.events.some((e) => e.type === 'transfer.ended' && e.transferId === idle.transferId && e.outcome === 'expired'));
   });
 
@@ -394,9 +402,7 @@ describe('unpairing, cancelling and limits', () => {
     const mine = (await phone.request('file.offer', { name: 'a.bin', size: MIB })).result;
     const theirs = (await tablet.request('file.offer', { name: 'b.bin', size: MIB })).result;
     h.unpair('phone');
-    const parts = () => fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial'));
-    for (let waited = 0; waited < 5000 && parts().length > 1; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.deepEqual(parts(), [`${theirs.transferId}.part`]);
+    assert.deepEqual(await partsOnceOnly(1, h.receiveDir), [`${theirs.transferId}.part`]);
     const after = await call(h, 'GET', `/ft/v1/transfers/${mine.transferId}`, mine.token);
     assert.deepEqual([after.status, after.json.error, after.headers.connection], [403, 'device_mismatch', 'close'], 'the device stops instead of asking for a token');
     assert.equal((await call(h, 'GET', `/ft/v1/transfers/${theirs.transferId}`, theirs.token)).status, 200);
