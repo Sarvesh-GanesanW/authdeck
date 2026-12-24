@@ -28,10 +28,12 @@ Platform.OS = 'android';
 
 const { Paths } = require('expo-file-system') as { Paths: { cache: { path: string }; availableDiskSpace?: number } };
 const AsyncStorage = (require('@react-native-async-storage/async-storage') as { default: { getItem(key: string): Promise<string | null> } }).default;
+const library = require('expo-image-picker') as { launchImageLibraryAsync: () => Promise<unknown>; getPendingResultAsync: () => Promise<unknown> };
 const { connection } = require('../../src/net/connection') as typeof import('../../src/net/connection');
 const { useLive } = require('../../src/state/live') as typeof import('../../src/state/live');
 const { useStore } = require('../../src/state/store') as typeof import('../../src/state/store');
-const { startTransfers, transfers } = require('../../src/transfer/app') as typeof import('../../src/transfer/app');
+const { picking, startTransfers, transfers } = require('../../src/transfer/app') as typeof import('../../src/transfer/app');
+const { pickPhotosAndVideos } = require('../../src/transfer/pickers') as typeof import('../../src/transfer/pickers');
 
 const MIB = 1024 * 1024;
 const WAITING_KEY = 'authdeck.transfers.waiting.v1';
@@ -90,6 +92,33 @@ describe('file transfer in the app', () => {
     Platform.OS = 'ios';
     assert.equal(roomHere(), null);
     Platform.OS = 'android';
+  });
+
+  const chosen = (name: string) => ({ canceled: false, assets: [{ uri: `file:///cache/ImagePicker/${name}`, fileName: name, fileSize: 3 }] });
+
+  it('says that chosen photos are being copied once it is in front again, and sends them when they are here', async () => {
+    stop = startTransfers();
+    await settle();
+    let copied!: (result: unknown) => void;
+    library.launchImageLibraryAsync = () => new Promise((resolve) => (copied = resolve));
+    const choosing = picking.choose(pickPhotosAndVideos);
+    show('background');
+    assert.equal(picking.store.getState().state, 'choosing');
+    show('active');
+    assert.equal(picking.store.getState().state, 'getting-ready');
+    copied(chosen('one.jpg'));
+    await choosing;
+    assert.equal(uploads().at(-1)!.name, 'one.jpg');
+    assert.equal(picking.store.getState().state, 'idle');
+  });
+
+  it('sends at its start what was chosen in the photo library while Android ended it', async () => {
+    library.getPendingResultAsync = async () => chosen('left.jpg');
+    stop = startTransfers();
+    await settle();
+    await settle();
+    library.getPendingResultAsync = async () => null;
+    assert.equal(uploads().at(-1)!.name, 'left.jpg');
   });
 
   it('knows whether it is on the screen', () => {

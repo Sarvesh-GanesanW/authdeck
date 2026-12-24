@@ -1,7 +1,7 @@
 /**
- * Picking files to send: photos and videos from the photo library, or any file through the
- * system's document picker. Both hand back the original file's URI (no copy into the cache), so a
- * large video goes straight from where it is.
+ * Picking files to send: photos and videos from the photo library, or any file through the system's
+ * document picker. A document is read where it lies. Of photos and videos the library's picker makes
+ * a copy in AuthDeck's cache first, and answers when the last one is there (see picking.ts).
  */
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
@@ -55,6 +55,11 @@ function toOutgoing(items: Picked[]): PickedFiles {
   return picked;
 }
 
+function fromLibrary(result: ImagePicker.ImagePickerResult): PickedFiles {
+  if (result.canceled) return NOTHING;
+  return toOutgoing(result.assets.map((asset) => ({ uri: asset.uri, name: asset.fileName, size: asset.fileSize })));
+}
+
 export async function pickPhotosAndVideos(): Promise<PickedFiles> {
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images', 'videos'],
@@ -65,8 +70,15 @@ export async function pickPhotosAndVideos(): Promise<PickedFiles> {
     preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
   });
-  if (result.canceled) return NOTHING;
-  return toOutgoing(result.assets.map((asset) => ({ uri: asset.uri, name: asset.fileName, size: asset.fileSize })));
+  return fromLibrary(result);
+}
+
+/** What was chosen in the photo library while Android ended AuthDeck, or its screen, behind the picker; null when nothing was. */
+export async function photosLeftBehind(): Promise<PickedFiles | null> {
+  const result = await ImagePicker.getPendingResultAsync();
+  if (!result) return null;
+  if ('code' in result) throw new Error(result.message);
+  return fromLibrary(result);
 }
 
 export async function pickFiles(): Promise<PickedFiles> {

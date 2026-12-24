@@ -1,4 +1,4 @@
-/** What the phone says about its files: how big one is now, and how much room downloads have. */
+/** What the phone says about its files: how big one is now, how much room downloads have, and which are copies to throw away. */
 import { File as FsFile, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
@@ -17,6 +17,22 @@ export function sizeNow(uri: string, isWrong: boolean): number | null {
     return typeof size === 'number' && size > 0 ? size : null;
   } catch {
     return null;
+  }
+}
+
+/** Where the photo library's picker puts its copies, in AuthDeck's own cache. */
+const PICKER_FOLDER = 'ImagePicker';
+
+/** Deletes the copies among [files] that the photo library's picker made; no other file is touched. */
+export function dropCopies(files: readonly { uri: string }[]): void {
+  for (const { uri } of files) {
+    const isCopy = uri.startsWith('file:') && uri.split('/').at(-2) === PICKER_FOLDER;
+    if (!isCopy) continue;
+    try {
+      new FsFile(uri).delete();
+    } catch {
+      // The system clears the cache when it needs the room.
+    }
   }
 }
 

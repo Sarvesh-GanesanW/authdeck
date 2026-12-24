@@ -34,6 +34,11 @@ module.exports = {
   modelName: 'Test',
   deviceType: 1,
   DeviceType: { PHONE: 1, TABLET: 2 },
+  // expo-image-picker
+  launchImageLibraryAsync: async () => ({ canceled: true, assets: null }),
+  getPendingResultAsync: async () => null,
+  UIImagePickerPreferredAssetRepresentationMode: { Current: 'current' },
+  VideoExportPreset: { Passthrough: 0 },
   // expo-haptics
   impactAsync: async () => undefined,
   notificationAsync: async () => undefined,

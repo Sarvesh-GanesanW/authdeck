@@ -5,7 +5,7 @@
  * only for a computer whose agent lists FILE_TRANSFER_FEATURE.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useStore as useZustand } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
@@ -18,7 +18,9 @@ import { useLive } from '../state/live';
 import { useStore } from '../state/store';
 import { type ChosenComputer, EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
 import { askForNotificationsOnce } from './notifications';
-import { roomForDownloads, sizeNow } from './phoneFiles';
+import { dropCopies, roomForDownloads, sizeNow } from './phoneFiles';
+import { photosLeftBehind } from './pickers';
+import { Picking, type PickingState } from './picking';
 import { readSavedTransfers } from './saved';
 import { TRANSFER_SHOTS } from './shots';
 import { transferOfferedFor, transfersCanRun } from './support';
@@ -86,6 +88,18 @@ export const transfers: TransferController | null =
       })
     : null;
 
+/** Choosing photos, videos and files for the computer in use. */
+export const picking = new Picking({
+  hidesTheApp: () => Platform.OS === 'android',
+  send: async (files) => transfers?.send(files),
+  drop: dropCopies,
+  leftBehind: photosLeftBehind,
+  say: (notice) => useLive.getState().showToast(notice),
+});
+
+/** How far choosing files is. */
+export const usePicking = (): PickingState => useZustand(picking.store, ({ state }) => state);
+
 const report = (err: unknown) => console.warn('File transfer:', err instanceof Error ? err.message : String(err));
 
 /** Starts the controller and follows the link, the active computer and shares; returns the stop. */
@@ -110,7 +124,9 @@ export function startTransfers(): () => void {
   const offLive = useLive.subscribe(followComputer);
   // Files that waited while the app was away go on, and a share that brought it here is taken up.
   const appState = AppState.addEventListener('change', (state) => {
-    if (state === 'active' && started && !stopped) controller.cameToFront().catch(report);
+    if (state !== 'active' || stopped) return;
+    picking.cameToFront();
+    if (started) controller.cameToFront().catch(report);
   });
   controller
     .start()
@@ -118,6 +134,7 @@ export function startTransfers(): () => void {
       if (stopped) return;
       started = true;
       followComputer();
+      return picking.takeLeftBehind();
     })
     .catch(report);
   return () => {

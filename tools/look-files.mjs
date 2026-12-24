@@ -199,6 +199,16 @@ export function filesParts(h) {
       await auto.click();
       await t.page.waitForFunction(() => JSON.parse(localStorage.getItem('authdeck.transfers.v1') ?? '{}').autoSave?.length === 1, null, { timeout: PATIENCE });
       await t.look('Files are saved without asking');
+
+      // The phone copies photos and videos before AuthDeck gets them: a line says so, with a way out.
+      await shot(t, 'computer-copying');
+      await t.reads('Getting your files ready to send');
+      t.expect((await t.button('Photos and videos').getAttribute('aria-disabled')) === 'true', 'a second picker can be opened while the first one copies');
+      await t.look('Photos are being copied');
+      await t.press('Cancel');
+      await t.reads('Stopping. Nothing is sent.');
+      t.expect((await t.button('Cancel').count()) === 0, 'Cancel can be pressed twice');
+      await t.look('The copying is being stopped');
     },
   };
 }

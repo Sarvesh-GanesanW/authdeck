@@ -4,28 +4,53 @@
  * file transfer runs and that computer's agent serves it.
  */
 import { useState } from 'react';
-import { View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
-import { useLive } from '../../state/live';
 import { useActiveComputer } from '../../state/store';
-import { transfers, useFileTransferOffered, useTransfers } from '../../transfer/app';
+import { picking, transfers, useFileTransferOffered, usePicking, useTransfers } from '../../transfer/app';
 import { type PickedFiles, pickFiles, pickPhotosAndVideos } from '../../transfer/pickers';
 import { GhostButton } from '../../ui/controls';
+import { useWaited } from '../../ui/requestGuard';
+import { Text } from '../../ui/Text';
+import { useColorway } from '../../ui/theme';
 import { Group, Section, SwitchRow } from '../settings/rows';
 import { TransfersSheet } from './TransfersSheet';
 import { transfersLabel } from './view';
 
-function tellUnreadable(unreadable: string[]): void {
-  if (unreadable.length === 0) return;
-  const what = unreadable.length === 1 ? unreadable[0]! : `${unreadable.length} of the files`;
-  useLive.getState().showToast({ tone: 'fail', title: `AuthDeck couldn't read ${what}`, detail: 'Pick it again, or pick another copy. The rest are on their way.' });
+function choose(pick: () => Promise<PickedFiles>): void {
+  haptics.tick();
+  void picking.choose(pick);
 }
 
-async function pickAndSend(pick: () => Promise<PickedFiles>): Promise<void> {
-  const picked = await pick();
-  tellUnreadable(picked.unreadable);
-  await transfers?.send(picked.files);
+/** A picker that was closed without a choice says so within this time. */
+const CHOICE_IS_HERE_MS = 250;
+
+/** The phone copies what was chosen in its photo library before AuthDeck gets it. With many or long ones that takes a while. */
+function GettingReady() {
+  const cw = useColorway();
+  const state = usePicking();
+  const isCopying = state === 'getting-ready' || state === 'stopping';
+  const hasWaited = useWaited(isCopying, CHOICE_IS_HERE_MS);
+  if (!isCopying || !hasWaited) return null;
+  return (
+    <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <ActivityIndicator color={cw.textDim} />
+      <Text variant="label" tone="dim" style={{ flex: 1 }}>
+        {state === 'stopping' ? 'Stopping. Nothing is sent.' : 'Getting your files ready to send'}
+      </Text>
+      {state === 'getting-ready' ? (
+        <GhostButton
+          small
+          label="Cancel"
+          onPress={() => {
+            haptics.tick();
+            picking.stop();
+          }}
+        />
+      ) : null}
+    </View>
+  );
 }
 
 export function FilesSection() {
@@ -33,27 +58,17 @@ export function FilesSection() {
   const computer = useActiveComputer();
   const autoSave = useTransfers((view) => (computer ? view.autoSave.includes(computer.agentId) : false));
   const listLabel = useTransfers(transfersLabel);
+  const isPicking = usePicking() !== 'idle';
   const [listOpen, setListOpen] = useState(false);
-  const [picking, setPicking] = useState(false);
   if (!offered || !computer) return null;
-
-  const send = (pick: () => Promise<PickedFiles>) => {
-    haptics.tick();
-    setPicking(true);
-    pickAndSend(pick)
-      .catch((err: unknown) => {
-        haptics.error();
-        useLive.getState().showToast({ tone: 'fail', title: "Couldn't open the picker", detail: err instanceof Error ? err.message : String(err) });
-      })
-      .finally(() => setPicking(false));
-  };
 
   return (
     <Section title={`Send files to ${computer.name}`} footer="Files go straight over your network. Large videos are fine.">
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        <GhostButton grow label="Photos and videos" icon="image" disabled={picking} onPress={() => send(pickPhotosAndVideos)} />
-        <GhostButton grow label="Files" icon="files" disabled={picking} onPress={() => send(pickFiles)} />
+        <GhostButton grow label="Photos and videos" icon="image" disabled={isPicking} onPress={() => choose(pickPhotosAndVideos)} />
+        <GhostButton grow label="Files" icon="files" disabled={isPicking} onPress={() => choose(pickFiles)} />
       </View>
+      <GettingReady />
       <GhostButton label={listLabel} icon="list" onPress={() => setListOpen(true)} />
       <Group>
         <SwitchRow

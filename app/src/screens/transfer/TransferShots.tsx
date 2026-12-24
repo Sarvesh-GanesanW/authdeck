@@ -10,7 +10,7 @@ import { useLive } from '../../state/live';
 import { useStore } from '../../state/store';
 import { starterDeck } from '../../state/templates';
 import type { ColorwayId } from '../../theme/colorways';
-import { transfers } from '../../transfer/app';
+import { picking, transfers } from '../../transfer/app';
 import { MANY_FILES, SAMPLE_RECORDS, type SampleDrive, type SampleRecord } from '../../transfer/samples';
 import { failureWords, noRoomOnPhone } from '../../transfer/words';
 import { ComputerSheet } from '../settings/ComputerSheet';
@@ -19,6 +19,7 @@ import { useTransferUi } from './parts';
 export type TransferShot =
   | 'deck'
   | 'computer'
+  | 'computer-copying'
   | 'transfers'
   | 'transfers-offers'
   | 'transfers-many'
@@ -105,6 +106,8 @@ async function apply(shot: TransferShot): Promise<void> {
       agent: { agentId: COMPUTER.agentId, name: COMPUTER.name, platform: 'macos', version: '0.6.0', protocol: 2, features: shot === 'share-old-agent' ? ['env-sets'] : ['env-sets', 'file-transfer'] },
     });
   }
+  // A picker whose photos take for ever to copy.
+  if (shot === 'computer-copying') void picking.choose(() => new Promise(() => undefined));
   if (shot === 'incoming-one') await offer(OFFERS[0]!);
   if (shot === 'incoming-many') for (const one of OFFERS) await offer(one);
   if (shot === 'transfers-offers') {
@@ -137,5 +140,5 @@ export function TransferShots() {
     }
     apply(shot).then(() => setReady(true), (err: unknown) => console.error('Transfer shot:', err));
   }, [shot, colorway]);
-  return ready && shot === 'computer' ? <ComputerSheet visible={open} onClose={() => setOpen(false)} /> : null;
+  return ready && shot.startsWith('computer') ? <ComputerSheet visible={open} onClose={() => setOpen(false)} /> : null;
 }
