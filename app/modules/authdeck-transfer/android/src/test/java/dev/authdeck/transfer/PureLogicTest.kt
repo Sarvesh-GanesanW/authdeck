@@ -172,6 +172,24 @@ class TransferStoreTest {
     assertNull(store.get(id))
   }
 
+  @Test fun `hundreds of records are read from the disk once, not for every file that starts or ends`() {
+    val ids = List(3) { "$it".repeat(32) }
+    ids.forEach { id -> store.put(sample().copy(transferId = id)); now++ }
+    val reopened = TransferStore(directory)
+    assertEquals(ids, reopened.all().map { it.transferId })
+    ids.forEach { File(directory, "$it.json").writeText("not looked at again") }
+    assertEquals(ids, reopened.all().map { it.transferId })
+    assertEquals("a.bin", reopened.get(ids[1])?.name)
+  }
+
+  @Test fun `a change that could not be saved did not happen`() {
+    store.put(sample())
+    directory.deleteRecursively()
+    directory.writeText("a file in the folder's place")
+    assertTrue(runCatching { store.update(id) { it.copy(state = TransferState.DONE) } }.isFailure)
+    assertEquals(TransferState.RUNNING, store.get(id)?.state)
+  }
+
   @Test fun `the saved file holds no token field and no staging file is left`() {
     store.put(sample())
     val text = File(directory, "$id.json").readText()

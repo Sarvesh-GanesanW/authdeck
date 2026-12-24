@@ -44,24 +44,24 @@ data class StoredTransfer(
   val saved: SavedFile? get() = savedUri?.let { SavedFile(it, savedName ?: name) }
 }
 
-/** One JSON file per transfer in [directory], replaced atomically on every save. Thread-safe. */
+/**
+ * One JSON file per transfer in [directory], replaced atomically on every save. Only the app's one
+ * store writes there, so it reads them once and then answers from memory: every file that starts or
+ * ends looks through all of them, and there are hundreds. Thread-safe.
+ */
 class TransferStore(private val directory: File, private val clock: () -> Long = System::currentTimeMillis) {
   private val lock = Any()
+  private val records by lazy(LazyThreadSafetyMode.NONE) { readAll() }
 
-  fun get(transferId: String): StoredTransfer? = synchronized(lock) {
-    val file = fileFor(transferId)
-    if (!file.exists()) null else decode(JSONObject(file.readText()))
-  }
+  fun get(transferId: String): StoredTransfer? = synchronized(lock) { records[transferId] }
 
-  fun all(): List<StoredTransfer> = synchronized(lock) {
-    val files = directory.listFiles { file -> file.name.endsWith(RECORD_SUFFIX) }.orEmpty()
-    files.mapNotNull { file -> readOrNull(file) }.sortedBy { it.updatedAt }
-  }
+  fun all(): List<StoredTransfer> = synchronized(lock) { records.values.sortedBy { it.updatedAt } }
 
   /** Saves [transfer], stamping `updatedAt`, and returns what was saved. */
   fun put(transfer: StoredTransfer): StoredTransfer = synchronized(lock) {
     val stamped = transfer.copy(updatedAt = clock())
     writeAtomically(fileFor(stamped.transferId), encode(stamped).toString())
+    records[stamped.transferId] = stamped
     stamped
   }
 
@@ -70,11 +70,21 @@ class TransferStore(private val directory: File, private val clock: () -> Long =
     get(transferId)?.let { put(change(it)) }
   }
 
-  fun delete(transferId: String): Boolean = synchronized(lock) { fileFor(transferId).delete() }
+  fun delete(transferId: String): Boolean = synchronized(lock) {
+    val file = fileFor(transferId)
+    val deleted = file.delete()
+    if (deleted || !file.exists()) records.remove(transferId)
+    deleted
+  }
 
   private fun fileFor(transferId: String): File {
     require(TransferLimits.isTransferId(transferId)) { "not a transfer id" }
     return File(directory, "$transferId$RECORD_SUFFIX")
+  }
+
+  private fun readAll(): MutableMap<String, StoredTransfer> {
+    val files = directory.listFiles { file -> file.name.endsWith(RECORD_SUFFIX) }.orEmpty()
+    return files.mapNotNull(::readOrNull).associateByTo(mutableMapOf()) { it.transferId }
   }
 
   /** A record a crash left half-written cannot exist (writes are atomic); one from a newer version may. */
