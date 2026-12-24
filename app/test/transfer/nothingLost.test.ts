@@ -710,32 +710,35 @@ describe('a file that changes', () => {
     assert.deepEqual(uploads(h).map((u) => [u.name, u.size]), [['log.txt', 4_000], ['x', 20]], 'one that can not be measured keeps its size');
   });
 
-  it('and whose size only shows when it is opened is offered once more, as it is then', async () => {
-    let size = 4_000;
-    const h = harness({ sizeOf: (_uri, isWrong) => (isWrong ? size : null) });
-    computer(h);
-    const { startUpload } = h.native;
-    h.native.startUpload = async (start) => {
-      if (start.size !== size) throw nativeRefusal('bad_input', `The file is ${size} bytes, not the ${start.size} offered.`);
-      return startUpload.call(h.native, start);
-    };
-    await h.controller.start();
-    await h.controller.send([{ uri: 'content://1', name: 'log.txt', size: 10 }]);
-    assert.deepEqual(uploads(h).map((u) => u.size), [4_000]);
-    assert.equal(h.link.sentOf('file.cancel').length, 1, 'the computer drops what it opened for the old size');
-    assert.deepEqual(h.notices, []);
+  // Android calls it a wrong size, an iPhone a file that changed.
+  for (const code of ['bad_input', 'source_changed']) {
+    it(`and whose size only shows when it is opened is offered once more, as it is then (${code})`, async () => {
+      let size = 4_000;
+      const h = harness({ sizeOf: (_uri, isWrong) => (isWrong ? size : null) });
+      computer(h);
+      const { startUpload } = h.native;
+      h.native.startUpload = async (start) => {
+        if (start.size !== size) throw nativeRefusal(code, `The file is ${size} bytes, not the ${start.size} offered.`);
+        return startUpload.call(h.native, start);
+      };
+      await h.controller.start();
+      await h.controller.send([{ uri: 'content://1', name: 'log.txt', size: 10 }]);
+      assert.deepEqual(uploads(h).map((u) => u.size), [4_000]);
+      assert.equal(h.link.sentOf('file.cancel').length, 1, 'the computer drops what it opened for the old size');
+      assert.deepEqual(h.notices, []);
 
-    // One that is another size each time is not offered for ever.
-    h.native.startUpload = async (start) => {
-      size += 1;
-      throw nativeRefusal('bad_input', `The file is ${size} bytes, not the ${start.size} offered.`);
-    };
-    await h.controller.send([{ uri: 'content://2', name: 'busy.log', size: 10 }]);
-    const [file] = h.controller.view().unsent;
-    assert.match(file!.reason, /changed on this phone while it was being sent/);
-    assert.equal(file!.canRetry, true);
-    assert.equal(h.link.sentOf('file.offer').length, 4);
-  });
+      // One that is another size each time is not offered for ever.
+      h.native.startUpload = async (start) => {
+        size += 1;
+        throw nativeRefusal(code, `The file is ${size} bytes, not the ${start.size} offered.`);
+      };
+      await h.controller.send([{ uri: 'content://2', name: 'busy.log', size: 10 }]);
+      const [file] = h.controller.view().unsent;
+      assert.match(file!.reason, /changed on this phone while it was being sent/);
+      assert.equal(file!.canRetry, true);
+      assert.equal(h.link.sentOf('file.offer').length, 4);
+    });
+  }
 
   it('while it is sent is told, and Try again sends it as it is now', async () => {
     let size = 100;

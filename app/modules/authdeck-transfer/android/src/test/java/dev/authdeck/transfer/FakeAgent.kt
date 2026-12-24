@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.json.JSONArray
@@ -44,7 +45,12 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   @Volatile var redirectEverything = false
   /** Every request is refused with a 400 whose body has this many bytes; 0 for the normal JSON. */
   @Volatile var errorBodyBytes = 0
-  private var finishes = 0
+  /** The first finish is done, but its reply never arrives; what comes after it is answered with this status and code. */
+  @Volatile var losesFinishReply: Pair<Int, String>? = null
+  /** Runs when a finish arrives, before it is answered. */
+  @Volatile var onFinish: () -> Unit = {}
+  @Volatile var finishes = 0
+    private set
 
   init {
     val handshake = HandshakeCertificates.Builder().heldCertificate(certificate).build()
@@ -66,6 +72,7 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   private fun handle(request: RecordedRequest): MockResponse {
     val count = requests.incrementAndGet()
     if (count > revokeTokenAfterRequests) validTokens.remove(FIRST_TOKEN)
+    losesFinishReply?.takeIf { finishes > 0 }?.let { (status, code) -> return refuse(status, code) }
     val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
     if (token !in validTokens) return refuse(401, "token_unknown")
     if (alwaysUnavailable) return refuse(503, "busy")
@@ -113,6 +120,8 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   @Synchronized
   private fun finish(body: JSONObject): MockResponse {
     finishes++
+    onFinish()
+    if (losesFinishReply != null) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
     if (!body.has("sha256")) return json(200, JSONObject().put("size", size))
     if (finishes == 1 && missingAtFirstFinish.isNotEmpty()) {
       missingAtFirstFinish.forEach(doneSha256::remove)
@@ -138,6 +147,8 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
 }
 
 class ByteArraySource(private val bytes: ByteArray) : ByteSource {
+  @Volatile override var modifiedAt = 1L
+
   override fun read(position: Long, buffer: ByteArray, length: Int): Int {
     if (position >= bytes.size) return -1
     val count = minOf(length.toLong(), bytes.size - position).toInt()

@@ -33,6 +33,9 @@ const val REPLY_TOO_LARGE = "reply_too_large"
 
 /** Positional reads from the file being uploaded. Safe to share between threads. */
 interface ByteSource : AutoCloseable {
+  /** When the file was last changed, as the phone tells it now; another number each time means it was written to. */
+  val modifiedAt: Long
+
   /** Reads up to [length] bytes at [position] into [buffer]; -1 at the end of the file. */
   fun read(position: Long, buffer: ByteArray, length: Int): Int
 }
@@ -215,21 +218,24 @@ class HashingChunkBody(
   }
 }
 
-/** The file being uploaded cannot be read any more, or got shorter than the size it was offered with. */
+/** The file being uploaded cannot be read any more. */
 class SourceUnreadableException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The file being uploaded got shorter than the size it was offered with. */
+class SourceShorterException : IOException("The file got shorter while it was being sent.")
 
 /** Writing the received bytes failed; [isDiskFull] when the device ran out of space. */
 class TargetWriteException(val isDiskFull: Boolean, cause: Throwable) :
   IOException(if (isDiskFull) "The phone ran out of space." else "Could not write the received file.", cause)
 
-/** A positional read that fails loudly as [SourceUnreadableException], never as a retryable network error. */
+/** A positional read that fails loudly as [SourceUnreadableException] or [SourceShorterException], never as a retryable network error. */
 fun readSource(source: ByteSource, position: Long, buffer: ByteArray, length: Int): Int {
   val read = try {
     source.read(position, buffer, length)
   } catch (error: IOException) {
     throw SourceUnreadableException("The file can no longer be read.", error)
   }
-  if (read < 0) throw SourceUnreadableException("The file got shorter while it was being sent.")
+  if (read < 0) throw SourceShorterException()
   return read
 }
 

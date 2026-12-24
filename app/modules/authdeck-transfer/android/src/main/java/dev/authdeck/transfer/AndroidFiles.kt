@@ -3,7 +3,10 @@ package dev.authdeck.transfer
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -12,6 +15,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+
+private const val NANOS_PER_SECOND = 1_000_000_000L
 
 /** Copies at most [maxBytes] bytes from [input] to [output] and returns how many were copied. */
 internal fun copyBounded(input: InputStream, output: OutputStream, maxBytes: Long): Long {
@@ -32,6 +37,14 @@ internal fun copyBounded(input: InputStream, output: OutputStream, maxBytes: Lon
 /** A [ByteSource] over an open descriptor; positional reads, so workers share it. */
 private class DescriptorSource(private val descriptor: ParcelFileDescriptor) : ByteSource {
   private val channel: FileChannel = FileInputStream(descriptor.fileDescriptor).channel
+
+  override val modifiedAt: Long
+    get() = try {
+      val stat = Os.fstat(descriptor.fileDescriptor)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) stat.st_mtim.tv_sec * NANOS_PER_SECOND + stat.st_mtim.tv_nsec else stat.st_mtime * NANOS_PER_SECOND
+    } catch (unknown: ErrnoException) {
+      0
+    }
 
   override fun read(position: Long, buffer: ByteArray, length: Int): Int =
     channel.read(ByteBuffer.wrap(buffer, 0, length), position)
@@ -65,7 +78,7 @@ class UploadSources(private val context: Context) {
   private val resolver: ContentResolver = context.contentResolver
   private val stagingDir = File(context.cacheDir, "authdeck-transfer")
 
-  /** Fails with `source_unreadable` if the file is gone, unreadable, or not [expectedSize] bytes. */
+  /** Fails with `source_unreadable` if the file is gone or unreadable, and with `source_changed` if it is not [expectedSize] bytes. */
   fun open(transferId: String, uri: Uri, expectedSize: Long): ByteSource {
     val staged = stagedFile(transferId)
     if (staged.exists() && staged.length() == expectedSize) {
@@ -76,7 +89,7 @@ class UploadSources(private val context: Context) {
     if (size >= 0) {
       if (size != expectedSize) {
         descriptor.close()
-        throw TransferFailure(TransferErrorCode.SOURCE_UNREADABLE, "The file is $size bytes now, not $expectedSize: it changed after it was picked. Pick it again.")
+        throw TransferFailure(TransferErrorCode.SOURCE_CHANGED, "The file is $size bytes now, not $expectedSize: it changed after it was picked. Send it again.")
       }
       return DescriptorSource(descriptor)
     }
@@ -123,8 +136,8 @@ class UploadSources(private val context: Context) {
       target.delete()
       val detail = if (copied > expectedSize) "more than $expectedSize" else "$copied"
       throw TransferFailure(
-        TransferErrorCode.SOURCE_UNREADABLE,
-        "The file is $detail bytes now, not $expectedSize: it changed after it was picked. Pick it again.",
+        TransferErrorCode.SOURCE_CHANGED,
+        "The file is $detail bytes now, not $expectedSize: it changed after it was picked. Send it again.",
       )
     }
     return target

@@ -28,6 +28,12 @@ private class RecordingHooks : RunHooks {
     lastProgress = bytesDone
   }
 
+  @Volatile var sourceModifiedAt: Long? = null
+
+  override fun onSourceChecked(modifiedAt: Long) {
+    sourceModifiedAt = modifiedAt
+  }
+
   override fun onChunkDone(index: Int, sha256: String) {
     done[index] = sha256
   }
@@ -39,6 +45,7 @@ private class RecordingHooks : RunHooks {
 
 class TransferRunnerTest {
   private val content = Random(7).nextBytes(SIZE.toInt())
+  private val plan = ChunkPlan(SIZE, CHUNK)
   private val agents = mutableListOf<FakeAgent>()
 
   @After fun closeAgents() = agents.forEach(FakeAgent::close)
@@ -165,6 +172,101 @@ class TransferRunnerTest {
     agent.sourceChanged = true
     val failure = failureOf { runner(transfer(agent, Direction.DOWNLOAD)).download(ByteArrayTarget(SIZE.toInt())) }
     assertEquals(TransferErrorCode.SOURCE_CHANGED, failure.code)
+  }
+
+  @Test fun `a file that is changed while it is sent is not kept by the agent`() {
+    val agent = agent()
+    val changing = content.copyOf()
+    val source = ByteArraySource(changing)
+    val hooks = object : RunHooks by RecordingHooks() {
+      override fun onChunkDone(index: Int, sha256: String) {
+        // Another app writes into the part that was sent already.
+        changing[plan.offset(index).toInt()]++
+        source.modifiedAt = 2
+      }
+    }
+    val failure = failureOf { runner(transfer(agent, Direction.UPLOAD), hooks).upload(source) }
+    assertEquals(TransferErrorCode.SOURCE_CHANGED, failure.code)
+    assertEquals("half of the old file and half of the new one was finished", 0, agent.finishes)
+  }
+
+  @Test fun `a file that was only touched while it was sent arrives`() {
+    val agent = agent()
+    val source = ByteArraySource(content)
+    val hooks = object : RunHooks by RecordingHooks() {
+      override fun onChunkDone(index: Int, sha256: String) {
+        source.modifiedAt = 2L + index
+      }
+    }
+    runner(transfer(agent, Direction.UPLOAD), hooks).upload(source)
+    assertArrayEquals(content, agent.bytes)
+  }
+
+  @Test fun `an upload goes on only with the file it began with`() {
+    val sent = RecordingHooks()
+    val first = agent()
+    runner(transfer(first, Direction.UPLOAD), sent).upload(ByteArraySource(content))
+    assertEquals(1L, sent.sourceModifiedAt)
+    val begun = transfer(first, Direction.UPLOAD, chunks = sent.done).copy(sourceModifiedAt = 1)
+
+    val other = content.copyOf().also { it[5]++ }
+    val failure = failureOf { runner(begun).upload(ByteArraySource(other).apply { modifiedAt = 2 }) }
+    assertEquals(TransferErrorCode.SOURCE_CHANGED, failure.code)
+    assertEquals(1, first.finishes)
+
+    // Some apps hand out a new copy each time: another time, the same bytes.
+    val hooks = RecordingHooks()
+    runner(begun, hooks).upload(ByteArraySource(content).apply { modifiedAt = 3 })
+    assertEquals(2, first.finishes)
+    assertEquals(3L, hooks.sourceModifiedAt)
+  }
+
+  @Test fun `a file that got shorter has changed`() {
+    val agent = agent()
+    val failure = failureOf { runner(transfer(agent, Direction.UPLOAD)).upload(ByteArraySource(content.copyOf(CHUNK * 3))) }
+    assertEquals(TransferErrorCode.SOURCE_CHANGED, failure.code)
+  }
+
+  @Test fun `a download that is here counts when the agent's last word gets lost`() {
+    for (after in listOf(401 to "token_used", 404 to "transfer_unknown", 503 to "busy")) {
+      val agent = agent(download = content)
+      agent.losesFinishReply = after
+      val target = ByteArrayTarget(SIZE.toInt())
+      val tokens = TokenGate(FakeAgent.FIRST_TOKEN) { fail("asked for a new token for a file that is here") }
+      runner(transfer(agent, Direction.DOWNLOAD), tokens = tokens).download(target)
+      assertArrayEquals(content, target.bytes)
+      assertEquals(1, agent.finishes)
+    }
+  }
+
+  @Test fun `a download is saved before the agent hears that it is through`() {
+    val agent = agent(download = content)
+    val order = mutableListOf<String>()
+    agent.onFinish = { order += "told" }
+    runner(transfer(agent, Direction.DOWNLOAD)).download(ByteArrayTarget(SIZE.toInt())) { order += "saved" }
+    assertEquals(listOf("saved", "told"), order)
+  }
+
+  @Test fun `a download that is saved counts, however the run is stopped before the agent is told`() {
+    for (why in listOf(StopReason.Paused(PauseReason.NETWORK), StopReason.Cancelled)) {
+      val agent = agent(download = content)
+      val stop = StopSignal()
+      runner(transfer(agent, Direction.DOWNLOAD), stop = stop).download(ByteArrayTarget(SIZE.toInt())) { stop.stop(why) }
+      assertEquals(0, agent.finishes)
+    }
+  }
+
+  @Test fun `a download that is cancelled before it is saved is not saved`() {
+    val agent = agent(download = content)
+    val stop = StopSignal()
+    val target = object : ByteTarget by ByteArrayTarget(SIZE.toInt()) {
+      // The last look before it is saved.
+      override fun size(): Long = SIZE.also { stop.stop(StopReason.Cancelled) }
+    }
+    var saves = 0
+    val stopped = runCatching { runner(transfer(agent, Direction.DOWNLOAD), stop = stop).download(target) { saves++ } }.exceptionOrNull()
+    assertEquals(StopReason.Cancelled, (stopped as RunStopped).reason)
+    assertEquals(0, saves)
   }
 
   @Test fun `ten failed attempts end the transfer`() {

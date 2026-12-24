@@ -25,6 +25,8 @@ data class StoredTransfer(
   val updatedAt: Long = 0,
   /** Upload: what is read (a `content://` or `file://` URI). */
   val sourceUri: String? = null,
+  /** Upload: when [sourceUri] was last changed, as the phone said when its first chunk was sent. */
+  val sourceModifiedAt: Long? = null,
   /** Upload: this app holds a lasting read grant on [sourceUri] (see [SourceGrants]). */
   val holdsReadGrant: Boolean = false,
   /** Download: where the bytes are written while it runs (a pending MediaStore item, or a file). */
@@ -37,6 +39,9 @@ data class StoredTransfer(
 ) {
   val plan: ChunkPlan get() = ChunkPlan(size, chunkSize)
   val address: AgentAddress get() = AgentAddress(host, port, spkiSha256)
+
+  /** Download: the finished file, once it is in its place. */
+  val saved: SavedFile? get() = savedUri?.let { SavedFile(it, savedName ?: name) }
 }
 
 /** One JSON file per transfer in [directory], replaced atomically on every save. Thread-safe. */
@@ -110,6 +115,7 @@ class TransferStore(private val directory: File, private val clock: () -> Long =
         .put("bytesDone", transfer.bytesDone)
         .put("updatedAt", transfer.updatedAt)
         .putOpt("sourceUri", transfer.sourceUri)
+        .putOpt("sourceModifiedAt", transfer.sourceModifiedAt)
         .put("holdsReadGrant", transfer.holdsReadGrant)
         .putOpt("targetUri", transfer.targetUri)
         .putOpt("savedUri", transfer.savedUri)
@@ -134,6 +140,7 @@ class TransferStore(private val directory: File, private val clock: () -> Long =
         bytesDone = json.getLong("bytesDone"),
         updatedAt = json.getLong("updatedAt"),
         sourceUri = json.optStringOrNull("sourceUri"),
+        sourceModifiedAt = if (json.has("sourceModifiedAt")) json.getLong("sourceModifiedAt") else null,
         holdsReadGrant = json.optBoolean("holdsReadGrant", false),
         targetUri = json.optStringOrNull("targetUri"),
         savedUri = json.optStringOrNull("savedUri"),

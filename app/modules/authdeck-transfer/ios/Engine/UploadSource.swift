@@ -50,6 +50,16 @@ func openUploadSource(_ record: StoredTransfer) throws -> OpenedSource {
   return OpenedSource(fd: fd, url: url, renewedBookmark: renewed, isScoped: isScoped)
 }
 
+/// The file was written to since its first chunk was read, or it is a new copy: every chunk in `sent`
+/// has to be in it still. Half of an old file and half of a new one is neither.
+func checkStillSame(fd: Int32, layout: ChunkLayout, sent: [Int: String]) throws {
+  for (index, sha256) in sent {
+    guard try hashFileRange(fd: fd, offset: layout.offset(of: index), length: layout.length(of: index)) == sha256 else {
+      throw TransferFailure(.sourceChanged, "The file changed while it was being sent. Send it again.")
+    }
+  }
+}
+
 private func locateSource(_ record: StoredTransfer) throws -> (url: URL, isStale: Bool) {
   if let bookmark = record.sourceBookmark {
     var isStale = false

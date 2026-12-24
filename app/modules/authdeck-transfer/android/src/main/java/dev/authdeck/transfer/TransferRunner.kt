@@ -17,6 +17,9 @@ private const val MAX_RESEND_ROUNDS = 3
 
 /** What the run reports while it works; the manager persists and forwards it. */
 interface RunHooks {
+  /** The file an upload reads is the one it began with; [modifiedAt] is when it was last changed. */
+  fun onSourceChecked(modifiedAt: Long)
+
   /** Bytes moved so far, counting chunks in flight; called often, so throttle downstream. */
   fun onProgress(bytesDone: Long)
 
@@ -60,14 +63,18 @@ class TransferRunner(
     checkSamePlan(status)
     val validStatusChunks = status.chunkSha256.filterKeys { it in 0 until plan.chunkCount }
     val confirmed = ConcurrentHashMap(transfer.chunkSha256.filterKeys { it in validStatusChunks })
+    val openedAt = source.modifiedAt
+    if (transfer.sourceModifiedAt != null && transfer.sourceModifiedAt != openedAt) checkStillSame(source, confirmed)
+    hooks.onSourceChecked(openedAt)
     var pending = plan.missing(validStatusChunks.keys)
     setProgress(plan.bytesIn(validStatusChunks.keys))
     repeat(MAX_RESEND_ROUNDS) {
       runParallel(pending) { index -> sendChunk(source, index, confirmed) }
       // Chunks an earlier run sent but never saw confirmed are hashed here: the only re-read.
       val manifest = (0 until plan.chunkCount).map { index ->
-        confirmed.getOrPut(index) { hashChunk(source, plan, index) }
+        confirmed.getOrPut(index) { hashAgain(source, index) }
       }
+      if (source.modifiedAt != openedAt) checkStillSame(source, confirmed)
       try {
         return withRetries("finish") { api.finishUpload(it, manifest) }
       } catch (resend: ResendRequested) {
@@ -83,8 +90,31 @@ class TransferRunner(
     throw TransferFailure(TransferErrorCode.CHUNK_MISMATCH, "The computer kept disagreeing about the file's chunks. Send it again.")
   }
 
-  /** Fetches the file into [target], checks every chunk against the agent's hashes, and closes the transfer. */
-  fun download(target: ByteTarget) {
+  /**
+   * The file was written to since its first chunk was read, or it is a new copy: every chunk sent has
+   * to be in it still. Half of an old file and half of a new one is neither.
+   */
+  private fun checkStillSame(source: ByteSource, sent: Map<Int, String>) {
+    for ((index, sha256) in sent) {
+      stop.throwIfStopped()
+      if (hashAgain(source, index) != sha256) throw failureOf(TransferErrorCode.SOURCE_CHANGED)
+    }
+  }
+
+  private fun hashAgain(source: ByteSource, index: Int): String =
+    try {
+      hashChunk(source, plan, index)
+    } catch (error: IOException) {
+      throw failureOf((verdictFor(error) as? FailureVerdict.Fatal)?.code ?: TransferErrorCode.SOURCE_UNREADABLE, error)
+    }
+
+  private fun failureOf(code: TransferErrorCode, cause: Throwable? = null) = TransferFailure(code, messageFor(code), cause)
+
+  /**
+   * Fetches the file into [target], checks every chunk against the agent's hashes, has it saved by
+   * [place], and closes the transfer.
+   */
+  fun download(target: ByteTarget, place: () -> Unit = {}) {
     val received = ConcurrentHashMap(transfer.chunkSha256.filterKeys { it in 0 until plan.chunkCount })
     var pending = plan.missing(received.keys)
     setProgress(plan.bytesIn(received.keys))
@@ -95,7 +125,9 @@ class TransferRunner(
       pending = (0 until plan.chunkCount).filter { status.chunkSha256[it] != received[it] }
       if (pending.isEmpty()) {
         checkComplete(target)
-        withRetries("finish") { api.finishDownload(it) }
+        stop.throwIfStopped()
+        place()
+        closeDownload()
         return
       }
       pending.forEach(received::remove)
@@ -103,6 +135,29 @@ class TransferRunner(
       setProgress(plan.bytesIn(received.keys))
     }
     throw TransferFailure(TransferErrorCode.CHUNK_MISMATCH, "The file kept arriving different from the computer's copy. Try again.")
+  }
+
+  /**
+   * Tells the agent that the download is complete. The file is checked and saved by now, so it counts
+   * also when the agent can't be told: because the run was stopped or the connection is gone, or
+   * because the agent closed the transfer already and only its answer got lost. What it never hears
+   * the end of, it drops by itself.
+   */
+  private fun closeDownload() {
+    try {
+      withRetries("finish") { token ->
+        try {
+          api.finishDownload(token)
+        } catch (refusal: AgentRefusal) {
+          val verdict = verdictFor(refusal)
+          if (verdict == FailureVerdict.Retry || verdict == FailureVerdict.Busy) throw refusal
+        }
+      }
+    } catch (unheard: TransferFailure) {
+      // Tried as often as the policy allows.
+    } catch (stopped: RunStopped) {
+      // Too late for a pause or a cancel: the file is here.
+    }
   }
 
   private fun sendChunk(source: ByteSource, index: Int, confirmed: MutableMap<Int, String>) =
@@ -237,7 +292,7 @@ class TransferRunner(
           tokens.replace(token, stop, tokenWaitMs)
         }
         is FailureVerdict.Resend -> throw ResendRequested(verdict.chunks)
-        is FailureVerdict.Fatal -> throw TransferFailure(verdict.code, messageFor(verdict.code), error)
+        is FailureVerdict.Fatal -> throw failureOf(verdict.code, error)
       }
     }
   }
@@ -260,7 +315,7 @@ class TransferRunner(
       TransferErrorCode.PIN_MISMATCH -> "The computer's key does not match the paired one, so nothing was sent. Pair again if the computer was reinstalled."
       TransferErrorCode.NOT_ALLOWED -> "The computer says this transfer belongs to another device."
       TransferErrorCode.TRANSFER_UNKNOWN -> "The computer no longer knows this transfer (it was cancelled or finished elsewhere). Start it again."
-      TransferErrorCode.SOURCE_CHANGED -> "The file changed or moved on the computer during the download. Start it again."
+      TransferErrorCode.SOURCE_CHANGED -> "The file changed while it was on its way. Start it again."
       TransferErrorCode.INSUFFICIENT_SPACE -> "The computer does not have room for this file. Free some space there and try again."
       TransferErrorCode.DISK_FULL -> "A disk filled up during the transfer. Free some space and try again."
       TransferErrorCode.SOURCE_UNREADABLE -> "The file can no longer be read on this phone. Pick it again."

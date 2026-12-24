@@ -83,6 +83,31 @@ final class TransferIntegrationTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: batch.path), "the empty batch folder was left behind")
   }
 
+  // Files that change ------------------------------------------------------------------------------------
+
+  func testAFileThatIsWrittenToWhileItIsSentIsNotKept() throws {
+    try settings.requirePhase("main")
+    let phone = try Phone(settings: settings, name: "changing")
+    let changing = settings.workDir.appendingPathComponent("changing.bin")
+    try FileManager.default.copyItem(at: settings.sourceFile, to: changing)
+    let offer = try settings.control("/control/upload-offer", ["name": "changing.bin", "size": settings.sourceSize, "chunkSize": Self.chunkSize])
+    try phone.manager.startUpload(settings.request(offer, name: "changing.bin", size: settings.sourceSize, source: changing))
+    _ = try phone.events.wait(for: .onProgress, offer.transferId, timeout: 30)
+
+    // The beginning of every chunk, because it is not known which of them were read by now.
+    let file = try FileHandle(forUpdating: changing)
+    for start in stride(from: 0, to: Int(settings.sourceSize), by: Self.chunkSize) {
+      try file.seek(toOffset: UInt64(start))
+      try file.write(contentsOf: Data("another file".utf8))
+    }
+    try file.close()
+
+    let failed = try phone.events.wait(for: .onFailed, offer.transferId, timeout: Self.transferTimeout)
+    XCTAssertEqual(failed["code"] as? String, "source_changed")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: settings.receiveDir.appendingPathComponent("changing.bin").path),
+                   "half of the old file and half of the new one was saved")
+  }
+
   // Wrong pin --------------------------------------------------------------------------------------
 
   func testAWrongPinFailsAtOnceAndSendsNothing() throws {

@@ -90,6 +90,23 @@ final class TransferManagerTests: XCTestCase {
     XCTAssertEqual(code { try manager.cancel(record.transferId) }, .notAllowed)
   }
 
+  func testAFailedTransferGoesOnWhereItStopped() throws {
+    let store = try TransferStore(folder: try temporaryFolder())
+    var record = sampleRecord(state: .failed)
+    record.error = .unreachable
+    record.errorMessage = "Can't reach the computer."
+    try store.save(record)
+    let manager = try manager(store: store)
+
+    try manager.resume(record.transferId, token: "ft1_new")
+
+    XCTAssertEqual(manager.list().first?["state"] as? String, "running")
+    XCTAssertNil(manager.list().first?["error"])
+    XCTAssertEqual(store.loadAll().first?.chunkSha256, record.chunkSha256, "what it has of the file is gone")
+    try manager.cancel(record.transferId)
+    waitForEvent(.onCancelled)
+  }
+
   func testAnUploadOfAMissingFileIsRefused() throws {
     let manager = try manager(store: try TransferStore(folder: try temporaryFolder()))
     let request = TransferRequest(transferId: String(repeating: "1", count: 32), token: "ft1_x", host: "127.0.0.1", port: 47748,

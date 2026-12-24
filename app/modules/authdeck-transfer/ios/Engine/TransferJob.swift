@@ -144,6 +144,7 @@ final class TransferJob {
     let source = try openSource(record)
     defer { source.close() }
     let fd = source.fd
+    let openedAt = entry.snapshot.sourceModifiedAt
     let status = try agent.status()
     try checkStatusMatches(status, record)
     let layout = record.layout
@@ -159,6 +160,9 @@ final class TransferJob {
       let ours = entry.snapshot.chunkSha256
       let manifest = try (0..<layout.count).map { index in
         try ours[index] ?? hashFileRange(fd: fd, offset: layout.offset(of: index), length: layout.length(of: index))
+      }
+      if modificationTime(of: fd) != openedAt {
+        try checkStillSame(fd: fd, layout: layout, sent: Dictionary(uniqueKeysWithValues: manifest.enumerated().map { ($0, $1) }))
       }
       do {
         let reply = try agent.finish(["sha256": manifest])
@@ -181,15 +185,18 @@ final class TransferJob {
   private func openSource(_ record: StoredTransfer) throws -> OpenedSource {
     let source = try openUploadSource(record)
     var info = stat()
-    guard fstat(source.fd, &info) == 0, Int64(info.st_size) == record.size, modificationTime(info) == record.sourceModifiedAt else {
+    guard fstat(source.fd, &info) == 0, Int64(info.st_size) == record.size else {
       source.close()
       throw TransferFailure(.sourceChanged, "The file changed since the transfer started. Send it again.")
     }
     let path = source.url.path
-    guard path != record.sourcePath || source.renewedBookmark != nil else { return source }
+    let modifiedAt = modificationTime(info)
+    guard path != record.sourcePath || modifiedAt != record.sourceModifiedAt || source.renewedBookmark != nil else { return source }
     do {
+      if modifiedAt != record.sourceModifiedAt { try checkStillSame(fd: source.fd, layout: record.layout, sent: record.chunkSha256) }
       try entry.update {
         $0.sourcePath = path
+        $0.sourceModifiedAt = modifiedAt
         if let renewed = source.renewedBookmark { $0.sourceBookmark = renewed }
       }
     } catch {
@@ -343,4 +350,10 @@ final class TransferJob {
 
 func modificationTime(_ info: stat) -> Double {
   Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+}
+
+/// When the open file was last changed; nil when the system doesn't say.
+private func modificationTime(of fd: Int32) -> Double? {
+  var info = stat()
+  return fstat(fd, &info) == 0 ? modificationTime(info) : nil
 }

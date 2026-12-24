@@ -167,13 +167,14 @@ final class TransferManager {
     }
   }
 
+  /// Carries on a transfer that is paused, or one that failed: from the chunks it has.
   func resume(_ transferId: String, token: String?, endpoint: [String: Any]? = nil) throws {
     let token = try token.map(validToken)
     let validEnd = try endpoint.map(validEndpoint)
     try queue.sync {
       let managed = try known(transferId)
       let state = managed.entry.snapshot.state
-      guard !state.isFinal else { throw finished(state) }
+      guard !state.isFinal || state == .failed else { throw finished(state) }
       guard !isCancelling(managed) else { throw finished(.cancelled) }
       let endpointChanged = try applyEndpoint(validEnd, to: managed)
       if let job = managed.job {

@@ -301,7 +301,7 @@ class TransferManager internal constructor(
     sharedInbox.dismiss(uris.filterNot { it in inUse })
   }
 
-  /** Every stored transfer; a run the process lost (it was killed) shows as paused. */
+  /** Every stored transfer; a run the process lost (it was killed) shows as paused, or done if its file was saved by then. */
   fun list(): List<StoredTransfer> {
     val forgotten = synchronized(runLock) { pendingForget.toSet() }
     return store.all()
@@ -309,7 +309,8 @@ class TransferManager internal constructor(
       .map { transfer ->
         val runningInProcess = synchronized(runLock) { runs.containsKey(transfer.transferId) }
         val lost = transfer.state == TransferState.RUNNING && !runningInProcess && !background.isScheduled(transfer.transferId)
-        if (lost) store.update(transfer.transferId) { it.copy(state = TransferState.PAUSED) } ?: transfer else transfer
+        val state = if (transfer.saved == null) TransferState.PAUSED else TransferState.DONE
+        if (lost) store.update(transfer.transferId) { it.copy(state = state) } ?: transfer else transfer
       }
   }
 
@@ -354,9 +355,7 @@ class TransferManager internal constructor(
               RunOutcome.Done(savedUri = null, savedName = savedAs)
             }
             Direction.DOWNLOAD -> {
-              val (active, target) = openDownloadTarget(transfer)
-              target.use { TransferRunner(active, api, gate, run.stop, hooks).download(it) }
-              val saved = saver.publish(checkNotNull(active.targetUri) { "a download target was just opened" }, active.name)
+              val saved = transfer.saved ?: receive(transfer) { TransferRunner(it, api, gate, run.stop, hooks) }
               RunOutcome.Done(savedUri = saved.uri, savedName = saved.name)
             }
           }
@@ -588,6 +587,22 @@ class TransferManager internal constructor(
     client.connectionPool.evictAll()
   }
 
+  /** Runs a download into its pending item and returns where the finished file is. */
+  private fun receive(transfer: StoredTransfer, runnerFor: (StoredTransfer) -> TransferRunner): SavedFile {
+    val (active, target) = openDownloadTarget(transfer)
+    var saved: SavedFile? = null
+    target.use {
+      runnerFor(active).download(target) {
+        target.close()
+        val file = saver.publish(checkNotNull(active.targetUri) { "a download target was just opened" }, active.name)
+        // From here it is the person's file: no cancel deletes it, and no other run fetches it again.
+        store.update(active.transferId) { stored -> stored.copy(targetUri = null, savedUri = file.uri, savedName = file.name) }
+        saved = file
+      }
+    }
+    return checkNotNull(saved) { "a download that ends was saved" }
+  }
+
   /** The pending item to write into; a new one (and a fresh start) if the old one expired or was deleted. */
   private fun openDownloadTarget(stored: StoredTransfer): Pair<StoredTransfer, ByteTarget> {
     stored.targetUri?.let { uri -> saver.openTarget(uri)?.let { return stored to it } }
@@ -695,6 +710,10 @@ class TransferManager internal constructor(
   ) : RunHooks {
     private val plan = transfer.plan
     private val meter = meters.getOrPut(transfer.transferId) { ProgressMeter() }
+
+    override fun onSourceChecked(modifiedAt: Long) {
+      if (transfer.sourceModifiedAt != modifiedAt) store.update(transfer.transferId) { it.copy(sourceModifiedAt = modifiedAt) }
+    }
 
     override fun onProgress(bytesDone: Long) {
       if (stop.isStopped) return

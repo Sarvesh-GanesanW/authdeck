@@ -90,6 +90,7 @@ private fun conflictVerdict(refusal: AgentRefusal): FailureVerdict = when (refus
 fun verdictFor(error: IOException): FailureVerdict = when {
   error is AgentRefusal -> verdictFor(error)
   error is SourceUnreadableException -> FailureVerdict.Fatal(TransferErrorCode.SOURCE_UNREADABLE)
+  error is SourceShorterException -> FailureVerdict.Fatal(TransferErrorCode.SOURCE_CHANGED)
   error is TargetWriteException ->
     FailureVerdict.Fatal(if (error.isDiskFull) TransferErrorCode.DISK_FULL else TransferErrorCode.INTERNAL)
   isPinFailure(error) -> FailureVerdict.Fatal(TransferErrorCode.PIN_MISMATCH)

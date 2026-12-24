@@ -287,6 +287,9 @@ function errorText(err: unknown): string {
 /** The native module rejected with this TransferError code. */
 const nativeCode = (err: unknown): string | undefined => (err as { code?: unknown } | null)?.code as string | undefined;
 
+/** Native found another size than the one that was offered: Android calls it a wrong size, an iPhone a file that changed. */
+const isNotAsOffered = (err: unknown): boolean => ['bad_input', 'source_changed'].includes(nativeCode(err) ?? '');
+
 /** Native rejected `forget()` because the cancelled transfer is still unwinding on its worker thread. */
 const isStillStopping = (err: unknown): boolean => {
   const code = nativeCode(err);
@@ -636,7 +639,7 @@ export class TransferController {
     } catch (err) {
       await this.dropLocalTransfer(reply.transferId);
       if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
-      const isOtherSize = nativeCode(err) === 'bad_input';
+      const isOtherSize = isNotAsOffered(err);
       const keepsChanging = isOtherSize && this.measured.has(sendId);
       const anew = isOtherSize && !keepsChanging ? this.measuredAnew(next, reply.size) : null;
       this.putBack(anew ?? next);

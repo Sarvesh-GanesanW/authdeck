@@ -63,6 +63,30 @@ final class UploadSourceTests: XCTestCase {
     }
   }
 
+  func testAFileIsTheSameWhileEveryChunkThatWasSentIsInIt() throws {
+    let file = try temporaryFolder().appendingPathComponent("log.txt")
+    try Data("abcdefghij".utf8).write(to: file)
+    let source = try openUploadSource(uploadRecord(path: file.path, bookmark: nil))
+    defer { source.close() }
+    let layout = ChunkLayout(size: 10, chunkSize: 4)
+    let sent = [0: try hashFileRange(fd: source.fd, offset: 0, length: 4), 2: try hashFileRange(fd: source.fd, offset: 8, length: 2)]
+
+    let writing = try FileHandle(forUpdating: file)
+    defer { try? writing.close() }
+    // Into a chunk that was not sent yet, and onto the end: what is there still belongs together.
+    try writing.seek(toOffset: 5)
+    try writing.write(contentsOf: Data("X".utf8))
+    try writing.seekToEnd()
+    try writing.write(contentsOf: Data("more".utf8))
+    XCTAssertNoThrow(try checkStillSame(fd: source.fd, layout: layout, sent: sent))
+
+    try writing.seek(toOffset: 1)
+    try writing.write(contentsOf: Data("X".utf8))
+    XCTAssertThrowsError(try checkStillSame(fd: source.fd, layout: layout, sent: sent)) {
+      XCTAssertEqual(($0 as? TransferFailure)?.code, .sourceChanged)
+    }
+  }
+
   func testTheBookmarkSurvivesASaveAndALoad() throws {
     let store = try TransferStore(folder: try temporaryFolder())
     let record = uploadRecord(path: "/tmp/x", bookmark: Data([1, 2, 3]))
