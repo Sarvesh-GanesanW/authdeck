@@ -258,12 +258,15 @@ characters.
 `{ transferId, deviceId, idle deadline, hard deadline, revoked }`. Lookup is by hash, so no
 comparison leaks timing about the token.
 
-**Connections.** Both ends send small packets at once (`TCP_NODELAY`; Node's HTTPS server does it by
-itself, the Android module in `Pinning.kt`). Without it, a phone holds its first request back until
-the computer has confirmed the end of the handshake, which a computer with nothing to say puts off
-for 40 ms, for every new connection. The port allows **256 connections** in all and **16 per device**. The phone runs
-at most **3 transfers at once** (uploads and downloads together, the rest wait in its queue) with
-**4 connections** each, so 12 at most, with room left for a transfer's connections that are still
+**Connections.** Both ends send small packets at once (`TCP_NODELAY`): Node's HTTPS server and the
+`URLSession` of an iPhone do so by themselves (the latter was seen in the simulator), on Android the
+module sets it in `Pinning.kt`. Without it, a phone holds its first request back until the computer
+has confirmed the end of the handshake, which a computer with nothing to say puts off for 40 ms, for
+every new connection.
+
+The port allows **256 connections** in all and **16 per device**. The phone runs at most **3
+transfers at once** (uploads and downloads together, the rest wait in its queue) with **4
+connections** each, so 12 at most, with room left for a transfer's connections that are still
 closing while the next one opens. A connection belongs to a device once a request on it shows that
 device's valid token; one over the device's limit gets `503 too_many_connections`, whose message
 says the device is over its connection limit. The phone treats that 503 as **wait**: it waits for
