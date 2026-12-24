@@ -354,6 +354,8 @@ started, or when the person cancels it.
   before 0.6.1 doesn't say, and is asked again after 1, 2, 5, 10 and 30 seconds), a request nobody
   answered, a computer that is out of reach, and Android, which starts no new transfer while the
   app is off screen. The list says what the files wait for, not that something failed.
+- A transfer whose way broke goes on when the computer is connected again. If the link never
+  noticed, it is tried again after 5, 30 and 120 seconds, and anew each time something moved.
 - What can't be sent or saved (no room on either side, the file is gone) moves to "Not sent or
   saved" with its reason. **Try all again** puts all of it back in the queue.
 - The queue and that list are on the phone's disk for a day (about 4,000 files; more wait in memory

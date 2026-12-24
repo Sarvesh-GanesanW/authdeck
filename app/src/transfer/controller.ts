@@ -62,7 +62,8 @@ const GIB = 1024 ** 3;
 export const MAX_RUNNING_TRANSFERS = 3;
 
 /**
- * Waits before the open app resumes a transfer the system paused. Android's own retry can sit
+ * Waits before the open app resumes a transfer the system paused, or whose way to the computer broke
+ * while the computer still answers. Android's own retry can sit
  * queued for many minutes after it stops a job; a fresh start from the open app runs at once.
  * The waits grow so a system that keeps stopping it isn't fought in a tight loop, and they start
  * over once the transfer moves data again.
@@ -286,8 +287,10 @@ const isReasonToWait = (err: unknown): boolean => ['rate_limited', 'offline', 't
 
 const toldWait = (err: unknown): number | undefined => (err as LinkFailure | null)?.retryAfterMs;
 
-/** Codes of transfers the network ended: they go on by themselves when the computer is back. */
-const brokeOff = (row: TransferRow): boolean => row.state === 'failed' && (row.failedBy === 'unreachable' || row.failedBy === 'too_many_retries');
+/** Codes of transfers the network ended: they go on by themselves after a while, and when the computer is back. */
+const NETWORK_CODES: ReadonlySet<TransferErrorCode | undefined> = new Set(['unreachable', 'too_many_retries']);
+
+const brokeOff = (row: TransferRow): boolean => row.state === 'failed' && NETWORK_CODES.has(row.failedBy);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -1456,7 +1459,7 @@ export class TransferController {
       }
       return;
     }
-    this.retryAfterSystemPause(e.transferId);
+    this.retryAfterPause(e.transferId);
   }
 
   private cancelled(transferId: string): void {
@@ -1483,15 +1486,15 @@ export class TransferController {
     this.systemRetryTimers.delete(transferId);
   }
 
-  /** Resumes a transfer the system paused after the next wait in SYSTEM_PAUSE_RETRY_MS; none once they run out. */
-  private retryAfterSystemPause(transferId: string): void {
+  /** Resumes a transfer the system paused, or whose way broke, after the next wait in SYSTEM_PAUSE_RETRY_MS; none once they run out. */
+  private retryAfterPause(transferId: string): void {
     const tries = this.systemRetries.get(transferId) ?? 0;
     const wait = SYSTEM_PAUSE_RETRY_MS[tries];
     if (wait === undefined || this.systemRetryTimers.has(transferId)) return;
     this.systemRetries.set(transferId, tries + 1);
     const timer = setTimeout(() => {
       this.systemRetryTimers.delete(transferId);
-      this.resumeSystemPaused(transferId).catch((err: unknown) =>
+      this.resumeStopped(transferId).catch((err: unknown) =>
         this.deps.say({ tone: 'fail', title: "Couldn't resume a paused file", detail: errorText(err) }),
       );
     }, wait);
@@ -1499,12 +1502,12 @@ export class TransferController {
   }
 
   /**
-   * Resumes the transfer if it still waits on the system and its computer is connected. Offline,
-   * it stays paused: computerChanged resumes it when the link is back.
+   * Resumes the transfer if it still waits on the system or stands where its way broke, and its
+   * computer is connected. Offline, it stays: computerChanged resumes it when the link is back.
    */
-  private async resumeSystemPaused(transferId: string): Promise<void> {
+  private async resumeStopped(transferId: string): Promise<void> {
     const row = this.row(transferId);
-    if (!row || row.state !== 'paused' || row.pauseReason === 'person' || this.saved.pausedByPerson.includes(transferId)) return;
+    if (!row || !(row.state === 'paused' || brokeOff(row)) || row.pauseReason === 'person' || this.saved.pausedByPerson.includes(transferId)) return;
     if (this.deps.computer()?.agentId !== row.agentId) return;
     await this.resumeWithinCap(row, 'resume');
   }
@@ -1541,6 +1544,8 @@ export class TransferController {
     if (row) {
       const failure = this.failureFor(code, row);
       this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure, failedBy: code });
+      // The link may never have noticed, and then no new connection sets it going again.
+      if (NETWORK_CODES.has(code)) this.retryAfterPause(transferId);
       if (isNoRoomHere(code, row)) this.deps.say({ tone: 'fail', ...noRoomOnPhone(row.name, this.roomNeeded(row)) });
     }
     this.notifyTerminal(transferId);

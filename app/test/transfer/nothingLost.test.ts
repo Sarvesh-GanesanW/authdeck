@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it, mock, type TestContext } from 'node:test';
 
-import { MAX_RUNNING_TRANSFERS } from '../../src/transfer/controller';
+import { MAX_RUNNING_TRANSFERS, SYSTEM_PAUSE_RETRY_MS } from '../../src/transfer/controller';
 import { readSavedTransfers } from '../../src/transfer/saved';
 import { readWaiting, type SavedWaiting, waitingText } from '../../src/transfer/waiting';
 import { aRecord, FakeTransferModule } from './fakeNative';
@@ -385,6 +385,52 @@ describe('the connection breaks in the first request', () => {
     await h.controller.computerChanged();
     assert.deepEqual(h.native.callsOf('resume').map((c) => c.transferId).sort(), [first, second].sort());
     assert.ok(h.controller.view().rows.every((r) => r.state === 'running' && r.failure === undefined));
+  });
+});
+
+describe('the way for the files breaks while the computer still answers', () => {
+  beforeEach((t) => clock(t as TestContext));
+
+  it('the file goes on by itself after a while, and stops for good only when that never helps', async () => {
+    const h = harness();
+    computer(h);
+    await h.controller.start();
+    await h.controller.send(files(1));
+    const [{ transferId }] = uploads(h) as [{ transferId: string }];
+    const breaks = () => h.native.emit('onFailed', { transferId, code: 'unreachable', message: 'x' });
+    const resumes = () => h.native.callsOf('resume').length;
+    breaks();
+    assert.equal(h.controller.view().rows[0]!.state, 'failed');
+    await pass(SYSTEM_PAUSE_RETRY_MS[0]);
+    assert.equal(resumes(), 1);
+    assert.equal(h.controller.view().rows[0]!.state, 'running');
+    breaks();
+    await pass(SYSTEM_PAUSE_RETRY_MS[1]);
+    breaks();
+    await pass(SYSTEM_PAUSE_RETRY_MS[2]);
+    breaks();
+    await pass(10 * 60_000);
+    assert.equal(resumes(), 3, 'a way that is closed is not tried for ever');
+    assert.equal(h.controller.view().rows[0]!.failure!.canRetry, true);
+
+    await h.controller.retry(transferId);
+    h.native.emit('onProgress', { transferId, bytesDone: 5, bytesTotal: MB, bytesPerSecond: 5 });
+    breaks();
+    await pass(SYSTEM_PAUSE_RETRY_MS[0]);
+    assert.equal(resumes(), 5, 'once something moved it begins anew');
+  });
+
+  it('but not when the person took it off the list, or the fault is another', async () => {
+    const h = harness();
+    computer(h);
+    await h.controller.start();
+    await h.controller.send(files(2));
+    const [first, second] = uploads(h).map((u) => u.transferId) as [string, string];
+    h.native.emit('onFailed', { transferId: first, code: 'unreachable', message: 'x' });
+    h.native.emit('onFailed', { transferId: second, code: 'disk_full', message: 'x' });
+    await h.controller.remove(first);
+    await pass(10 * 60_000);
+    assert.equal(h.native.callsOf('resume').length, 0);
   });
 });
 
