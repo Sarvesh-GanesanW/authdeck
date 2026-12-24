@@ -36,12 +36,12 @@ const MAX_NAME = 1024;
 /** As long as a computer takes a `requestId`. */
 const MAX_SEND_ID = 64;
 
-/** The text to write: all of it, or the first half, quarter… of each list that fits. */
+/** The text to write: all of it, or the first of each list, as many as fit. */
 export function waitingText(waiting: SavedWaiting): string {
   let text = JSON.stringify(waiting);
   let keep = Math.max(waiting.sends.length, waiting.saves.length, waiting.unsent.length);
   while (text.length > MAX_WAITING_TEXT) {
-    keep = Math.floor(keep / 2);
+    keep = Math.floor((keep * 0.99 * MAX_WAITING_TEXT) / text.length);
     text = JSON.stringify({ ...waiting, sends: waiting.sends.slice(0, keep), saves: waiting.saves.slice(0, keep), unsent: waiting.unsent.slice(0, keep) });
   }
   return text;

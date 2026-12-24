@@ -47,7 +47,7 @@ describe('the files that wait, on disk', () => {
     const text = waitingText(many(40_000));
     assert.ok(text.length <= MAX_WAITING_TEXT);
     const { sends, saves, unsent } = readWaiting(text)!;
-    assert.ok(sends.length > 2_000);
+    assert.ok(text.length > 0.95 * MAX_WAITING_TEXT, 'as many as there is room for');
     assert.deepEqual([sends[0], sends.at(-1), saves, unsent], [aSend(1), aSend(sends.length), WAITING.saves, WAITING.unsent]);
   });
 });

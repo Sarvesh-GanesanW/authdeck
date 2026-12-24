@@ -616,8 +616,8 @@ export class TransferController {
   }
 
   private newSendId(): string {
-    const some = () => Math.random().toString(36).slice(2, 12);
-    return `send-${some()}${some()}`;
+    const some = () => Math.random().toString(36).slice(2, 10);
+    return some() + some();
   }
 
   /** Asks for notifications the first time. A transfer runs with and without them. */
@@ -635,7 +635,10 @@ export class TransferController {
 
   /** Cancel for everything that waits to start, either way. */
   async cancelWaiting(): Promise<void> {
-    for (const { sendId } of this.view().queuedSends) this.cancelQueuedSend(sendId);
+    const sends = this.view().queuedSends;
+    this.update({ queuedSends: [] });
+    for (const { sendId } of sends) this.settled(sendId);
+    this.letGo(sends.map(({ file }) => file.uri));
     await this.declineAll(this.view().queued.map((offer) => offer.offerId));
   }
 

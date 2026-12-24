@@ -1179,6 +1179,20 @@ describe('picked and shared files', () => {
   });
 });
 
+describe('thousands of files', () => {
+  it('that wait are cancelled in one step, not redrawn one by one', async () => {
+    const h = harness({ computer: null });
+    h.setChosen(MAC);
+    await h.controller.start();
+    await h.controller.send(files(5_000));
+    let changes = 0;
+    h.controller.store.subscribe(() => changes++);
+    await h.controller.cancelWaiting();
+    assert.deepEqual(waitingNames(h), []);
+    assert.ok(changes <= 2, `${changes} changes`);
+  });
+});
+
 describe('many files from the computer', () => {
   it('a thousand are listed, counted for each computer', async () => {
     const h = harness();
