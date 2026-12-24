@@ -34,7 +34,7 @@ What a key can do:
 
 You start with four pages of keys (Code, Git, Run and Apps) set up for VS Code on your system, and one for 2FA codes. Tap Edit to move keys around, change what they do or add your own. AuthDeck can also switch pages for you when you change apps on your computer.
 
-Keys click when you press them (you can turn that off), a small dot on each key shows how its last action went, and a running command walks a thin line around its key. There are three colour schemes: Paper, Ink and Tide.
+A small dot on each key shows how its last action went. There are three colour schemes: Paper, Ink and Tide.
 
 A built-in authenticator:
 - 2FA codes are made on your phone or tablet, and work with no network.
@@ -53,7 +53,6 @@ Send files, both ways:
 Env sets, for a project's .env secrets:
 - A set is one file in your project's git repo. Variable names are readable; values are encrypted so that only member phones and tablets can open them.
 - Your phone approves every use. Run a command with the authdeck command on your computer, tap Allow, and the values go into that one process. Allow for 15 minutes to skip the tap for the next runs on that computer.
-- Your computer never stores the set's key.
 - Every change is signed by the device that made it, and the app shows who changed what from the git history.
 - Add your own devices with a six-digit check code, and teammates after comparing six key words.
 - Removing someone makes a new key and lists the variables to change at their providers.
@@ -73,6 +72,10 @@ Send photos, videos and files between your phone and your computer, straight ove
 Your deck in Groundwork: allow it once in AuthDeck Agent, and press your keys in the browser.
 AuthDeck Agent can show the deck on the computer itself, with no phone.
 Your keys, settings and codes stay as they are. Update AuthDeck Agent on your computer too.
+
+On Google Play only, add this line at the end (App Review doesn't want other phone systems in these texts):
+
+QR codes are now read without Google's reader.
 
 ## Keywords (App Store, 100 max, comma separated, no spaces)
 

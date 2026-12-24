@@ -4,7 +4,7 @@ Effective TBD (the day version 0.6.0 is released). Applies to the AuthDeck app f
 
 ## The short version
 
-We collect nothing. There's no account, no analytics of ours, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository, or through a Groundwork project you connect, if you choose to. A website sees keys of yours only once you put its address on a list in AuthDeck Agent. One library in the Android app, Google's reader for QR codes, sends Google technical data about itself; see "Third parties" below.
+We collect nothing. There's no account, no analytics of ours, no advertising, and no server of ours between your devices. Everything the app and agent do happens between your phone or tablet and the computers you pair it with, or, if you use the computer deck, inside your computer. Files you send between your phone and your computer go directly between the two over your local network, never through any server, and AuthDeck never sees them. Env sets add an encrypted file to your own project, which you share through your own git repository, or through a Groundwork project you connect, if you choose to. A website sees keys of yours only once you put its address on a list in AuthDeck Agent. The app sends nothing to anybody else, on iPhone and on Android.
 
 ## What stays on your phone or tablet
 
@@ -99,7 +99,7 @@ The app uses the camera only to scan QR codes:
 - the 2FA setup codes that websites show
 - the export codes from Google Authenticator
 
-Images are read on your device and are not saved or sent anywhere. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access. The computer deck doesn't use the camera.
+Images are read on your device and are not saved or sent anywhere. On Android the app reads the codes itself, with the open source library ZXing. The 2FA secret read from a QR code is stored encrypted in your vault. You can pair by PIN and type 2FA keys by hand, and never grant camera access. The computer deck doesn't use the camera.
 
 ## Face ID, fingerprint and passcode
 
@@ -121,11 +121,9 @@ AuthDeck is not directed at children, and we collect no personal information fro
 
 ## Third parties
 
-We put no analytics, advertising, crash reporting or tracking into the app or AuthDeck Agent, and neither of them checks for updates.
+We put no analytics, advertising, crash reporting or tracking into the app or AuthDeck Agent, and neither of them checks for updates. No library in them reports to its maker. The Android app contains no part of Google's ML Kit, Play services or Firebase.
 
-One library in the Android app reports to its maker. On Android the app reads QR codes with Google's ML Kit, which runs on your phone: the picture from the camera stays there. ML Kit does send Google technical data about itself and the device it runs on: the device's maker, model and Android version, the app's name and version, an identifier for this installation, how fast it ran, its settings, the size of what went in and came out, and error codes. Google says it uses this for diagnostics and usage analytics, encrypts it on the way and passes it to nobody else (see [Google's description](https://developers.google.com/ml-kit/android-data-disclosure) and the [ML Kit terms](https://developers.google.com/ml-kit/terms)). Google describes no way to turn this off.
-
-The iPhone and iPad app and AuthDeck Agent contain nothing of this kind.
+Older versions were different. Up to version 0.5, the Android app read QR codes with Google's ML Kit, which sends Google technical data about itself ([what it sends](https://developers.google.com/ml-kit/android-data-disclosure)). It also asked the Play services on the phone for Google's newest emoji font. And up to version 0.5, the browser engine inside AuthDeck Agent fetched a spelling dictionary from a server of Google the first time it started on Linux, and by its maker's description on Windows. The pictures from the camera, your keys and your codes were never part of any of this.
 
 ## This website
 

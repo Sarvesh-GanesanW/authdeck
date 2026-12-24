@@ -2,7 +2,7 @@
 
 Both forms ask about data the developer, or a third party, gets from the app. The developer gets nothing and runs no server. What the user puts into the app goes only to a computer they own and paired themselves, over an encrypted connection on their own network, and neither store treats that as collection.
 
-The one exception is in the Android build: Google's ML Kit, which reads QR codes, sends Google technical data about itself ([what it sends](https://developers.google.com/ml-kit/android-data-disclosure)). Google Play counts what a library sends as collection, so Play's answer is yes. The iPhone and iPad build has no such library, so Apple's answer is that no data is collected.
+No library in the app sends anything to its maker either. Up to version 0.5 the Android app read QR codes with Google's ML Kit, which sends Google technical data about itself, so Play's answer was yes. Since 0.6.0 the app reads them itself with ZXing, and it holds no part of ML Kit, Play services or Firebase (`npm run release:android` looks into every package and stops if there is one). Both stores get the same answer: no data is collected.
 
 Env sets (0.4) don't change this. The app sends a set's values only to the user's own paired computer, encrypted end to end to the one process or grant the user allowed. The set file the agent writes into the user's project holds the values encrypted with keys only member devices have. The file also holds, in clear, variable names, member labels (the person's name, which the app asks for once, and the device's name), public keys and times. AuthDeck never commits or pushes it and never contacts a git host. The user commits and pushes it with their own git, to a repo they chose, as with any other file in their project. Teammates' devices read it from their own copy of that repo. Nothing passes through the developer.
 
@@ -14,16 +14,9 @@ File transfer (0.5) and websites (0.6) don't change it either. Files the user pi
 
 | Question | Answer |
 | --- | --- |
-| Does your app collect or share any of the required user data types? | **Yes** (collected by ML Kit; nothing is shared) |
+| Does your app collect or share any of the required user data types? | **No** |
 
-The data types to declare, both from ML Kit:
-
-| Data type | What it is | Collected | Shared | Required | Purpose |
-| --- | --- | --- | --- | --- | --- |
-| Device or other IDs | An identifier ML Kit makes for the installation | Yes | No | Yes | Analytics |
-| App info and performance: Diagnostics | Device model and Android version, app name and version, speed, settings, input and output sizes, error codes | Yes | No | Yes | Analytics |
-
-Nothing else the app touches is collected:
+Nothing the app touches is collected:
 
 | What | Where it goes | Why it isn't collection |
 | --- | --- | --- |
@@ -47,7 +40,6 @@ Nothing else the app touches is collected:
 
 | Question | Answer |
 | --- | --- |
-| Is all of the user data collected by your app encrypted in transit? | Yes (ML Kit sends it over HTTPS) |
 | Do you provide a way for users to request that their data is deleted? | No: the developer holds none of it. Uninstalling removes everything the app stored on the phone |
 | Independent security review | No |
 
@@ -56,7 +48,7 @@ Nothing else the app touches is collected:
 The release manifest keeps only:
 
 - `CAMERA`: scanning pairing, 2FA setup and Google Authenticator export QR codes.
-- `INTERNET`: the WebSocket connection to the agent on the LAN, and ML Kit's reports to Google.
+- `INTERNET`: the connections to the agent on the LAN, for the keys and for files.
 - `ACCESS_NETWORK_STATE`: reading the phone's own IP address to scan the local network.
 - `VIBRATE`: haptic feedback on key presses.
 - `MODIFY_AUDIO_SETTINGS` (from expo-audio): key click sounds.
