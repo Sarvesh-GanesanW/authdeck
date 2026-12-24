@@ -10,18 +10,26 @@ export class AgentError extends Error {
   readonly hint?: string;
   /** Not sent to the tablet; lets the desktop app name the setting to turn on. */
   readonly permission?: MacPermission;
+  /** The same request may be asked again after this long. */
+  readonly retryAfterMs?: number;
 
-  constructor(code: ErrorCode, message: string, hint?: string, permission?: MacPermission) {
+  constructor(code: ErrorCode, message: string, hint?: string, permission?: MacPermission, retryAfterMs?: number) {
     super(message);
     this.name = 'AgentError';
     this.code = code;
     this.hint = hint;
     this.permission = permission;
+    this.retryAfterMs = retryAfterMs;
   }
 
   toProtocol(): ProtocolError {
     // A message can quote a path or a command's output: never more than the app takes.
-    return sendableError(this.hint ? { code: this.code, message: this.message, hint: this.hint } : { code: this.code, message: this.message });
+    return sendableError({
+      code: this.code,
+      message: this.message,
+      ...(this.hint ? { hint: this.hint } : {}),
+      ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
+    });
   }
 }
 
@@ -51,8 +59,8 @@ export function badRequest(message: string): AgentError {
   return new AgentError('bad_request', message);
 }
 
-export function rateLimited(message: string): AgentError {
-  return new AgentError('rate_limited', message);
+export function rateLimited(message: string, retryAfterMs?: number): AgentError {
+  return new AgentError('rate_limited', message, undefined, undefined, retryAfterMs);
 }
 
 /** A key aimed at an app that isn't running: the agent never starts it, and says so on the key. */

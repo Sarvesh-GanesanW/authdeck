@@ -63,6 +63,7 @@ export function sendableError(error: ProtocolError): ProtocolError {
   // The code is one of the protocol's own short names; only the text can grow.
   const sent: ProtocolError = { code: error.code, message: clip(error.message, RESULT_LIMITS.errorText) };
   if (error.hint !== undefined) sent.hint = clip(error.hint, RESULT_LIMITS.errorText);
+  if (error.retryAfterMs !== undefined) sent.retryAfterMs = error.retryAfterMs;
   return sent;
 }
 

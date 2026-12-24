@@ -16,6 +16,7 @@ import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import { connectionKey, MAX_SOCKETS_PER_DEVICE } from './connections';
+import type { FinishedTransfer, FinishedTransfers } from './finished';
 import { placeWithoutOverwrite } from './names';
 import {
   chunkCount,
@@ -32,7 +33,7 @@ import {
   type TransferStore,
   type UploadRecord,
 } from './records';
-import type { TokenStore } from './tokens';
+import type { TokenCheck, TokenStore } from './tokens';
 
 const READ_BUFFER_BYTES = 1024 * 1024;
 const RECEIVED_FILE_MODE = 0o644;
@@ -54,6 +55,8 @@ export interface TransferFaults {
 export interface RouteContext {
   tokens: TokenStore;
   transfers: TransferStore;
+  /** Transfers that are through, for a phone that never got the reply to its finish. */
+  finished: FinishedTransfers;
   faults: TransferFaults;
   now: () => number;
   /** Whether the device is still paired: tokens of an unpaired device stop at once. */
@@ -322,6 +325,8 @@ export class TransferRoutes {
     const match = ROUTE.exec(new URL(req.url ?? '/', 'https://agent').pathname);
     if (!match) throw new HttpError(404, 'not_found', 'No such route.');
     const [, id = '', action, rawIndex] = match;
+    const finished = this.ctx.finished.get(id);
+    if (finished) return this.answerAgain(req, res, finished, action);
     const record = await this.authorize(req, id);
     if (action === undefined && req.method === 'GET') return sendJson(res, 200, statusBody(record));
     if (rawIndex !== undefined && req.method === 'PUT') return this.putChunk(req, res, record, rawIndex);
@@ -332,22 +337,34 @@ export class TransferRoutes {
     throw new HttpError(405, 'method_not_allowed', `${req.method} is not allowed here.`);
   }
 
-  private async authorize(req: http.IncomingMessage, id: string): Promise<TransferRecord> {
-    const check = this.ctx.tokens.check(bearerToken(req), id);
+  /**
+   * A transfer that is through, asked about again: the connection broke before the reply to its
+   * finish arrived. Its own device may look at it and finish it once more, and hears the same.
+   */
+  private answerAgain(req: http.IncomingMessage, res: http.ServerResponse, { record, reply }: FinishedTransfer, action: string | undefined): void {
+    const isFinish = action === 'finish' && req.method === 'POST';
+    const token = bearerToken(req);
+    const deviceId = this.pairedDevice(isFinish ? this.ctx.tokens.checkFinish(token, record.id) : this.ctx.tokens.check(token, record.id));
+    this.claimFor(req, record, deviceId);
+    if (isFinish) return sendJson(res, 200, reply);
+    if (action === undefined && req.method === 'GET') return sendJson(res, 200, statusBody(record));
+    throw new HttpError(404, 'transfer_unknown', 'The transfer is finished.');
+  }
+
+  /** The device a token stands for: 401 when the token is no good, 403 when the device is no longer paired. */
+  private pairedDevice(check: TokenCheck): string {
     if (!check.ok && check.refusal === 'device_unpaired') throw new HttpError(403, 'device_mismatch', 'This device is no longer paired with the computer.');
     if (!check.ok) throw new HttpError(401, check.refusal, 'Ask the agent for a new transfer token over the paired link.');
     const { deviceId } = check.grant;
     if (!this.ctx.isPaired(deviceId)) throw new HttpError(403, 'device_mismatch', 'This device is no longer paired with the computer.');
+    return deviceId;
+  }
+
+  private async authorize(req: http.IncomingMessage, id: string): Promise<TransferRecord> {
+    const deviceId = this.pairedDevice(this.ctx.tokens.check(bearerToken(req), id));
     const record = this.ctx.transfers.get(id);
     if (!record) throw new HttpError(404, 'transfer_unknown', 'The agent has no such transfer; start it again.');
-    if (record.deviceId !== deviceId) throw new HttpError(403, 'device_mismatch', 'This transfer belongs to another device.');
-    if (!this.ctx.claimConnection(connectionKey(req.socket.remoteAddress, req.socket.remotePort), deviceId)) {
-      throw new HttpError(
-        503,
-        'too_many_connections',
-        `This device is over its limit of ${MAX_SOCKETS_PER_DEVICE} connections to the computer. Wait for one of its transfers to finish, then try again.`,
-      );
-    }
+    this.claimFor(req, record, deviceId);
     const now = this.ctx.now();
     record.activeAt = now;
     if (record.startedAt === null) {
@@ -357,6 +374,25 @@ export class TransferRoutes {
       if (this.ctx.transfers.get(id) !== record) throw transferGone();
     }
     return record;
+  }
+
+  /** The transfer must be this device's, and the device within its number of connections. */
+  private claimFor(req: http.IncomingMessage, record: TransferRecord, deviceId: string): void {
+    if (record.deviceId !== deviceId) throw new HttpError(403, 'device_mismatch', 'This transfer belongs to another device.');
+    if (!this.ctx.claimConnection(connectionKey(req.socket.remoteAddress, req.socket.remotePort), deviceId)) {
+      throw new HttpError(
+        503,
+        'too_many_connections',
+        `This device is over its limit of ${MAX_SOCKETS_PER_DEVICE} connections to the computer. Wait for one of its transfers to finish, then try again.`,
+      );
+    }
+  }
+
+  /** This finish waited for another one of the same transfer: it hears what that one did, or that the transfer was cancelled. */
+  private endedMeanwhile(res: http.ServerResponse, record: TransferRecord): void {
+    const finished = this.ctx.finished.get(record.id);
+    if (!finished) throw transferGone();
+    sendJson(res, 200, finished.reply);
   }
 
   /** Takes a fault once: true the first time the chunk matches, false ever after. */
@@ -556,7 +592,7 @@ export class TransferRoutes {
   }
 
   private async placeUpload(res: http.ServerResponse, record: UploadRecord, manifest: unknown): Promise<void> {
-    if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
+    if (this.ctx.transfers.get(record.id) !== record) return this.endedMeanwhile(res, record);
     const missing = missingChunks(record);
     if (missing.length > 0) throw new HttpError(409, 'chunks_missing', 'Send the missing chunks first.', { chunks: missing });
     const mismatched = mismatchedChunks(record, manifest);
@@ -584,11 +620,13 @@ export class TransferRoutes {
     await this.ctx.markPart(record);
     const savedAs = await placeWithoutOverwrite(record.partFile, record.receiveDir, record.name);
     await this.assertPlacedIsPart(record, handle, savedAs);
+    const reply = { savedAs, size: record.size };
+    this.ctx.finished.add(record, reply);
     await this.closeFile(record.id);
     this.ctx.tokens.revokeTransfer(record.id);
     await this.ctx.transfers.remove(record.id);
     await this.ctx.uploaded(record, savedAs);
-    sendJson(res, 200, { savedAs, size: record.size });
+    sendJson(res, 200, reply);
   }
 
   // Download --------------------------------------------------------------------------------------
@@ -713,15 +751,17 @@ export class TransferRoutes {
 
   private finishDownload(res: http.ServerResponse, record: DownloadRecord): Promise<void> {
     return this.exclusive(record.id, async () => {
-      if (this.ctx.transfers.get(record.id) !== record) throw transferGone();
+      if (this.ctx.transfers.get(record.id) !== record) return this.endedMeanwhile(res, record);
       const missing = missingChunks(record);
       if (missing.length > 0) throw new HttpError(409, 'chunks_missing', 'Read every chunk before finishing.', { chunks: missing });
+      const reply = { size: record.size };
+      this.ctx.finished.add(record, reply);
       this.ctx.tokens.revokeTransfer(record.id);
       await this.ctx.transfers.remove(record.id);
       await this.abortInFlight(record.id);
       await this.closeFile(record.id);
       this.ctx.downloaded(record);
-      sendJson(res, 200, { size: record.size });
+      sendJson(res, 200, reply);
     });
   }
 

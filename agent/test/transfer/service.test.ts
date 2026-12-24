@@ -461,7 +461,6 @@ describe('offers from the computer', () => {
     assert.deepEqual(event.data, { offerId: offered.offerId, name: 'Holiday.mov', size: content.length });
     const pull = (await phone.request('file.pull', { offerId: offered.offerId, chunkSize: MIB })).result;
     assert.deepEqual([pull.name, pull.size, pull.chunkSize, pull.port, pull.spkiSha256], ['Holiday.mov', content.length, MIB, TEST_PORTS.serviceTransfer, h.files.endpoint.spkiSha256]);
-    assert.equal((await phone.request('file.pull', { offerId: offered.offerId })).error?.code, 'not_found', 'an offer is pulled once');
     const pieces: Buffer[] = [];
     for (const [start, end] of [[0, MIB - 1], [MIB, MIB + 4]] as const) {
       const chunk = await call(h, 'GET', `/ft/v1/transfers/${pull.transferId}/data`, pull.token, undefined, { headers: { range: `bytes=${start}-${end}` } });
@@ -469,6 +468,7 @@ describe('offers from the computer', () => {
       pieces.push(chunk.bytes);
     }
     assert.deepEqual(Buffer.concat(pieces), content);
+    assert.equal((await phone.request('file.pull', { offerId: offered.offerId })).error?.code, 'not_found', 'an offer is pulled once');
     const status = await call(h, 'GET', `/ft/v1/transfers/${pull.transferId}`, pull.token);
     assert.deepEqual(status.json.chunks.map((c: { sha256: string }) => c.sha256), [sha(pieces[0]!), sha(pieces[1]!)]);
     assert.equal((await call(h, 'GET', `/ft/v1/transfers/${pull.transferId}/data`, pull.token, undefined, { headers: { range: 'bytes=0-9' } })).json.error, 'range_not_chunk');

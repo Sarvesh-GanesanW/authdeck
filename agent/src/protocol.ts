@@ -472,6 +472,8 @@ export interface ProtocolError {
   message: string;
   /** How to fix it, when there is a fix (e.g. which setting to change, what to install). */
   hint?: string;
+  /** `rate_limited` on `file.*`: ask again after this many milliseconds. Agents before 0.6.1 don't say, apps before it don't read it. */
+  retryAfterMs?: number;
 }
 
 export type Response<M extends Method = Method> =

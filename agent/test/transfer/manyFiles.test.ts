@@ -1,0 +1,400 @@
+/**
+ * Many files at once, and a Wi-Fi that drops at the wrong moment: no file may get lost on the way.
+ * A phone that sends what it announced is never refused, one that floods is held back and told how
+ * long to wait, offers wait their turn, and a finish whose reply was lost is answered again.
+ */
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import https from 'node:https';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import type { AgentError } from '../../src/errors';
+import type { TransferEvent } from '../../src/events';
+import type { FileEventMessage } from '../../src/protocol';
+import { FILE_REQUEST_CEILING, FILE_REQUEST_RATE, RequestAllowance } from '../../src/transfer/allowance';
+import { CERT_FILE } from '../../src/transfer/cert';
+import {
+  FileTransfers,
+  MAX_OFFERS_PER_DEVICE,
+  MAX_OPEN_TRANSFERS_PER_DEVICE,
+  OFFER_IN_LINE_TTL_MS,
+  UNSTARTED_TTL_MS,
+  type FileTransfersDeps,
+} from '../../src/transfer/service';
+import { tempDir } from './helpers';
+
+const MIB = 1024 * 1024;
+/** More files than the requests a phone may have open: what is beyond has to come back by itself. */
+const MANY = FILE_REQUEST_RATE.burst + 8;
+const sha = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
+
+interface Ticket {
+  transferId: string;
+  token: string;
+}
+
+interface Reply {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+interface Rig {
+  files: FileTransfers;
+  receiveDir: string;
+  events: TransferEvent[];
+  paired: Set<string>;
+  /** What the link sent to a device. */
+  sent: { deviceId: string; message: FileEventMessage }[];
+  advance: (ms: number) => void;
+  /** A file.* request of a paired phone. */
+  ask: (method: string, params: Record<string, unknown>, deviceId?: string) => Promise<any>;
+  /** A request on the transfer port over kept-open connections. */
+  call: (method: string, urlPath: string, token: string, body?: Buffer) => Promise<Reply>;
+  /** A small file on this computer. */
+  source: (name: string, content?: string) => string;
+}
+
+let stop: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  await stop?.();
+  stop = null;
+});
+
+async function startRig(overrides: Partial<FileTransfersDeps> = {}): Promise<Rig> {
+  let now = 1_700_000_000_000;
+  const root = tempDir('authdeck-many-');
+  const home = path.join(root, 'home');
+  const receiveDir = path.join(root, 'Received');
+  const outbox = path.join(root, 'outbox');
+  fs.mkdirSync(outbox, { recursive: true });
+  const events: TransferEvent[] = [];
+  const sent: Rig['sent'] = [];
+  const paired = new Set(['phone', 'tablet']);
+  const files = await FileTransfers.start({
+    home,
+    port: 0,
+    host: '127.0.0.1',
+    receiveDir: () => receiveDir,
+    isPaired: (deviceId) => paired.has(deviceId),
+    deviceName: (deviceId) => deviceId,
+    platform: 'linux',
+    log: () => {},
+    emit: (event) => events.push(event),
+    now: () => now,
+    freeBytes: async () => 100 * 1024 ** 3,
+    markReceived: async () => {},
+    ...overrides,
+  });
+  files.bind({ sendTo: (deviceId, message) => sent.push({ deviceId, message }), connected: () => new Set(['phone']) });
+  const agent = new https.Agent({ keepAlive: true, maxSockets: 3 });
+  const ca = fs.readFileSync(path.join(home, CERT_FILE));
+  stop = async () => {
+    agent.destroy();
+    await files.stop();
+  };
+  return {
+    files,
+    receiveDir,
+    events,
+    paired,
+    sent,
+    advance: (ms) => (now += ms),
+    ask: (method, params, deviceId = 'phone') => files.handleLink(deviceId, method, params),
+    call: (method, urlPath, token, body) =>
+      new Promise((resolve, reject) => {
+        const request = https.request(
+          { host: '127.0.0.1', port: files.port, method, path: urlPath, ca, checkServerIdentity: () => undefined, agent, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-length': body.length } : {}) } },
+          (response) => {
+            const pieces: Buffer[] = [];
+            response.on('data', (piece: Buffer) => pieces.push(piece));
+            response.on('end', () => {
+              const text = Buffer.concat(pieces).toString('utf8');
+              resolve({ status: response.statusCode ?? 0, body: String(response.headers['content-type']).startsWith('application/json') ? JSON.parse(text) : {} });
+            });
+          },
+        );
+        request.on('error', reject);
+        request.end(body);
+      }),
+    source: (name, content = 'hello') => {
+      const file = path.join(outbox, name);
+      fs.writeFileSync(file, content);
+      return file;
+    },
+  };
+}
+
+const finishBody = (...hashes: string[]) => Buffer.from(JSON.stringify({ sha256: hashes }));
+const finish = (h: Rig, ticket: Ticket, body = finishBody()) => h.call('POST', `/ft/v1/transfers/${ticket.transferId}/finish`, ticket.token, body);
+
+/** The refusal of a request that must not go through. */
+async function refusal(request: Promise<unknown>): Promise<AgentError> {
+  return request.then(
+    () => assert.fail('the request went through'),
+    (err: AgentError) => err,
+  );
+}
+
+describe('how many files a phone may send', () => {
+  it('a phone that sends what it announced is never refused, however many files it has', async () => {
+    const h = await startRig();
+    // The clock stands still, so nothing comes back by waiting: only by the files that arrived.
+    for (let i = 0; i < MANY; i++) {
+      const offer = await h.ask('file.offer', { name: `photo-${i}.jpg`, size: 0 });
+      assert.equal((await finish(h, offer)).status, 200);
+    }
+    assert.equal(fs.readdirSync(h.receiveDir).filter((name) => name.startsWith('photo-')).length, MANY);
+  });
+
+  it('the same for files it takes from the computer', async () => {
+    const h = await startRig();
+    const source = h.source('empty.txt', '');
+    for (let i = 0; i < MANY; i++) {
+      const { offerId } = await h.files.offerToDevice('phone', source);
+      const ticket = await h.ask('file.pull', { offerId });
+      assert.equal((await finish(h, ticket)).status, 200);
+    }
+  });
+
+  it('a phone that announces and sends nothing is held back, and told how long to wait', async () => {
+    const h = await startRig();
+    for (let i = 0; i < FILE_REQUEST_RATE.burst; i++) {
+      const offer = await h.ask('file.offer', { name: 'a.bin', size: 1 });
+      await h.ask('file.cancel', { transferId: offer.transferId });
+    }
+    const refused = await refusal(h.ask('file.offer', { name: 'a.bin', size: 1 }));
+    assert.equal(refused.code, 'rate_limited');
+    assert.equal(refused.retryAfterMs, FILE_REQUEST_RATE.refillMs);
+    assert.deepEqual(refused.toProtocol(), { code: 'rate_limited', message: refused.message, retryAfterMs: FILE_REQUEST_RATE.refillMs });
+    h.advance(refused.retryAfterMs!);
+    assert.ok((await h.ask('file.offer', { name: 'a.bin', size: 1 })).token, 'after the wait it goes through');
+    assert.equal((await refusal(h.ask('file.offer', { name: 'a.bin', size: 1 }))).code, 'rate_limited');
+    assert.ok((await h.ask('file.offer', { name: 'a.bin', size: 1 }, 'tablet')).token, 'another device is not held back with it');
+  });
+
+  it('asking for transfers that are not there gives nothing back', async () => {
+    const h = await startRig();
+    const ask = () => refusal(h.ask('file.token', { transferId: crypto.randomBytes(16).toString('hex') }));
+    for (let i = 0; i < FILE_REQUEST_RATE.burst; i++) assert.equal((await ask()).code, 'not_found');
+    assert.equal((await ask()).code, 'rate_limited');
+  });
+
+  it('declining many files is no flood', async () => {
+    const h = await startRig();
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    putInLine(h, MANY);
+    for (const id of [offerId, ...copyIds(MANY)]) await h.ask('file.cancel', { offerId: id });
+    assert.equal(h.events.filter((e) => e.type === 'transfer.offerEnded' && e.outcome === 'declined').length, MANY + 1);
+  });
+
+  it('1,000 small files as fast as a phone ever sent them are not held back; a flood of files that arrive is', () => {
+    let now = 0;
+    const allowance = new RequestAllowance(() => now);
+    const sent = (files: number, everyMs: number): number => {
+      for (let i = 0; i < files; i++) {
+        try {
+          allowance.take();
+        } catch {
+          return i;
+        }
+        allowance.giveBack(1);
+        now += everyMs;
+      }
+      return files;
+    };
+    // 138 a second: the most measured, with no Wi-Fi between phone and computer.
+    assert.equal(sent(5000, 1000 / 138), 5000);
+    now += 60_000;
+    assert.ok(sent(5000, 1) < 2000, 'a thousand files a second go on for ever');
+    assert.throws(() => allowance.take(), (err: AgentError) => err.code === 'rate_limited' && err.retryAfterMs! > 0 && err.retryAfterMs! <= FILE_REQUEST_CEILING.refillMs);
+  });
+
+  it('a phone with 16 transfers open hears when to ask again, not that its file is refused for good', async () => {
+    const h = await startRig();
+    for (let i = 0; i < MAX_OPEN_TRANSFERS_PER_DEVICE; i++) await h.ask('file.offer', { name: 'a.bin', size: 1 });
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    for (const request of [h.ask('file.offer', { name: 'a.bin', size: 1 }), h.ask('file.pull', { offerId })]) {
+      const refused = await refusal(request);
+      assert.equal(refused.code, 'rate_limited');
+      assert.ok(refused.retryAfterMs! >= 1000, `told to ask again in ${refused.retryAfterMs} ms`);
+    }
+  });
+});
+
+/** Ids for offers that putInLine makes. */
+const copyIds = (count: number) => Array.from({ length: count }, (_, i) => i.toString(16).padStart(32, '0'));
+
+/** Puts copies of the one offer there is behind it: many offers without opening a file for each. */
+function putInLine(h: Rig, count: number): void {
+  const { offers } = h.files as unknown as { offers: Map<string, { offerId: string }> };
+  const [first] = offers.values();
+  for (const offerId of copyIds(count)) offers.set(offerId, { ...first!, offerId });
+}
+
+describe('many files from the computer', () => {
+  const offered = (h: Rig) => h.sent.map(({ message }) => message.data.offerId);
+
+  it('every file waits its turn, and an app that lists only 64 hears of each later one again once it can', async () => {
+    const h = await startRig();
+    const source = h.source('a.txt');
+    const offers: string[] = [];
+    for (let i = 0; i < 66; i++) offers.push((await h.files.offerToDevice('phone', source)).offerId);
+    assert.deepEqual(offered(h), offers);
+    h.sent.length = 0;
+    await h.ask('file.pull', { offerId: offers[0]! });
+    await h.ask('file.cancel', { offerId: offers[1]! });
+    assert.deepEqual(offered(h), [offers[64], offers[65]]);
+    h.sent.length = 0;
+    h.files.deviceSignedIn('phone');
+    assert.deepEqual(offered(h), offers.slice(2));
+  });
+
+  it('refuses only past what the app lists, and says so', async () => {
+    const h = await startRig();
+    const source = h.source('a.txt');
+    await h.files.offerToDevice('phone', source);
+    putInLine(h, MAX_OFFERS_PER_DEVICE - 2);
+    await h.files.offerToDevice('phone', source);
+    await assert.rejects(h.files.offerToDevice('phone', source), /1,000 files are already waiting for that device/);
+  });
+
+  it('a file waits as long as the phone is busy with the ones before it', async () => {
+    const h = await startRig();
+    const source = h.source('a.txt');
+    const first = await h.files.offerToDevice('phone', source);
+    const second = await h.files.offerToDevice('phone', source);
+    h.advance(UNSTARTED_TTL_MS - 1000);
+    await h.ask('file.pull', { offerId: first.offerId });
+    h.advance(UNSTARTED_TTL_MS * 6);
+    h.files.sweep();
+    assert.ok((await h.ask('file.pull', { offerId: second.offerId })).token, 'the second file was withdrawn while the first was on its way');
+  });
+
+  it('a file whose phone never came back goes after a day; one nobody touched after 10 minutes', async () => {
+    const h = await startRig();
+    const source = h.source('a.txt');
+    const taken = await h.files.offerToDevice('phone', source);
+    const inLine = await h.files.offerToDevice('phone', source);
+    const untouched = await h.files.offerToDevice('tablet', source);
+    h.advance(1000);
+    await h.ask('file.pull', { offerId: taken.offerId });
+    h.advance(UNSTARTED_TTL_MS);
+    h.files.sweep();
+    const expired = () => h.events.flatMap((e) => (e.type === 'transfer.offerEnded' && e.outcome === 'expired' ? [e.offerId] : []));
+    assert.deepEqual(expired(), [untouched.offerId]);
+    h.advance(OFFER_IN_LINE_TTL_MS);
+    h.files.sweep();
+    assert.deepEqual(expired(), [untouched.offerId, inLine.offerId]);
+  });
+
+  it('a file the phone said yes to but could not start yet stays ready for it', async () => {
+    const h = await startRig();
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    const ticket = await h.ask('file.pull', { offerId });
+    h.advance(UNSTARTED_TTL_MS * 3);
+    h.files.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok((await h.ask('file.token', { transferId: ticket.transferId })).token);
+  });
+});
+
+describe('a pull whose reply was lost', () => {
+  it('is answered again with the same transfer until the phone begins it, and to nobody else', async () => {
+    const h = await startRig();
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt', ''));
+    const lost = await h.ask('file.pull', { offerId });
+    const again = await h.ask('file.pull', { offerId });
+    assert.deepEqual([again.transferId, again.name, again.size], [lost.transferId, 'a.txt', 0]);
+    assert.equal((await refusal(h.ask('file.pull', { offerId }, 'tablet'))).code, 'not_found');
+    assert.equal(h.events.filter((e) => e.type === 'transfer.offerEnded').length, 1);
+
+    assert.equal((await h.call('GET', `/ft/v1/transfers/${again.transferId}`, again.token)).status, 200);
+    assert.equal((await refusal(h.ask('file.pull', { offerId }))).code, 'not_found', 'an offer is pulled once');
+    assert.equal((await finish(h, again)).status, 200);
+    assert.equal((await refusal(h.ask('file.pull', { offerId }))).code, 'not_found');
+  });
+
+  it('a phone that never heard the reply cancels by the offer, and nothing stays open', async () => {
+    const h = await startRig();
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    const { transferId } = await h.ask('file.pull', { offerId });
+    await h.ask('file.cancel', { offerId }, 'tablet');
+    assert.ok((await h.ask('file.token', { transferId })).token, "another device can't cancel it");
+    await h.ask('file.cancel', { offerId });
+    assert.equal((await refusal(h.ask('file.token', { transferId }))).code, 'not_found');
+    assert.equal(h.events.filter((e) => e.type === 'transfer.ended' && e.outcome === 'cancelled').length, 1);
+  });
+});
+
+describe('a finish whose reply was lost', () => {
+  it('an upload is placed once, and the phone hears the same answer when it asks again', async () => {
+    const h = await startRig();
+    const content = Buffer.from('the only copy');
+    const offer = await h.ask('file.offer', { name: 'a.txt', size: content.length });
+    await h.call('PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, offer.token, content);
+    const first = await finish(h, offer, finishBody(sha(content)));
+    assert.deepEqual(first, { status: 200, body: { savedAs: 'a.txt', size: content.length } });
+    assert.deepEqual(await finish(h, offer, finishBody(sha(content))), first, 'asked again with the same token');
+
+    // The app was closed meanwhile: it asks for a fresh token, looks how far it got, and finishes.
+    const fresh = await h.ask('file.token', { transferId: offer.transferId });
+    const status = await h.call('GET', `/ft/v1/transfers/${offer.transferId}`, fresh.token);
+    assert.deepEqual([status.status, status.body.chunks], [200, [{ index: 0, sha256: sha(content) }]]);
+    assert.deepEqual(await finish(h, fresh, finishBody(sha(content))), first);
+    assert.deepEqual(fs.readdirSync(h.receiveDir).filter((name) => name.endsWith('.txt')), ['a.txt']);
+    assert.equal(h.events.filter((e) => e.type === 'transfer.ended').length, 1);
+  });
+
+  it('two finishes at the same moment both hear that the file is there', async () => {
+    const h = await startRig({ markReceived: () => new Promise((resolve) => setTimeout(resolve, 100)) });
+    const offer = await h.ask('file.offer', { name: 'a.txt', size: 0 });
+    const replies = await Promise.all([finish(h, offer), finish(h, offer)]);
+    assert.deepEqual(replies.map((reply) => reply.body), [{ savedAs: 'a.txt', size: 0 }, { savedAs: 'a.txt', size: 0 }]);
+  });
+
+  it('a download that is complete on the phone counts as complete when it asks again', async () => {
+    const h = await startRig();
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt', ''));
+    const ticket = await h.ask('file.pull', { offerId });
+    const first = await finish(h, ticket);
+    assert.deepEqual(first, { status: 200, body: { size: 0 } });
+    assert.deepEqual(await finish(h, ticket), first);
+    const fresh = await h.ask('file.token', { transferId: ticket.transferId });
+    assert.equal((await h.call('GET', `/ft/v1/transfers/${ticket.transferId}`, fresh.token)).status, 200);
+    assert.deepEqual(await finish(h, fresh), first);
+  });
+
+  it('the used token is good for nothing else, and nobody else hears the answer', async () => {
+    const h = await startRig();
+    const content = crypto.randomBytes(16);
+    const offer = await h.ask('file.offer', { name: 'a.bin', size: content.length, chunkSize: MIB });
+    const other = await h.ask('file.offer', { name: 'b.bin', size: 0 });
+    const tablets = await h.ask('file.offer', { name: 'c.bin', size: 0 }, 'tablet');
+    await h.call('PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, offer.token, content);
+    assert.equal((await finish(h, offer, finishBody(sha(content)))).status, 200);
+    const base = `/ft/v1/transfers/${offer.transferId}`;
+    assert.equal((await h.call('GET', base, offer.token)).body.error, 'token_used');
+    assert.equal((await h.call('PUT', `${base}/chunks/0`, offer.token, content)).body.error, 'token_used');
+    await finish(h, other);
+    assert.equal((await finish(h, { transferId: offer.transferId, token: other.token })).body.error, 'token_used');
+    assert.equal((await finish(h, { transferId: offer.transferId, token: tablets.token })).body.error, 'token_wrong_transfer');
+    assert.equal((await refusal(h.ask('file.token', { transferId: offer.transferId }, 'tablet'))).code, 'not_found');
+    // A fresh token shows how it ended, and takes nothing more.
+    const fresh = await h.ask('file.token', { transferId: offer.transferId });
+    assert.equal((await h.call('PUT', `${base}/chunks/0`, fresh.token, content)).body.error, 'transfer_unknown');
+    h.paired.delete('phone');
+    h.files.deviceUnpaired('phone');
+    assert.equal((await finish(h, offer)).status, 403);
+    assert.equal((await finish(h, fresh)).status, 403);
+  });
+
+  it('is forgotten after a day', async () => {
+    const h = await startRig();
+    const offer = await h.ask('file.offer', { name: 'a.txt', size: 0 });
+    await finish(h, offer);
+    h.advance(24 * 60 * 60 * 1000);
+    h.files.sweep();
+    assert.equal((await refusal(h.ask('file.token', { transferId: offer.transferId }))).code, 'not_found');
+  });
+});

@@ -1,6 +1,7 @@
 /**
  * A token bucket like rateLimit.ts's RateLimiter (same refill rule), that can also say when the
- * next call will be allowed, so a refused command can tell the person how long to wait.
+ * next call will be allowed, so a refused command can tell the person how long to wait, and take
+ * calls back that turned out not to count.
  */
 import type { RateLimit } from '../rateLimit';
 
@@ -29,6 +30,11 @@ export class Throttle {
     this.refill();
     if (this.tokens > 0) return 0;
     return Math.max(0, this.updatedAt + this.limit.refillMs - this.now());
+  }
+
+  giveBack(calls: number): void {
+    this.refill();
+    this.tokens = Math.min(this.limit.burst, this.tokens + calls);
   }
 
   private refill(): void {

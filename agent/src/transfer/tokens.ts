@@ -70,6 +70,16 @@ export class TokenStore {
     return { ok: true, grant: { transferId: entry.transferId, deviceId: entry.deviceId } };
   }
 
+  /**
+   * The same check for a finish that may be the second one, sent because the reply to the first was
+   * lost: the token its transfer ended with still counts there, and nowhere else.
+   */
+  checkFinish(token: string | undefined, transferId: string): TokenCheck {
+    const entry = token ? this.entries.get(digest(token)) : undefined;
+    if (!entry?.isRevoked || entry.isDeviceUnpaired || entry.transferId !== transferId) return this.check(token, transferId);
+    return { ok: true, grant: { transferId, deviceId: entry.deviceId } };
+  }
+
   /** Ends every token of a transfer. They stay listed as used until they would have expired. */
   revokeTransfer(transferId: string): void {
     for (const entry of this.entries.values()) {
