@@ -226,10 +226,10 @@ answers `file.*` as an unknown method.
   was offered, unchanged. Once the phone has taken a file after this one was
   put up, the offer is in the phone's line, and waits **24 hours** after the last file it took.
 - **An upload that arrived, asked about again.** For 24 hours (at most 1,000 of them) the agent
-  answers a repeated finish the way it did the first time. The record stays in
-  `<agent home>/transfers/<id>.finished` as long, so this holds over a restart of the agent too: it
-  then looks whether the very file (device, inode, size) is still where it was put. If the person
-  moved it, the phone hears `not_found`. Unpairing the phone deletes these records.
+  answers a repeated finish the way it did the first time. The records of the newest 100 stay in
+  `<agent home>/transfers/<id>.finished` as long, so for them this holds over a restart of the agent
+  too: it then looks whether the very file (device, inode, size) is still where it was put. If the
+  person moved it, the phone hears `not_found`. Unpairing the phone deletes these records.
 - An upload that `file.offer` created but no request on the transfer port ever started ends after
   10 minutes, because it holds room for its bytes. A pulled download waits 24 hours: the phone said
   yes to it and starts it when it can.

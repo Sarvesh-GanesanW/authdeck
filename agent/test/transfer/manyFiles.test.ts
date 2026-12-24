@@ -14,6 +14,8 @@ import type { TransferEvent } from '../../src/events';
 import type { FileEventMessage } from '../../src/protocol';
 import { FILE_REQUEST_CEILING, FILE_REQUEST_RATE, RequestAllowance } from '../../src/transfer/allowance';
 import { CERT_FILE } from '../../src/transfer/cert';
+import { FinishedTransfers } from '../../src/transfer/finished';
+import type { UploadRecord } from '../../src/transfer/records';
 import {
   FileTransfers,
   MAX_OFFERS_PER_DEVICE,
@@ -539,6 +541,17 @@ describe('a finish whose reply was lost', () => {
       h.files.sweep();
       await new Promise((resolve) => setTimeout(resolve, 200));
       assert.equal(records(), 1);
+    });
+
+    it('only the newest hundred stay on disk, so that a day of many files does not slow the next start', async () => {
+      const dropped: string[] = [];
+      const finished = new FinishedTransfers(() => 0, (id) => dropped.push(id));
+      for (let i = 0; i < 103; i++) finished.add({ id: `up-${i}`, deviceId: 'phone', direction: 'upload', chunkSha256: [] } as unknown as UploadRecord, { size: 0 });
+      assert.deepEqual(dropped, ['up-0', 'up-1', 'up-2']);
+      assert.ok(finished.get('up-0'), 'the others are remembered until the agent ends');
+      finished.forgetDevice('phone');
+      assert.equal(new Set(dropped).size, 103);
+      assert.equal(dropped.length, 103);
     });
 
     it('a restart in the middle of putting a file in its place leaves it there once', async () => {

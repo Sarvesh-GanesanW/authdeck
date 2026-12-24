@@ -2,8 +2,8 @@
  * Transfers that came to a good end, kept for a while. When the Wi-Fi drops at the very last
  * moment, the file is there but the phone never hears it, and it asks again. Without this the
  * agent would answer that it knows no such transfer: the phone would throw away a whole download,
- * or send a file a second time. The record of an upload stays on disk as long, so that a restarted
- * agent still knows it; whether its file is where it was put is looked up when the phone asks.
+ * or send a file a second time. The records of the newest uploads stay on disk as long, so that a
+ * restarted agent still knows them; whether a file is where it was put is looked up when the phone asks.
  */
 import { placedName } from './names';
 import type { TransferRecord, UploadRecord } from './records';
@@ -13,6 +13,8 @@ export const FINISHED_KEPT_MS = 24 * 60 * 60 * 1000;
 /** Bounds the memory; the oldest go first. A record holds one hash per chunk. */
 const MAX_KEPT = 1000;
 const MAX_KEPT_CHUNKS = 100_000;
+/** Uploads whose record stays on disk. After a restart a phone asks only about files that were on their way just then. */
+const MAX_ON_DISK = 100;
 
 export interface FinishedTransfer {
   record: TransferRecord;
@@ -24,10 +26,13 @@ export interface FinishedTransfer {
 export class FinishedTransfers {
   /** Oldest first. No reply yet: finished before the agent was restarted. */
   private readonly kept = new Map<string, Omit<FinishedTransfer, 'reply'> & { reply: FinishedTransfer['reply'] | null }>();
+  /** Oldest first. */
+  private readonly onDisk = new Set<string>();
   private chunks = 0;
 
   constructor(
     private readonly now: () => number,
+    /** Called when the record of an upload needs to be on disk no longer. */
     private readonly dropped: (id: string) => void,
   ) {}
 
@@ -41,6 +46,8 @@ export class FinishedTransfers {
 
   private keep(record: TransferRecord, reply: FinishedTransfer['reply'] | null, finishedAt: number): void {
     this.kept.set(record.id, { record, reply, finishedAt });
+    if (record.direction === 'upload') this.onDisk.add(record.id);
+    if (this.onDisk.size > MAX_ON_DISK) for (const oldest of [...this.onDisk].slice(0, -MAX_ON_DISK)) this.takeOffDisk(oldest);
     this.chunks += record.chunkSha256.length;
     for (const id of this.kept.keys()) {
       if (this.kept.size <= MAX_KEPT && this.chunks <= MAX_KEPT_CHUNKS) break;
@@ -81,6 +88,10 @@ export class FinishedTransfers {
   private forget(id: string): void {
     this.chunks -= this.kept.get(id)?.record.chunkSha256.length ?? 0;
     this.kept.delete(id);
-    this.dropped(id);
+    this.takeOffDisk(id);
+  }
+
+  private takeOffDisk(id: string): void {
+    if (this.onDisk.delete(id)) this.dropped(id);
   }
 }
