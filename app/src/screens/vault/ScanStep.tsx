@@ -35,20 +35,21 @@ export function useScanStep({
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const onCode = (text: string) => {
+  const onCode = (text: string): boolean => {
     const preview = vault.parseQr(text);
     if (preview.batches || preview.accounts.length > 1) {
       onMigration(text);
-      return;
+      return true;
     }
     const [account] = preview.accounts;
     setProblems(preview.problems);
     if (!account) {
       haptics.warning();
-      return;
+      return false;
     }
     haptics.success();
     setFound(account);
+    return true;
   };
 
   const add = async () => {

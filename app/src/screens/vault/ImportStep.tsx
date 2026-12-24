@@ -52,12 +52,13 @@ export function useImportStep({
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const onCode = (text: string) => {
+  /** Adds what the code holds. True when it was the last one of the export. */
+  const onCode = (text: string): boolean => {
     const preview = vault.parseQr(text);
     setProblems(preview.problems);
     if (preview.accounts.length === 0) {
       haptics.warning();
-      return;
+      return false;
     }
     haptics.success();
     const known = new Set(found.map((f) => f.key));
@@ -68,7 +69,9 @@ export function useImportStep({
     setSelected((all) => new Set([...all, ...fresh.filter((f) => !f.inVault).map((f) => f.key)]));
     const next = preview.batches ? { scanned: preview.batches.scanned, total: preview.batches.total } : { scanned: 1, total: 1 };
     setBatches(next);
-    if (next.scanned >= next.total) setReviewing(true);
+    const complete = next.scanned >= next.total;
+    if (complete) setReviewing(true);
+    return complete;
   };
 
   // Read the export the scan step handed over, once.

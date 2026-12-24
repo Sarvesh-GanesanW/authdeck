@@ -63,5 +63,12 @@
     "release:ios": "bash scripts/release-ios.sh",
     "test": "tsx --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\" && node --test licences.test.mjs"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": ["expo-camera"]
+      }
+    }
+  }
 }

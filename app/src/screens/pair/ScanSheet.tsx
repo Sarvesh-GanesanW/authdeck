@@ -1,5 +1,4 @@
 /** Camera sheet that reads the pairing QR code the agent prints. Not offered on the web. */
-import { type BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
@@ -7,11 +6,11 @@ import { haptics } from '../../lib/haptics';
 import { isOlderPairLink, type PairLink, parsePairLink } from '../../net/discovery';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
+import { QrCamera, useCameraPermission } from '../../ui/QrCamera';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { ON_CAMERA } from '../../theme/colorways';
 import { useColorway, useScreen } from '../../ui/theme';
-import { LINE, Outline, Plate } from '../../ui/paper';
+import { LINE } from '../../ui/paper';
 
 /** How long a "not an AuthDeck code" message stays before the same code may trigger it again. */
 const WRONG_CODE_COOLDOWN_MS = 2500;
@@ -45,9 +44,8 @@ export function ScanSheet({
 function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
   const cw = useColorway();
   const { compact } = useScreen();
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission] = useCameraPermission();
   const [wrongCode, setWrongCode] = useState<'other' | 'older' | null>(null);
-  const handled = useRef(false);
   const lastWrong = useRef(0);
 
   // Ask on open only while the person has never answered; after that the buttons below take over.
@@ -57,20 +55,19 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
   }, [undetermined, requestPermission]);
 
   const onScanned = useCallback(
-    ({ data }: BarcodeScanningResult) => {
-      if (handled.current) return;
-      const link = parsePairLink(data);
+    (text: string): boolean => {
+      const link = parsePairLink(text);
       if (link) {
-        handled.current = true;
         haptics.success();
         onLink(link);
-        return;
+        return true;
       }
       const now = Date.now();
-      if (now - lastWrong.current < WRONG_CODE_COOLDOWN_MS) return;
+      if (now - lastWrong.current < WRONG_CODE_COOLDOWN_MS) return false;
       lastWrong.current = now;
       haptics.warning();
-      setWrongCode(isOlderPairLink(data) ? 'older' : 'other');
+      setWrongCode(isOlderPairLink(text) ? 'older' : 'other');
+      return false;
     },
     [onLink],
   );
@@ -113,19 +110,7 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
           padding: LINE,
         }}
       >
-        <Plate fill={cw.soft} line={cw.lineStrong} />
-        <CameraView
-          style={{ flex: 1 }}
-          facing="back"
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={onScanned}
-          accessibilityLabel="Camera view for the pairing QR code"
-        />
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-          <View style={{ width: '64%', aspectRatio: 1, opacity: 0.9 }}>
-            <Outline color={ON_CAMERA} width={2} />
-          </View>
-        </View>
+        <QrCamera onCode={onScanned} label="Camera view for the pairing QR code" square={{ width: '64%' }} />
       </View>
       <Text tone={wrongCode ? 'danger' : 'dim'} center accessibilityLiveRegion="polite">
         {wrongCode === 'older'
