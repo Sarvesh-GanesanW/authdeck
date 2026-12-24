@@ -1,8 +1,11 @@
 package dev.authdeck.transfer
 
+import java.net.InetAddress
+import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.SocketFactory
 import kotlin.random.Random
 import okhttp3.Request
 import org.junit.After
@@ -432,5 +435,28 @@ class PinningTest {
       client.newCall(request).execute().use { assertEquals(200, it.code) }
       assertEquals("TLSv1.3", client.newCall(request).execute().use { it.handshake!!.tlsVersion.javaName })
     }
+  }
+
+  @Test fun `a small packet goes out at once, on the job's network too`() {
+    val made = mutableListOf<Socket>()
+    val network = object : SocketFactory() {
+      override fun createSocket() = Socket().also(made::add)
+
+      override fun createSocket(host: String?, port: Int) = throw UnsupportedOperationException()
+
+      override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+
+      override fun createSocket(host: InetAddress?, port: Int) = throw UnsupportedOperationException()
+
+      override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+    }
+    for (given in listOf(null, network)) FakeAgent(1, CHUNK).use { agent ->
+      val seen = mutableListOf<Boolean>()
+      val client = pinnedClient(agent.address, 1, given).newBuilder()
+        .addNetworkInterceptor { chain -> seen += chain.connection()!!.socket().tcpNoDelay; chain.proceed(chain.request()) }.build()
+      AgentApi(client, agent.address, agent.transferId).status(FakeAgent.FIRST_TOKEN)
+      assertEquals(listOf(true), seen)
+    }
+    assertEquals("the job's network was not used", 1, made.size)
   }
 }

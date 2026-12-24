@@ -1,6 +1,8 @@
 package dev.authdeck.transfer
 
+import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketException
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -111,6 +113,33 @@ data class AgentAddress(val host: String, val port: Int, val spkiSha256Hex: Stri
 }
 
 /**
+ * [sockets], set to send a small packet at once. A socket as it comes keeps one back until the last
+ * one is confirmed, and a computer takes 40 ms for that when it has nothing to say: every new
+ * connection waited that long between the end of its handshake and its first request.
+ */
+private class PromptSockets(private val sockets: SocketFactory) : SocketFactory() {
+  override fun createSocket(): Socket = prompt(sockets.createSocket())
+
+  override fun createSocket(host: String?, port: Int): Socket = prompt(sockets.createSocket(host, port))
+
+  override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+    prompt(sockets.createSocket(host, port, localHost, localPort))
+
+  override fun createSocket(host: InetAddress?, port: Int): Socket = prompt(sockets.createSocket(host, port))
+
+  override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+    prompt(sockets.createSocket(address, port, localAddress, localPort))
+
+  private fun prompt(socket: Socket): Socket = socket.apply {
+    try {
+      tcpNoDelay = true
+    } catch (refused: SocketException) {
+      // It works without, only slower.
+    }
+  }
+}
+
+/**
  * An OkHttp client that speaks only TLS 1.3 over HTTP/1.1 to the pinned agent, with at most
  * [maxConnections] sockets. The agent is dialled by IP address or local hostname, which its
  * certificate does not name, so the host check is "the canonical address we were told to dial";
@@ -123,7 +152,8 @@ fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: Sock
   val trustManager = SpkiPinTrustManager(address.spkiSha256Hex)
   val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustManager), null) }
   val tls13Only = ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS).tlsVersions(TlsVersion.TLS_1_3).build()
-  val builder = OkHttpClient.Builder()
+  return OkHttpClient.Builder()
+    .socketFactory(PromptSockets(socketFactory ?: SocketFactory.getDefault()))
     .sslSocketFactory(tls.socketFactory, trustManager)
     .hostnameVerifier { host, _ -> host.equals(expectedHost, ignoreCase = true) }
     .connectionSpecs(listOf(tls13Only))
@@ -138,6 +168,5 @@ fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: Sock
     // A 3xx comes back as the reply and fails the request (see verdictFor).
     .followRedirects(false)
     .followSslRedirects(false)
-  socketFactory?.let { builder.socketFactory(it) }
-  return builder.build()
+    .build()
 }
