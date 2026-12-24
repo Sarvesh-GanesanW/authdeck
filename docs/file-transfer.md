@@ -374,11 +374,12 @@ started, or when the person cancels it.
 
 **A lost first word.** A phone that never heard the reply to its `file.offer` or `file.pull` asks again,
 with the same `requestId` or `offerId`, and gets the same transfer as long as it has not begun it. So
-a Wi-Fi that keeps dropping neither opens a file twice nor uses up the device's 16 transfers.
+a Wi-Fi that keeps dropping neither opens a file twice nor uses up the device's 16 transfers. The
+transfer's record names what it was opened for, so this holds over a restart of the agent too.
 
 **A lost last word.** When the connection breaks between the agent's last step and its reply, the
 file is there but the phone doesn't know. For a day the agent keeps the last 1,000 finished
-transfers in memory (`transfer/finished.ts`): a repeated `POST …/finish` with the token the transfer
+transfers (`transfer/finished.ts`; an upload also over a restart): a repeated `POST …/finish` with the token the transfer
 ended with, or a new one, gets the same reply, and `GET` status still answers. So an upload isn't
 sent twice, and a download isn't thrown away.
 

@@ -319,7 +319,7 @@ describe('files that wait for a phone while the computer is restarted', () => {
     h.files.deviceSignedIn('phone');
     assert.deepEqual(h.sent.map(({ message }) => (message.data as { offerId: string }).offerId), offers.slice(2));
     assert.equal((await h.ask('file.pull', { offerId: offers[2] })).name, '3.txt');
-    for (const gone of offers.slice(0, 2)) assert.equal((await refusal(h.ask('file.pull', { offerId: gone }))).code, 'not_found');
+    assert.equal((await refusal(h.ask('file.pull', { offerId: offers[1] }))).code, 'not_found', 'declined');
     assert.equal((await refusal(h.ask('file.pull', { offerId: offers[3] }, 'tablet'))).code, 'not_found');
     h.files.deviceUnpaired('phone');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -340,6 +340,23 @@ describe('files that wait for a phone while the computer is restarted', () => {
     await h.files.offerToDevice('phone', h.source('c.txt'));
     h = await restarted(root, start + 3 * OFFER_IN_LINE_TTL_MS);
     assert.deepEqual([h.events, saved(root)], [[], 0]);
+  });
+
+  it('one opened right before, whose reply the phone never heard, is the same transfer when it asks again', async () => {
+    const root = tempDir('authdeck-many-');
+    let h = await startRig({}, root);
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt', ''));
+    const pulled = await h.ask('file.pull', { offerId });
+    const photo = { name: 'b.jpg', size: 4, requestId: 'send-1' };
+    const offered = await h.ask('file.offer', photo);
+    h = await restarted(root);
+    const again = await h.ask('file.pull', { offerId });
+    assert.equal(again.transferId, pulled.transferId);
+    assert.equal((await refusal(h.ask('file.pull', { offerId }, 'tablet'))).code, 'not_found');
+    assert.notEqual((await h.ask('file.offer', photo, 'tablet')).transferId, offered.transferId);
+    assert.equal((await h.ask('file.offer', photo)).transferId, offered.transferId);
+    assert.equal((await finish(h, again)).status, 200);
+    assert.equal((await refusal(h.ask('file.pull', { offerId }))).code, 'not_found');
   });
 
   it('a damaged or foreign record of one is dropped', async () => {

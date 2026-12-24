@@ -36,6 +36,8 @@ interface RecordBase {
   startedAt: number | null;
   /** The last request for it, on either port. */
   activeAt: number;
+  /** What the device asked for when it was opened: it may ask once more if it never heard the reply. */
+  openedFor?: string;
 }
 
 /** Which file on disk a `.part` is (device and inode, as decimal strings: an inode can pass 2^53). */
@@ -265,6 +267,7 @@ function isRecord(value: unknown): value is TransferRecord {
   if (typeof r !== 'object' || r === null || typeof r.id !== 'string' || !TRANSFER_ID.test(r.id)) return false;
   if (!isText(r.deviceId) || !isText(r.name) || !isSafeName(r.name) || !isCount(r.size) || r.size > MAX_FILE_SIZE || !isValidChunkSize(r.chunkSize) || !isCount(r.createdAt) || !isCount(r.activeAt)) return false;
   if (r.startedAt !== null && !isCount(r.startedAt)) return false;
+  if (r.openedFor !== undefined && !isText(r.openedFor)) return false;
   if (!Array.isArray(r.chunkSha256) || r.chunkSha256.length !== chunkCount(r.size, r.chunkSize)) return false;
   if (!r.chunkSha256.every((sha: unknown) => sha === null || (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)))) return false;
   if (r.direction === 'upload') {

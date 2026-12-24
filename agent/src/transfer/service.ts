@@ -190,6 +190,7 @@ export class FileTransfers implements FileLinkHandler {
       this.transfers.dropFinished(id).catch((err: unknown) => this.log(`File transfer: could not delete the record of a finished transfer (${errorCode(err)}).`));
     });
     for (const record of this.transfers.finishedBefore.splice(0)) this.finished.addFromBefore(record);
+    for (const record of this.transfers.all()) if (record.openedFor !== undefined) this.becameTransfer.set(record.openedFor, record.id);
     this.progress = new ProgressReporter((progress, label) => this.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
     this.routes = new TransferRoutes({
       tokens: this.tokens,
@@ -517,6 +518,7 @@ export class FileTransfers implements FileLinkHandler {
       partIdentity: part.identity,
       // Windows has no POSIX owner to check, whatever the volume: always re-hashed at finish.
       partPrivate: part.isPrivate && this.deps.platform !== 'windows',
+      ...(request !== null ? { openedFor: request } : {}),
     };
     this.routes.adoptFile(id, part.handle);
     try {
@@ -594,6 +596,7 @@ export class FileTransfers implements FileLinkHandler {
       sourcePath: offer.sourcePath,
       sourceMtimeMs: offer.mtimeMs,
       sourceIdentity: offer.sourceIdentity,
+      openedFor: offer.offerId,
     };
     this.routes.adoptFile(record.id, source);
     try {
