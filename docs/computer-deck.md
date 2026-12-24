@@ -119,11 +119,12 @@ Per system:
   `libfuse2t64`.
 - A program whose icon comes only as an SVG file shows a plain sign on its key.
 
-The deck has had little use on Linux. The AppImage has been tried on GNOME 46 with Wayland, also
-with X11 windows: opening the deck, keys that run a command, open a program or type text, setting
-up, locking and unlocking the 2FA codes, and quitting and starting again. KDE and other desktops, a
-desktop that runs on X11 itself and the .deb package have not been tried. Once, the first text a key
-typed into an X11 window lost its first capital letter; the texts after it were right.
+The deck has had little use on Linux. The AppImage has been tried on GNOME 46 with Wayland: opening
+the deck, keys that run a command or open a program, setting up, locking and unlocking the 2FA
+codes, and quitting and starting again. Typing text has been tried with X11 windows only. KDE and
+other desktops, a desktop that runs on X11 itself and the .deb package have not been tried. Once,
+the first text a key typed began with a small letter instead of a capital one; the texts after it
+were right.
 
 ## 2FA codes on the computer
 

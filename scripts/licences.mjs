@@ -422,6 +422,7 @@ function desktopExtras() {
     entry('Windows installer: WinShell plug-in', '', 'Freeware', 'WinShell plug-in for NSIS, written by Anders, who gives it away as freeware.\nhttps://nsis.sourceforge.io/WinShell_plug-in'),
     entry('Linux AppImage: AppImage runtime', '12', 'MIT', licenceText('appimage-runtime.txt')),
     entry('Linux AppImage: squashfuse', '', 'BSD-2-Clause', licenceText('squashfuse.txt')),
+    entry('Linux AppImage: liblzma', '', 'Public domain', 'liblzma from XZ Utils, written by Lasse Collin, Igor Pavlov and others, who put it into the public domain.\nhttps://tukaani.org/xz/'),
   ];
 }
 

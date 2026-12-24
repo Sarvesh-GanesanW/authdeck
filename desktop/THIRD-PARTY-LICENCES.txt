@@ -51,6 +51,7 @@ inline-style-prefixer 7.0.1 (MIT)
 invariant 2.2.4 (MIT)
 is-plain-obj 2.1.0 (MIT)
 Linux AppImage: AppImage runtime 12 (MIT)
+Linux AppImage: liblzma (Public domain)
 Linux AppImage: squashfuse (BSD-2-Clause)
 Lucide (signs, some of them from Feather) 1.73.0 (ISC AND MIT)
 memoize-one 6.0.0 (MIT)
@@ -658,6 +659,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Linux AppImage: liblzma (Public domain)
+
+liblzma from XZ Utils, written by Lasse Collin, Igor Pavlov and others, who put it into the public domain.
+https://tukaani.org/xz/
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Linux AppImage: squashfuse (BSD-2-Clause)
