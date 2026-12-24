@@ -1,13 +1,20 @@
 /** The camera picture with the square that shows where the QR code belongs. Both scanners use it. */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type DimensionValue, StyleSheet, View } from 'react-native';
 
 import { ON_CAMERA } from '../theme/colorways';
-import { CameraView } from './cameraView';
+import { onReturn } from '../lib/onReturn';
+import { CameraView, useCameraPermission as usePermission } from './cameraView';
 import { Outline, Plate } from './paper';
 import { useColorway } from './theme';
 
-export { useCameraPermission } from './cameraView';
+/** The permission for the camera. Read again when the person comes back, as they may have allowed it in Settings. */
+export const useCameraPermission: typeof usePermission = (options) => {
+  const permission = usePermission(options);
+  const [, , readAgain] = permission;
+  useEffect(() => onReturn(() => void readAgain()), [readAgain]);
+  return permission;
+};
 
 export function QrCamera({
   onCode,
