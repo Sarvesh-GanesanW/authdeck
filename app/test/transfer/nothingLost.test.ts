@@ -997,3 +997,47 @@ describe('many files from the computer', () => {
     assert.ok(writes <= 2, `${writes} writes`);
   });
 });
+
+describe('more finished files than the list keeps', () => {
+  /** A list with 549 finished files, one short of being tidied, on a phone that takes a moment to forget one and doesn't know it afterwards. */
+  async function fullList(): Promise<Harness> {
+    const h = harness();
+    const forgotten = new Set<string>();
+    const forget = h.native.forget.bind(h.native);
+    h.native.forget = async (transferId) => {
+      await forget(transferId);
+      await settle();
+      if (forgotten.has(transferId)) throw nativeRefusal('unknown_transfer', `No transfer ${transferId} on this phone.`);
+      forgotten.add(transferId);
+    };
+    h.native.records = Array.from({ length: 549 }, (_, i) => aRecord({ transferId: id(10_000 + i), state: 'done', updatedAt: i }));
+    computer(h);
+    await h.controller.start();
+    return h;
+  }
+
+  const arrives = (h: Harness, nth: number) => h.native.emit('onDone', { transferId: uploads(h)[nth]!.transferId, size: MB });
+
+  it('the oldest are forgotten once each, also while more files arrive', async () => {
+    const h = await fullList();
+    await h.controller.send(files(20));
+    for (let i = 0; i < 20; i++) {
+      arrives(h, i);
+      await settle();
+    }
+    for (let i = 0; i < 200; i++) await settle();
+    const forgotten = h.native.callsOf('forget').map((c) => c.transferId);
+    assert.deepEqual(forgotten.sort(), Array.from({ length: 50 }, (_, i) => id(10_000 + i)));
+    assert.equal(h.controller.view().rows.length, 549 + 20 - 50);
+  });
+
+  it('Clear finished clears the list, also while the oldest are being forgotten', async () => {
+    const h = await fullList();
+    await h.controller.send(files(1));
+    arrives(h, 0);
+    await settle();
+    await h.controller.clearFinished();
+    assert.deepEqual(h.controller.view().rows, []);
+    assert.deepEqual(h.saved().owners, {});
+  });
+});

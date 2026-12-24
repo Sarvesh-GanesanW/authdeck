@@ -301,6 +301,9 @@ const isStillStopping = (err: unknown): boolean => {
   return code === 'not_allowed' || code === 'bad_input';
 };
 
+/** Native knows no such transfer: it was forgotten before. */
+const isForgotten = (err: unknown): boolean => nativeCode(err) === 'unknown_transfer';
+
 interface TerminalWaiter {
   untilSettled(timeoutMs: number): Promise<void>;
   dispose(): void;
@@ -430,6 +433,7 @@ export class TransferController {
   private readonly goneCancelled = new Set<string>();
   /** Transfers whose cancel was initiated locally (app Cancel, forgetComputer, isGone) so `onCancelled` doesn't send `file.cancel`. */
   private readonly locallyCancelled = new Set<string>();
+  private isForgettingOldest = false;
   /** Waiters notified when native emits `onDone`, `onFailed`, or `onCancelled` for a transfer. */
   private readonly terminalWaiters = new Map<string, Set<() => void>>();
   /** Serialized write queue for `storage.save`, coalescing concurrent updates to the latest `this.saved`. */
@@ -1305,7 +1309,11 @@ export class TransferController {
   /** Keeps the newest KEPT_FINISHED that are done or cancelled. Failed ones stay: they are the person's to try again. */
   private async forgetOldest(): Promise<void> {
     const over = this.view().rows.filter(isOver).slice(KEPT_FINISHED);
-    if (over.length >= FORGET_STEP) await this.removeAll(over.map((row) => row.transferId)).catch(() => undefined);
+    // More files arrive while this runs, and each of them asks for it again.
+    if (this.isForgettingOldest || over.length < FORGET_STEP) return;
+    this.isForgettingOldest = true;
+    await this.removeAll(over.map((row) => row.transferId)).catch(() => undefined);
+    this.isForgettingOldest = false;
   }
 
   /**
@@ -1679,12 +1687,16 @@ export class TransferController {
   private async forgetSettled(transferId: string, waiter?: TerminalWaiter): Promise<void> {
     const ownWaiter = waiter ? null : this.waitForTerminal(transferId);
     const active = waiter ?? ownWaiter!;
+    const forget = () =>
+      this.deps.native.forget(transferId).catch((err: unknown) => {
+        if (!isForgotten(err)) throw err;
+      });
     try {
-      await this.deps.native.forget(transferId);
+      await forget();
     } catch (err) {
       if (!isStillStopping(err)) throw err;
       await active.untilSettled(FORGET_SETTLE_TIMEOUT_MS);
-      await this.deps.native.forget(transferId);
+      await forget();
     } finally {
       ownWaiter?.dispose();
     }
