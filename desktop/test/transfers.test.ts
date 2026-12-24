@@ -28,7 +28,7 @@ describe('sending a file', () => {
     apply({ type: 'transfer.progress', ...download('t1'), bytesDone: 400, bytesTotal: 1000, bytesPerSecond: 2000 });
     assert.deepEqual(rows().map((r) => [r.state, r.bytesDone, r.bytesPerSecond]), [['moving', 400, 2000]]);
     const notice = apply({ type: 'transfer.ended', ...download('t1'), outcome: 'done' });
-    assert.deepEqual(notice, { title: 'AuthDeck', body: 'Sent photo.jpg to Pixel 8', showRowId: null });
+    assert.deepEqual(notice, { title: 'AuthDeck', body: 'Sent photo.jpg to Pixel 8', deviceName: 'Pixel 8', showRowId: null });
     assert.deepEqual(rows().map((r) => [r.state, r.bytesDone, r.canShow]), [['done', 1000, false]]);
     assert.deepEqual(transfers.cancelIds('o1'), [], 'nothing to cancel once over');
   });
@@ -70,7 +70,7 @@ describe('receiving a file', () => {
     assert.deepEqual(rows().map((r) => [r.rowId, r.direction, r.state, r.size]), [['t9', 'receive', 'moving', 50]]);
     assert.deepEqual(transfers.cancelIds('t9'), ['t9']);
     const notice = apply({ type: 'transfer.ended', ...upload('t9'), outcome: 'done', savedPath: `${RECEIVE_DIR}/scan (1).pdf` });
-    assert.deepEqual(notice, { title: 'AuthDeck', body: 'Pixel 8 sent scan (1).pdf', showRowId: 't9' });
+    assert.deepEqual(notice, { title: 'AuthDeck', body: 'Pixel 8 sent scan (1).pdf', deviceName: 'Pixel 8', showRowId: 't9' });
     assert.ok(!notice!.body.includes('/'), 'never a path in the body');
     assert.deepEqual(rows().map((r) => [r.name, r.state, r.canShow]), [['scan (1).pdf', 'done', true]]);
     assert.deepEqual(transfers.saved('t9'), { path: `${RECEIVE_DIR}/scan (1).pdf`, folder: RECEIVE_DIR });

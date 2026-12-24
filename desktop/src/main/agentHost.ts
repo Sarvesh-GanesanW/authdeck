@@ -12,7 +12,7 @@ import { PortInUseError } from '../../../agent/src/server';
 import { receivingDevices } from '../../../agent/src/transfer/receivers';
 import { GrantTracker, envActivityItem, type DesktopEndReason } from '../shared/envView';
 import type { ActivityItem, ActivityOutcome, AgentStatus, DeviceView, EnvGrant, ReceiveDirView, ReceiverView, WebsitePin, WebsitesView } from '../shared/state';
-import { TransferBook, shortFolder, type DeviceNames, type TransferNotice, type TransferRowView } from '../shared/transfers';
+import { TransferBook, isTransferEvent, shortFolder, type DeviceNames, type TransferNotice, type TransferRowView } from '../shared/transfers';
 import { envControl, withEnvEvents } from './envBridge';
 import { notificationOptions } from './notificationText';
 import { qrImage } from './qr';
@@ -56,6 +56,8 @@ export class AgentHost {
   private activity: ActivityItem[] = [];
   private readonly grants = new GrantTracker();
   private readonly transfers = new TransferBook(Date.now);
+  /** The settings for a run of transfer events, which change none of them: not read from disk again for every file. */
+  private settings: AgentConfig | null = null;
   private readonly deps: AgentHostDeps;
 
   constructor(
@@ -178,8 +180,8 @@ export class AgentHost {
     return receivingDevices(usable, Date.now()).map(({ deviceId, deviceName, connected }) => ({ deviceId, deviceName, connected }));
   }
 
-  receiveDir(): string {
-    return receiveDirFor(this.config(), os.homedir());
+  receiveDir(config: AgentConfig = this.config()): string {
+    return receiveDirFor(config, os.homedir());
   }
 
   receiveDirView(): ReceiveDirView | null {
@@ -200,8 +202,7 @@ export class AgentHost {
     return this.transfers.cancelIds(rowId);
   }
 
-  private deviceNames(): DeviceNames {
-    const devices = this.config().devices;
+  private deviceNames({ devices }: AgentConfig = this.config()): DeviceNames {
     const connected = this.agent?.connectedDeviceIds() ?? new Set<string>();
     return {
       name: (deviceId) => devices.find((device) => device.deviceId === deviceId)?.deviceName ?? 'A device',
@@ -245,6 +246,7 @@ export class AgentHost {
   }
 
   private handle(event: AgentEvent): void {
+    if (!isTransferEvent(event)) this.settings = null;
     switch (event.type) {
       case 'listening':
         this.showRunning(event.port, event.hosts);
@@ -273,8 +275,9 @@ export class AgentHost {
       case 'transfer.offerEnded':
       case 'transfer.progress':
       case 'transfer.ended': {
-        const receiveDir = event.type === 'transfer.ended' && event.receiveDir ? event.receiveDir : this.receiveDir();
-        const notice = this.transfers.apply(event, this.deviceNames(), receiveDir);
+        this.settings ??= this.config();
+        const receiveDir = event.type === 'transfer.ended' && event.receiveDir ? event.receiveDir : this.receiveDir(this.settings);
+        const notice = this.transfers.apply(event, this.deviceNames(this.settings), receiveDir);
         if (notice) this.notify(notice);
         break;
       }

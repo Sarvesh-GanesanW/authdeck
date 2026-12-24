@@ -995,11 +995,37 @@ describe('main.ts Notification retention & progress tray skip (Bugs 6 & 7)', () 
         bytesTotal: 1000,
         bytesPerSecond: 100,
       });
-      // Wait past PROGRESS_PUBLISH_MS (250ms) so the throttled progress publish fires.
+      // Wait past TRANSFERS_PUBLISH_MS (250ms) so the throttled publish fires.
       await new Promise((resolve) => setTimeout(resolve, 280));
 
       assert.ok(win.webContents.sent.length > sentBefore, 'window receives transfer progress state');
       assert.equal(h.traySetContextMenuCalls(), trayBefore, 'transfer.progress must not rebuild tray menu');
+    } finally {
+      h.restoreConsole();
+    }
+  });
+
+  it('three hundred files that arrive at once are neither three hundred notifications nor three hundred redraws', async () => {
+    const h = await bootMain();
+    try {
+      const win = h.mainWindow();
+      win.emit('ready-to-show');
+      await h.settle();
+      const states = () => win.webContents.sent.filter(({ channel }) => channel === IPC.state).map(({ args }) => args[0] as ViewState);
+      const before = states().length;
+      const told = FakeNotification.instances.length;
+      const from = performance.now();
+      for (let n = 1; n <= 300; n++) {
+        const file = { transferId: `t${n}`, deviceId: 'pixel', direction: 'upload' as const, name: `${n}.jpg` };
+        h.emitAgentEvent({ type: 'transfer.ended', ...file, outcome: 'done', savedPath: path.join(h.receiveDir, file.name), receiveDir: h.receiveDir });
+      }
+      const windows = Math.ceil((performance.now() - from) / 250);
+      await new Promise((resolve) => setTimeout(resolve, 280));
+
+      const redraws = states().slice(before);
+      assert.ok(redraws.length <= windows + 1, `${redraws.length} redraws in ${windows} quarters of a second`);
+      assert.equal(redraws.at(-1)!.transfers[0]!.name, '300.jpg', 'the window ends with what is true');
+      assert.equal(FakeNotification.instances.length - told, 1);
     } finally {
       h.restoreConsole();
     }

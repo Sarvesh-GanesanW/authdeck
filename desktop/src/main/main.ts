@@ -4,7 +4,7 @@ import type { RunningAgent } from '../../../agent/src/agent';
 import { authdeckHome } from '../../../agent/src/config';
 import { currentPlatform } from '../../../agent/src/host';
 import { IPC, isComputerDeck, showsPairing, showsWebsites, type AnchorRect, type CliPathState, type MenuPoint, type MenuTarget, type ReceiverView, type ViewState } from '../shared/state';
-import type { TransferNotice } from '../shared/transfers';
+import { isTransferEvent, type TransferNotice } from '../shared/transfers';
 import { HEADER_HEIGHT, WINDOW_LOOK, type WindowLook } from '../shared/windowLook';
 import { AgentHost } from './agentHost';
 import { CliPathCancelled, CliPathError, cliPathState, installCli, refreshCli, removeCli } from './cliPath';
@@ -24,6 +24,7 @@ import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden, WINDOWS_APP_ID
 import { Throttle } from './throttle';
 import { notificationOptions } from './notificationText';
 import { registerTransferIpc } from './transferIpc';
+import { TransferNotices } from './transferNotices';
 import { AgentTray } from './tray';
 import { escapeMenuLabel } from './trayTransfers';
 import { WebsiteWindow } from './websites';
@@ -36,8 +37,8 @@ const resources = path.join(__dirname, 'resources');
 /** Windows picks the drawing made for each size out of the .ico; a Mac takes the icon of the app itself. */
 const windowIcon = isMac ? undefined : path.join(resources, isWindows ? 'icon.ico' : 'icon.png');
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-/** Transfer progress redraws the window at most this often. */
-const PROGRESS_PUBLISH_MS = 250;
+/** Files on their way redraw the window at most this often. */
+const TRANSFERS_PUBLISH_MS = 250;
 /** A device menu item clicked as the menu closes still counts if it arrives within this. */
 const MENU_CLICK_GRACE_MS = 250;
 const MAX_IPC_ID_LENGTH = 256;
@@ -63,15 +64,16 @@ const host = new AgentHost(
   home,
   app.getName(),
   (event) => {
+    if (isTransferEvent(event)) return transfersPublish.request();
     if (event?.type === 'device.paired') pairingRequested = false;
     deckRouting.agentChanged(event);
-    if (event?.type === 'transfer.progress') progressPublish.request();
-    else publishState();
+    publishState();
   },
-  (notice) => showTransferNotice(notice),
+  (notice) => transferNotices.add(notice),
   { onAsk: (question) => websites.ask(question) },
 );
-const progressPublish = new Throttle(() => publishState({ updateTray: false }), PROGRESS_PUBLISH_MS);
+const transfersPublish = new Throttle(() => publishState({ updateTray: false }), TRANSFERS_PUBLISH_MS);
+const transferNotices = new TransferNotices(showTransferNotice);
 
 // The name the installer gives the shortcuts and the sign-in entry: with it Windows shows the app's own name
 // and icon on notifications, and one button for both in the taskbar.
@@ -166,7 +168,7 @@ function viewState(): ViewState {
 }
 
 function publishState(options: { updateTray?: boolean } = {}): void {
-  progressPublish.ranAnyway();
+  transfersPublish.ranAnyway();
   const state = viewState();
   if (pairingRequested && state.devices.length === 0) pairingRequested = false;
   if (syncPairingWindow(state)) return;

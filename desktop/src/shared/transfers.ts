@@ -3,7 +3,7 @@
  * current from the agent's transfer events, and the notification each finished one gets. Pure:
  * the clock and device names are passed in. Types only from elsewhere, so tests load it as is.
  */
-import type { TransferEvent } from '../../../agent/src/events';
+import type { AgentEvent, TransferEvent } from '../../../agent/src/events';
 
 /** Transfer rows kept; older finished ones drop off first. */
 export const TRANSFER_ROW_LIMIT = 30;
@@ -53,6 +53,8 @@ export interface DeviceNames {
 export interface TransferNotice {
   title: string;
   body: string;
+  /** The other side. */
+  deviceName: string;
   /** Clicking it shows this row's file in its folder. */
   showRowId: string | null;
 }
@@ -67,6 +69,9 @@ function failureReason(outcome: 'declined' | 'expired' | 'changed', deviceName: 
       return `It changed on this computer before ${deviceName} took it`;
   }
 }
+
+/** An event that changes the transfer rows and nothing else. Every file has several, and files come by the hundred. */
+export const isTransferEvent = (event: AgentEvent | undefined): event is TransferEvent => event?.type.startsWith('transfer.') ?? false;
 
 /** The transfer rows, fed every transfer event the agent sends. */
 export class TransferBook {
@@ -124,9 +129,9 @@ export class TransferBook {
         if (event.direction === 'upload' && event.savedPath) {
           row.saved = { path: event.savedPath, folder: event.receiveDir || receiveDir };
           row.name = baseName(event.savedPath);
-          return { title: 'AuthDeck', body: `${deviceName} sent ${row.name}`, showRowId: row.rowId };
+          return { title: 'AuthDeck', body: `${deviceName} sent ${row.name}`, deviceName, showRowId: row.rowId };
         }
-        return { title: 'AuthDeck', body: `Sent ${row.name} to ${deviceName}`, showRowId: null };
+        return { title: 'AuthDeck', body: `Sent ${row.name} to ${deviceName}`, deviceName, showRowId: null };
       }
     }
   }
@@ -147,11 +152,12 @@ export class TransferBook {
       reason: row.reason,
       canShow: row.saved !== null,
     });
-    const shared = new Map([...new Set(this.rows.map((row) => row.deviceId))].map((deviceId) => [deviceId, this.sharingARow(deviceId)]));
+    const rests = [...new Set(this.rows.map((row) => row.deviceId))].map((deviceId) => this.sharingARow(deviceId));
+    const shared = new Set(rests.flat());
     return this.rows.flatMap((row) => {
-      const rest = shared.get(row.deviceId)!;
-      if (!rest.includes(row)) return [view(row)];
-      if (rest[0] !== row) return [];
+      if (!shared.has(row)) return [view(row)];
+      const rest = rests.find(([first]) => first === row);
+      if (!rest) return [];
       return [{ ...view(row), rowId: `${REST}${row.rowId}`, name: `${rest.length} more files`, size: rest.reduce((sum, r) => sum + r.size, 0) }];
     });
   }

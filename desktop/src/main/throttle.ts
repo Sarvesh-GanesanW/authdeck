@@ -1,7 +1,7 @@
 /**
  * Runs a task at most once per interval: the first request runs at once, later ones within the
- * interval are folded into one run at its end. Transfer progress uses it so the window redraws a
- * few times a second, not on every progress event of every transfer.
+ * interval are folded into one run at its end. Files on their way use it so the window redraws a
+ * few times a second, not on every event of every file.
  */
 export interface Timers {
   set(run: () => void, ms: number): unknown;

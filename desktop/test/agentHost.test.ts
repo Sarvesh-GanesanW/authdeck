@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import { buildSync } from 'esbuild';
 import type { AgentOptions, RunningAgent } from '../../agent/src/agent.ts';
 import type { AgentEvent } from '../../agent/src/events.ts';
@@ -236,14 +236,14 @@ describe('AgentHost.start() concurrency and re-entry', () => {
   });
 });
 
+function tempHomeWithConfig(config: Record<string, unknown>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-agenthost-'));
+  fs.writeFileSync(path.join(dir, 'agent.json'), JSON.stringify(config));
+  return dir;
+}
+
 describe('AgentHost file-transfer state', () => {
   const { AgentHost } = loadAgentHost();
-
-  function tempHomeWithConfig(config: Record<string, unknown>): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'authdeck-agenthost-'));
-    fs.writeFileSync(path.join(dir, 'agent.json'), JSON.stringify(config));
-    return dir;
-  }
 
   it('returns no receivers while the agent is stopped or file transfer is off', async () => {
     const home = tempHomeWithConfig({
@@ -349,5 +349,52 @@ describe('AgentHost file-transfer state', () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('many files at once', () => {
+  const { AgentHost } = loadAgentHost();
+  const pixel = (deviceName: string) => ({ deviceId: 'pixel', deviceName, form: 'phone', linkKey: 'k', pairedAt: '2026-01-01T00:00:00.000Z', lastSeenAt: new Date().toISOString() });
+  const config = (deviceName: string) => ({ port: 7142, name: 'Work Mac', terminal: 'Terminal', receiveDir: os.tmpdir(), devices: [pixel(deviceName)] });
+
+  async function running(t: TestContext) {
+    const home = tempHomeWithConfig(config('Pixel 8'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const told: string[] = [];
+    let emitEvent!: (event: AgentEvent) => void;
+    const host = new AgentHost(home, 'AuthDeck Agent', () => {}, (notice) => told.push((notice as { body: string }).body), {
+      carryOverLegacyHome: () => null,
+      log: () => {},
+      startAgent: async (options: AgentOptions) => {
+        emitEvent = options.onEvent!;
+        return fakeRunningAgent({ connected: ['pixel'] }).agent;
+      },
+    });
+    await host.start();
+    const arrives = (n: number) => {
+      const file = { transferId: `t${n}`, deviceId: 'pixel', direction: 'upload' as const, name: `${n}.jpg` };
+      emitEvent({ type: 'transfer.progress', ...file, bytesDone: 1, bytesTotal: 2, bytesPerSecond: 1 });
+      emitEvent({ type: 'transfer.ended', ...file, outcome: 'done', savedPath: path.join(os.tmpdir(), `${n}.jpg`), receiveDir: os.tmpdir() });
+    };
+    return { home, told, arrives, emitEvent };
+  }
+
+  it('the settings are not read from disk for each of them: the files come through this very thread', async (t) => {
+    const { told, arrives } = await running(t);
+    arrives(1);
+    const reads = t.mock.method(fs, 'readFileSync');
+    for (let n = 2; n <= 1000; n++) arrives(n);
+    assert.equal(reads.mock.callCount(), 0);
+    assert.equal(told.length, 1000);
+    assert.equal(told.at(-1), 'Pixel 8 sent 1000.jpg');
+  });
+
+  it('a phone that comes back with another name is called by that', async (t) => {
+    const { home, told, arrives, emitEvent } = await running(t);
+    arrives(1);
+    fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(home, 'agent.json'), 'utf8')), ...config('My phone') }));
+    emitEvent({ type: 'device.connected', deviceId: 'pixel', deviceName: 'My phone' } as AgentEvent);
+    arrives(2);
+    assert.deepEqual(told, ['Pixel 8 sent 1.jpg', 'My phone sent 2.jpg']);
   });
 });
