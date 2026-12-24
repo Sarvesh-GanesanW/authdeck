@@ -3,6 +3,40 @@
 What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
 [authdeck.in/authdeck](https://authdeck.in/authdeck#download).
 
+## 0.6.1
+
+Install it over the version you have, on your computer and on your phone or tablet. Your keys,
+settings, codes and paired devices stay.
+
+**Every file arrives.** When you sent many files at once, some were turned away and never came. Now
+each one waits its turn. If the phone sleeps, the Wi-Fi drops or you close AuthDeck in between, the
+rest go on once it is open and connected again. From your computer you can send up to 1,000 files at a
+time; before, it was 64.
+
+**You see what waits.** Transfers says how many files are waiting, and for what. A file that can't be
+moved stays in the list with the reason, and one button tries all of them again.
+
+**Many small files go faster.** On Android each file used to wait a moment for nothing before it set
+off, opened a connection of its own, and made the app read its whole list again. All of that is gone.
+
+**Photos and videos.** Your phone first makes a copy of the ones you choose, which can take a while.
+AuthDeck now says so at once and lets you cancel, and it deletes the copies when your computer has the
+files.
+
+**Also better**
+
+- A file that changes on your phone while it is being sent no longer arrives half old and half new.
+  AuthDeck tells you, and Try again sends it the way it is then.
+- When the connection broke in the very last moment, a file that had arrived could show as failed. It
+  now shows as what it is.
+- On an iPhone or iPad, stopping a file on its way to the computer could close the app. It no longer
+  does.
+- Many files that arrive together are two notifications on your computer, no longer one for each file.
+
+**Good to know**
+
+- It works with an older app or an older agent too. For everything above, update both.
+
 ## 0.6.0
 
 Install it over the version you have, on your computer and on your phone or tablet. Your keys,

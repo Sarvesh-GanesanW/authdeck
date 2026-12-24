@@ -103,7 +103,7 @@ async function apply(shot: TransferShot): Promise<void> {
     useLive.setState({
       status: shot === 'share-offline' ? 'offline' : 'online',
       host: COMPUTER.hosts[0],
-      agent: { agentId: COMPUTER.agentId, name: COMPUTER.name, platform: 'macos', version: '0.6.0', protocol: 2, features: shot === 'share-old-agent' ? ['env-sets'] : ['env-sets', 'file-transfer'] },
+      agent: { agentId: COMPUTER.agentId, name: COMPUTER.name, platform: 'macos', version: '0.6.1', protocol: 2, features: shot === 'share-old-agent' ? ['env-sets'] : ['env-sets', 'file-transfer'] },
     });
   }
   // A picker whose photos take for ever to copy.

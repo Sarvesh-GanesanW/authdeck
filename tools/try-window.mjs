@@ -131,7 +131,7 @@ function states(now) {
   };
   const base = (over = {}) => ({
     platform: 'windows',
-    version: '0.6.0',
+    version: '0.6.1',
     computerName: 'Workbench',
     agent: running(),
     devices: [],
