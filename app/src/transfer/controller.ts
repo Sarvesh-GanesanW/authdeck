@@ -661,7 +661,7 @@ export class TransferController {
       return;
     }
     if (!this.handOver(next, reply.transferId)) {
-      await this.cancelOpened(reply.transferId);
+      await this.cancelOnComputer([{ agentId: computer.agentId, transferId: reply.transferId }]);
       return;
     }
     const name = cleanFileName(reply.name);
@@ -693,8 +693,9 @@ export class TransferController {
       if (!anew && !this.waitsForFront(computer, err)) {
         this.notMoved(next, { reason: (keepsChanging && freshStartWords('source_changed', computer.name)?.message) || errorText(err), canRetry: true });
       }
-      // An upload that doesn't start ends on the computer after 10 minutes: the file is offered again when it can go.
-      await this.cancelOpened(reply.transferId);
+      // One the computer doesn't hear of ends there after 10 minutes. It is not told later: by then
+      // the file may be on its way in that same transfer, which it gets again for its requestId.
+      await this.deps.link.request('file.cancel', { transferId: reply.transferId }).catch(() => undefined);
       return;
     } finally {
       this.startingNative.delete(reply.transferId);
@@ -1121,11 +1122,11 @@ export class TransferController {
     if (!pullMatchesOffer(ticket, offer)) {
       const notice = swappedPullWords(offer.computerName, offer.name);
       this.notMoved(next, { reason: notice.detail, canRetry: false, notice });
-      await this.cancelOpened(ticket.transferId);
+      await this.cancelOnComputer([{ agentId: computer.agentId, transferId: ticket.transferId }]);
       return;
     }
     if (!this.handOver(next, ticket.transferId)) {
-      await this.cancelOpened(ticket.transferId);
+      await this.cancelOnComputer([{ agentId: computer.agentId, transferId: ticket.transferId }]);
       return;
     }
     // Record owner and row before starting native so fast native events are never dropped.
@@ -1163,7 +1164,7 @@ export class TransferController {
         return;
       }
       this.notMoved(next, { ...why, reason: `${why.reason} ${goneWords('download', computer.name).message}`, canRetry: false });
-      await this.cancelOpened(ticket.transferId);
+      await this.cancelOnComputer([{ agentId: computer.agentId, transferId: ticket.transferId }]);
       return;
     } finally {
       this.startingNative.delete(ticket.transferId);
@@ -1189,11 +1190,6 @@ export class TransferController {
     const needed = offer.size + this.owedByOpenDownloads();
     const fits = free === null ? this.didNotFit === null || needed < this.didNotFit : needed <= free;
     return fits ? null : { needed, free: free ?? 0 };
-  }
-
-  /** Tells the computer to drop a transfer the phone won't run; it times out there otherwise. */
-  private async cancelOpened(transferId: string): Promise<void> {
-    await this.deps.link.request('file.cancel', { transferId }).catch(() => undefined);
   }
 
   private owedByOpenDownloads(exceptId?: string): number {

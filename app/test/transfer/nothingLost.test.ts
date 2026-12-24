@@ -462,6 +462,33 @@ describe('the numbers of a running file', () => {
   });
 });
 
+describe('a file cancelled in the moment the computer opens it', () => {
+  it('is dropped there too, at the next connection when the Wi-Fi goes in that moment', async () => {
+    const h = harness();
+    const mac = computer(h);
+    const lost = () => {
+      throw new LinkError('offline', 'The connection to the computer dropped.');
+    };
+    h.link.on('file.cancel', lost);
+    await h.controller.start();
+    await mac.offers(1);
+    const saving = h.controller.save(id(1));
+    await h.controller.cancelWaiting();
+    await saving;
+    await settle();
+    assert.equal(h.native.callsOf('startDownload').length, 0);
+    h.setComputer(null);
+    const heard: unknown[] = [];
+    h.link.on('file.cancel', (what) => {
+      heard.push(what);
+      return {} as never;
+    });
+    h.setComputer(MAC);
+    await h.controller.computerChanged();
+    assert.ok(heard.some((what) => (what as { transferId?: string }).transferId), `told: ${JSON.stringify(heard)}`);
+  });
+});
+
 describe('Android starts nothing while the app is not on screen', () => {
   beforeEach((t) => clock(t as TestContext));
 
