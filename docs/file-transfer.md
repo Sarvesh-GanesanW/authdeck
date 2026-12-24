@@ -95,8 +95,8 @@ starts over.
   and their progress. The phone asks it for a fresh permission and carries on.
 - **Something never comes back.** A transfer nobody touches for a week is ended on the computer,
   and its half-received file is deleted. A file sent from the computer to a phone that is off is
-  offered to it when it reconnects, for 10 minutes, or for a day once the phone has taken others,
-  and only while the agent keeps running.
+  offered to it when it reconnects, for 10 minutes, or for a day once the phone has taken others.
+  What still waits when the computer restarts is offered again for another 10 minutes.
 
 ### Windows firewall
 
@@ -219,9 +219,11 @@ answers `file.*` as an unknown method.
   device may ask for 1–64 MiB. A file may be up to 1 TiB.
 - `port` and `spkiSha256` come with every reply, so the phone always has the current values. It
   dials the same address it uses for the Noise link.
-- An offer to a phone that is offline is held for **10 minutes, in memory only**: it is sent when
+- An offer to a phone that is offline is held for **10 minutes**: it is sent when
   the phone is connected, and again each time it signs in, until it is pulled, declined, or the
-  10 minutes pass. An agent restart drops it. Once the phone has taken a file after this one was
+  10 minutes pass. It is kept in `<agent home>/transfers/<offer id>.offer`: after an agent restart one
+  that is less than a day old is put up again for 10 minutes, and the file must still be the one that
+  was offered, unchanged. Once the phone has taken a file after this one was
   put up, the offer is in the phone's line, and waits **24 hours** after the last file it took.
 - **An upload that arrived, asked about again.** For 24 hours (at most 1,000 of them) the agent
   answers a repeated finish the way it did the first time. The record stays in

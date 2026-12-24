@@ -441,7 +441,9 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   names. The desktop app escapes notification text on Linux.
 - **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
   is withdrawn after 10 minutes, or 24 hours after the last file it took when it is working through
-  several (offers live in memory only). A transfer idle for a week ends, and
+  several (each is a file `<offer id>.offer` beside the transfer records, so it outlasts a restart of
+  the agent).
+  A transfer idle for a week ends, and
   half-received files idle for a week are deleted, at start-up and daily. Clean-up only looks in a
   `.authdeck-partial` that is a real folder (not a link) owned by the agent's own account, and only
   deletes files named `<transfer id>.part`.

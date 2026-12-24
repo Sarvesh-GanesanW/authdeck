@@ -300,6 +300,62 @@ describe('many files from the computer', () => {
   });
 });
 
+describe('files that wait for a phone while the computer is restarted', () => {
+  async function restarted(root: string, now = 0): Promise<Rig> {
+    await stop?.();
+    return startRig(now === 0 ? {} : { now: () => now }, root);
+  }
+  const saved = (root: string) => fs.readdirSync(path.join(root, 'home', 'transfers')).filter((name) => name.endsWith('.offer')).length;
+
+  it('are offered again in their order, and can be taken under the name the phone knows', async () => {
+    const root = tempDir('authdeck-many-');
+    let h = await startRig({}, root);
+    const offers: string[] = [];
+    for (const name of ['1.txt', '2.txt', '3.txt', '4.txt']) offers.push((await h.files.offerToDevice('phone', h.source(name))).offerId);
+    await h.ask('file.pull', { offerId: offers[0] });
+    await h.ask('file.cancel', { offerId: offers[1] });
+    h = await restarted(root);
+    assert.deepEqual(h.events.map((e) => e.type === 'transfer.offered' && e.name), ['3.txt', '4.txt'], 'the computer lists them again');
+    h.files.deviceSignedIn('phone');
+    assert.deepEqual(h.sent.map(({ message }) => (message.data as { offerId: string }).offerId), offers.slice(2));
+    assert.equal((await h.ask('file.pull', { offerId: offers[2] })).name, '3.txt');
+    for (const gone of offers.slice(0, 2)) assert.equal((await refusal(h.ask('file.pull', { offerId: gone }))).code, 'not_found');
+    assert.equal((await refusal(h.ask('file.pull', { offerId: offers[3] }, 'tablet'))).code, 'not_found');
+    h.files.deviceUnpaired('phone');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(saved(root), 0);
+  });
+
+  it('but not one that was changed meanwhile, nor one that has waited for a day; the others have ten minutes again', async () => {
+    const root = tempDir('authdeck-many-');
+    let h = await startRig({}, root);
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    const changed = await h.files.offerToDevice('phone', h.source('b.txt'));
+    h.source('b.txt', 'something else');
+    const start = 1_700_000_000_000;
+    h = await restarted(root, start + OFFER_IN_LINE_TTL_MS - 1);
+    assert.equal((await refusal(h.ask('file.pull', { offerId: changed.offerId }))).code, 'not_found');
+    h.files.sweep();
+    assert.equal((await h.ask('file.pull', { offerId })).name, 'a.txt');
+    await h.files.offerToDevice('phone', h.source('c.txt'));
+    h = await restarted(root, start + 3 * OFFER_IN_LINE_TTL_MS);
+    assert.deepEqual([h.events, saved(root)], [[], 0]);
+  });
+
+  it('a damaged or foreign record of one is dropped', async () => {
+    const root = tempDir('authdeck-many-');
+    let h = await startRig({}, root);
+    const { offerId } = await h.files.offerToDevice('phone', h.source('a.txt'));
+    const file = path.join(root, 'home', 'transfers', `${offerId}.offer`);
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...record, name: '../a.txt' }));
+    fs.writeFileSync(path.join(path.dirname(file), `${'e'.repeat(32)}.offer`), JSON.stringify(record));
+    fs.writeFileSync(path.join(path.dirname(file), `${'f'.repeat(32)}.offer`), '{');
+    h = await restarted(root);
+    assert.deepEqual([h.events, saved(root)], [[], 0]);
+  });
+});
+
 describe('an offer whose reply was lost', () => {
   const file = { name: 'a.txt', size: 5, requestId: 'send-one' };
 

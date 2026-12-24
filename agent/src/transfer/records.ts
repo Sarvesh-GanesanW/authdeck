@@ -16,7 +16,7 @@ export const MAX_FILE_SIZE = 2 ** 40;
 export const MIN_CHUNK_SIZE = 1024 * 1024;
 export const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
 export const PARTIAL_DIR = '.authdeck-partial';
-const RECORDS_DIR = 'transfers';
+export const RECORDS_DIR = 'transfers';
 /** Not `.json`: an agent before 0.6.1 would take it for an open transfer. */
 const FINISHED_SUFFIX = '.finished';
 const ID_BYTES = 16;
@@ -241,17 +241,17 @@ export async function openSource(expected: SourceSnapshot): Promise<fsp.FileHand
   }
 }
 
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+export const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 // macOS reports negative inode numbers for empty files on exFAT.
 const isDecimal = (value: unknown): boolean => typeof value === 'string' && /^-?\d{1,20}$/.test(value);
-const isAbsolutePath = (value: unknown): value is string => isText(value) && path.isAbsolute(value);
-const isIdentity = (value: unknown): value is FileIdentity => {
+export const isAbsolutePath = (value: unknown): value is string => isText(value) && path.isAbsolute(value);
+export const isIdentity = (value: unknown): value is FileIdentity => {
   const id = value as { dev?: unknown; ino?: unknown } | null;
   return typeof id === 'object' && id !== null && isDecimal(id.dev) && isDecimal(id.ino);
 };
 
-function isSafeName(name: string): boolean {
+export function isSafeName(name: string): boolean {
   try {
     return sanitizeName(name) === name;
   } catch {

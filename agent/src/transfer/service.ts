@@ -22,6 +22,7 @@ import { CLEANUP_INTERVAL_MS, removeStaleParts, STALE_PART_MS } from './cleanup'
 import { FinishedTransfers } from './finished';
 import { TransferHttpsServer } from './httpsServer';
 import { InvalidNameError, sanitizeName } from './names';
+import { OfferStore, type Offer } from './offers';
 import { ProgressReporter } from './progress';
 import { markReceived } from './quarantine';
 import {
@@ -111,19 +112,6 @@ export interface FileTransfersDeps {
   freeBytes?: (folder: string) => Promise<number>;
 }
 
-/** A file the computer put up for a device (file.offered), until the device pulls or declines it. */
-interface Offer {
-  offerId: string;
-  deviceId: string;
-  /** The real path (links resolved). */
-  sourcePath: string;
-  sourceIdentity: FileIdentity;
-  name: string;
-  size: number;
-  mtimeMs: number;
-  createdAt: number;
-}
-
 type Params = Record<string, unknown>;
 
 const labelOf = (record: TransferRecord): TransferLabel => ({ transferId: record.id, deviceId: record.deviceId, direction: record.direction, name: record.name });
@@ -166,6 +154,8 @@ export class FileTransfers implements FileLinkHandler {
   private readonly progress: ProgressReporter<TransferLabel>;
   /** Oldest first. */
   private readonly offers = new Map<string, Offer>();
+  private readonly savedOffers: OfferStore;
+  private nextPlace = 0;
   private readonly finished: FinishedTransfers;
   private readonly allowances = new Map<string, RequestAllowance>();
   /** The file.* requests each open transfer took, given back to its device when the file has arrived. */
@@ -195,6 +185,7 @@ export class FileTransfers implements FileLinkHandler {
     this.log = (line) => deps.log(logSafe(line));
     this.tokens = new TokenStore(deps.tokenTimes, this.now);
     this.transfers = new TransferStore(deps.home, (file) => this.log(`File transfer: dropped an unreadable transfer record (${file}).`));
+    this.savedOffers = new OfferStore(deps.home);
     this.finished = new FinishedTransfers(this.now, (id) => {
       this.transfers.dropFinished(id).catch((err: unknown) => this.log(`File transfer: could not delete the record of a finished transfer (${errorCode(err)}).`));
     });
@@ -241,8 +232,19 @@ export class FileTransfers implements FileLinkHandler {
       setInterval(() => void transfers.cleanUp(), CLEANUP_INTERVAL_MS),
     ];
     for (const timer of transfers.timers) timer.unref();
+    transfers.putUpAgain();
     void transfers.cleanUp();
     return transfers;
+  }
+
+  /** What waited for a device when the agent ended waits again, for ten minutes or until the device takes the next file. */
+  private putUpAgain(): void {
+    const now = this.now();
+    for (const offer of this.savedOffers.load(now - OFFER_IN_LINE_TTL_MS)) {
+      this.offers.set(offer.offerId, { ...offer, createdAt: now });
+      this.nextPlace = offer.place + 1;
+      this.emit({ type: 'transfer.offered', ...offerLabelOf(offer) });
+    }
   }
 
   get port(): number {
@@ -258,6 +260,7 @@ export class FileTransfers implements FileLinkHandler {
     this.timers = [];
     await this.server.close();
     await this.routes.closeAllFiles();
+    await this.savedOffers.settled();
   }
 
   bind(port: FileLinkPort): void {
@@ -340,8 +343,12 @@ export class FileTransfers implements FileLinkHandler {
       size: source.size,
       mtimeMs: source.mtimeMs,
       createdAt: this.now(),
+      place: this.nextPlace++,
     };
     this.offers.set(offer.offerId, offer);
+    await this.savedOffers.save(offer);
+    // Cancelled, or the device unpaired, in that moment: it has been dropped already.
+    if (this.offers.get(offer.offerId) !== offer) return { offerId: offer.offerId, name: offer.name, size: offer.size };
     this.log(`File transfer: offered "${offer.name}" (${offer.size} bytes) to ${this.deps.deviceName(deviceId)}.`);
     this.emit({ type: 'transfer.offered', ...offerLabelOf(offer) });
     if (this.link.connected().has(deviceId)) this.sendOffer(offer);
@@ -602,6 +609,8 @@ export class FileTransfers implements FileLinkHandler {
       this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'cancelled' });
       throw notPaired();
     }
+    // Before the device hears of its transfer: offered again after a restart, it would take the file twice.
+    await this.savedOffers.settled();
     this.lastTaken.set(deviceId, now);
     this.becameTransfer.set(offer.offerId, record.id);
     this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'accepted', transferId: record.id });
@@ -636,6 +645,7 @@ export class FileTransfers implements FileLinkHandler {
     } else if (typeof offerId === 'string' && TRANSFER_ID.test(offerId)) {
       const offer = this.offers.get(offerId);
       if (offer?.deviceId === deviceId) this.endOffer(offer, 'declined');
+      await this.savedOffers.settled();
       const pulled = this.pulledNotBegun(offerId);
       if (pulled?.deviceId === deviceId) await this.endTransfer(pulled, 'cancelled');
     } else {
@@ -671,6 +681,7 @@ export class FileTransfers implements FileLinkHandler {
   /** Takes an offer off its device's line; the one that moves up into an older app's list is sent again. */
   private removeOffer(offer: Offer): boolean {
     if (!this.offers.delete(offer.offerId)) return false;
+    void this.savedOffers.drop(offer.offerId);
     const { deviceId } = offer;
     const movedUp = this.offersFor(deviceId)[OFFERS_LISTED_BEFORE_061 - 1];
     if (movedUp && this.deps.isPaired(deviceId) && this.link.connected().has(deviceId)) this.sendOffer(movedUp);
