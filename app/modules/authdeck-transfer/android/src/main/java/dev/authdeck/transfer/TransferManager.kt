@@ -9,7 +9,6 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import okhttp3.OkHttpClient
 
 private const val TAG = "AuthdeckTransfer"
 
@@ -98,6 +97,7 @@ class TransferManager internal constructor(
   private val userPaused = HashSet<String>()
   private val meters = ConcurrentHashMap<String, ProgressMeter>()
   private val notifiedAt = ConcurrentHashMap<String, Long>()
+  private val connections = Connections()
   private val uploads = UploadSources(context)
   private val saver = DownloadSaver(context)
   private val space = DownloadSpace(freeBytes ?: saver::freeBytes)
@@ -337,13 +337,10 @@ class TransferManager internal constructor(
       gate.wake()
     }
     var outcome: RunOutcome = RunOutcome.Skipped
-    var client: OkHttpClient? = null
     try {
       while (true) {
         val transfer = store.update(transferId) { it.copy(state = TransferState.RUNNING) } ?: break
-        val newClient = pinnedClient(transfer.address, transfer.connections, network?.socketFactory)
-        val api = AgentApi(newClient, transfer.address, transferId)
-        client = newClient
+        val api = AgentApi(connections.to(transfer.address, network, network?.socketFactory), transfer.address, transferId)
         run.currentApi = api
         if (run.stop.isStopped) api.cancelAll()
         val hooks = PersistingHooks(transfer, progress, run.stop)
@@ -369,8 +366,6 @@ class TransferManager internal constructor(
           break
         } finally {
           run.currentApi = null
-          closeClient(client)
-          client = null
         }
       }
     } catch (failure: TransferFailure) {
@@ -580,12 +575,6 @@ class TransferManager internal constructor(
         error = if (clearError) null else it.error,
       )
     }
-
-  private fun closeClient(client: OkHttpClient?) {
-    client ?: return
-    client.dispatcher.executorService.shutdown()
-    client.connectionPool.evictAll()
-  }
 
   /** Runs a download into its pending item and returns where the finished file is. */
   private fun receive(transfer: StoredTransfer, runnerFor: (StoredTransfer) -> TransferRunner): SavedFile {

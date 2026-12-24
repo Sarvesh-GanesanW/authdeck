@@ -3,6 +3,8 @@ package dev.authdeck.transfer
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -31,6 +33,10 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
   private val doneSha256 = ConcurrentHashMap<Int, String>()
   private val validTokens = ConcurrentHashMap.newKeySet<String>().apply { add(FIRST_TOKEN) }
   val requests = AtomicInteger()
+
+  /** Connections that carried at least one request. */
+  val connections = AtomicInteger()
+  private var together: CountDownLatch? = null
 
   // Faults.
   val busyOnce: MutableSet<Int> = ConcurrentHashMap.newKeySet()
@@ -67,10 +73,16 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
 
   fun doneChunks(): Set<Int> = doneSha256.keys.toSet()
 
+  /** Holds the chunks that arrive back until [count] are here at once, so there are that many connections. */
+  fun holdUntil(count: Int) {
+    together = CountDownLatch(count)
+  }
+
   override fun close() = server.shutdown()
 
   private fun handle(request: RecordedRequest): MockResponse {
     val count = requests.incrementAndGet()
+    if (request.sequenceNumber == 0) connections.incrementAndGet()
     if (count > revokeTokenAfterRequests) validTokens.remove(FIRST_TOKEN)
     losesFinishReply?.takeIf { finishes > 0 }?.let { (status, code) -> return refuse(status, code) }
     val token = request.getHeader("Authorization")?.removePrefix("Bearer ")
@@ -100,6 +112,10 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
 
   private fun putChunk(index: Int, body: ByteArray): MockResponse {
     if (busyOnce.remove(index)) return refuse(409, "chunk_busy")
+    together?.run {
+      countDown()
+      await(HOLD_SECONDS, TimeUnit.SECONDS)
+    }
     if (body.size != plan.length(index)) return refuse(400, "wrong_length")
     body.copyInto(bytes, plan.offset(index).toInt())
     val sha256 = sha256(body)
@@ -141,6 +157,7 @@ class FakeAgent(val size: Long, val chunkSize: Int, download: ByteArray? = null)
 
   companion object {
     const val FIRST_TOKEN = "ft1_first"
+    private const val HOLD_SECONDS = 5L
 
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
   }

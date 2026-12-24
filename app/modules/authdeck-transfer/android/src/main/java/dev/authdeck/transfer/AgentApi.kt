@@ -140,6 +140,10 @@ class AgentApi(
         if (!response.isSuccessful) throw refusalFrom(response)
         onSuccess(response)
       }
+    } catch (failure: IOException) {
+      // What broke this connection broke the idle ones too, as a lost Wi-Fi does: the next try opens a new one.
+      if (failure !is AgentRefusal) client.connectionPool.evictAll()
+      throw failure
     } finally {
       inFlight.remove(call)
     }

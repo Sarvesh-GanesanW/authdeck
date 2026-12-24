@@ -273,6 +273,14 @@ unproven connections** (on a tie, the one holding the oldest). A neighbour openi
 few addresses therefore only ever closes its own, and a phone mid-handshake (one unproven socket
 from its address) is closed only when no address holds more than it does.
 
+On Android a connection outlives its file: it stays open for 3 seconds after its last reply, less
+than the 5 after which the agent closes one that nobody uses, and the next file goes over it
+(`Connections.kt`). It serves only the address, the pinned key and the network it was opened for.
+When one of them is another, the idle ones are closed and the new one checks the key again; when one
+breaks, the idle ones go too, so the next try never meets another dead one. Every request still
+carries the token of its own transfer. On an iPhone every transfer has a `URLSession` of its own, so
+every file still opens its connections itself.
+
 The limit that remains: a neighbour that controls about as many addresses as there are slots
 (256 addresses, one unproven socket from each, opened faster than the phone's handshake) can
 still crowd a phone out. Filling the port needs at least 256 ÷ 8 = 32 addresses; below that it

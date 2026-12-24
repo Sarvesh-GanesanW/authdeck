@@ -20,7 +20,9 @@ import okhttp3.TlsVersion
 
 private const val CONNECT_TIMEOUT_SECONDS = 5L
 private const val IO_TIMEOUT_SECONDS = 30L
-private const val POOL_KEEP_ALIVE_MINUTES = 5L
+
+/** The agent closes a connection nobody used for 5 seconds. Ours goes before that, so no request meets it. */
+private const val IDLE_CONNECTION_SECONDS = 3L
 
 /** Lowercase hex SHA-256 of the certificate's SubjectPublicKeyInfo DER: the form the contract's `spkiSha256` takes. */
 fun spkiSha256Hex(certificate: X509Certificate): String =
@@ -158,7 +160,7 @@ fun pinnedClient(address: AgentAddress, maxConnections: Int, socketFactory: Sock
     .hostnameVerifier { host, _ -> host.equals(expectedHost, ignoreCase = true) }
     .connectionSpecs(listOf(tls13Only))
     .protocols(listOf(Protocol.HTTP_1_1))
-    .connectionPool(ConnectionPool(maxConnections, POOL_KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
+    .connectionPool(ConnectionPool(maxConnections, IDLE_CONNECTION_SECONDS, TimeUnit.SECONDS))
     .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     .readTimeout(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     .writeTimeout(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS)
