@@ -117,6 +117,9 @@ Per system:
   **Quit AuthDeck Agent** under the gear in the window.
 - The AppImage needs FUSE 2 on your computer: the package `libfuse2`, on Ubuntu 24.04
   `libfuse2t64`.
+- Some systems, Ubuntu 24.04 among them, don't let an AppImage use the sandbox of the browser engine
+  inside it. The AppImage notices and starts without that sandbox. The window shows only AuthDeck's own
+  pages, but the .deb is the better choice there: it brings the rule that lets the sandbox work.
 - A program whose icon comes only as an SVG file shows a plain sign on its key.
 
 The deck has had little use on Linux. The AppImage has been tried on GNOME 46 with Wayland: opening

@@ -12,7 +12,7 @@ There are two pieces:
 - **The app** runs on Android and iOS and shows the keys. It also runs in a browser.
 - **AuthDeck Agent** runs on your Mac, Windows or Linux computer and does what the keys ask.
 
-They talk to each other over your own network. There's no account and no server in between.
+They talk to each other over your own network. There's no account and no server in between, and neither of them reports anything to anybody: no analytics, no crash reports, no check for updates, and no part of Google's services in the Android app. [The privacy policy](app/store/privacy.md) says exactly what goes where.
 
 What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -115,7 +115,7 @@ The builds aren't signed with paid certificates, so the first launch takes an ex
 
 Closing the window keeps the agent running in the menu bar (or the tray on Windows and Linux). On a Linux desktop without a tray, open AuthDeck again to see the window, and quit under its gear. It can start when you sign in; there's a switch at the bottom of its window.
 
-The app refuses any launch argument it doesn't use itself and exits; on Linux `--no-sandbox` is allowed, because the AppImage needs it on some distributions (Ubuntu 24.04, for one). AuthDeck Agent doesn't defend against other programs running as you on the same computer: such a program can change its settings and paired devices in `~/.authdeck`. Keep the computer free of malware.
+The app refuses any launch argument it doesn't use itself and exits; on Linux `--no-sandbox` is allowed, because the AppImage needs it on some distributions (Ubuntu 24.04, for one; [the .deb is the better choice there](docs/computer-deck.md#on-linux)). AuthDeck Agent doesn't defend against other programs running as you on the same computer: such a program can change its settings and paired devices in `~/.authdeck`. Keep the computer free of malware.
 
 If you'd rather run it in a terminal, the agent is also a single Node script. See [docs/agent.md](docs/agent.md).
 
@@ -200,6 +200,7 @@ The connection between the app and the agent is encrypted, and both ends prove w
 - [Lucide](https://github.com/lucide-icons/lucide), the signs in the app and in AuthDeck Agent, under the ISC License (`desktop/src/renderer/lucide-LICENSE.txt`). Some of them come from [Feather](https://github.com/feathericons/feather) by Cole Bemis, under the MIT License.
 - The website uses [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License, and [pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, under the MIT License.
 - The connection, the codes and the env sets rest on [noble](https://paulmillr.com/noble/) and [scure](https://github.com/paulmillr/scure-bip39) by Paul Miller. The app is made with [Expo](https://github.com/expo/expo), [React Native](https://github.com/facebook/react-native), [React Native for Web](https://github.com/necolas/react-native-web) and [Zustand](https://github.com/pmndrs/zustand), and AuthDeck Agent with [Electron](https://github.com/electron/electron) and [ws](https://github.com/websockets/ws). All of them are under the MIT License.
+- On Android the app reads QR codes with [ZXing](https://github.com/zxing/zxing), under the Apache License 2.0.
 - The key sounds are synthesised by [app/scripts/gen-sounds.mjs](app/scripts/gen-sounds.mjs).
 
 ## Support

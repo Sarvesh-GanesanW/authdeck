@@ -36,9 +36,15 @@ repo. The values stay locked, and your phone still says yes to every use.
 - What a command prints keeps its letters in every language.
 - The pictures of your programs show up on computers where they were missing.
 
-**Nothing fetched from outside.** The browser engine inside AuthDeck Agent fetches a spelling
-dictionary from a server of Google when it first starts, on Linux and, by its own description, on
-Windows too. That is switched off now, and the windows of AuthDeck Agent can look up no other computer.
+**QR codes without Google.** The Android app reads QR codes by itself now, without Google's reader.
+Until now that reader sent Google technical data about itself; the pictures always stayed on the phone.
+The app also no longer asks Play services for a newer emoji font at every start. No part of ML Kit, Play
+services or Firebase is left in it, and it is about a sixth smaller. If the camera can't be opened, the
+scanner now says so, and the pairing code stays out of screenshots and the recent apps.
+
+**Nothing fetched from outside.** Up to now the browser engine inside AuthDeck Agent fetched a spelling
+dictionary from a server of Google when it first started, on Linux and, by its own description, on
+Windows too. That is switched off, and the windows of AuthDeck Agent can look up no other computer.
 
 **Good to know**
 

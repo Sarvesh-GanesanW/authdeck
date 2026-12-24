@@ -59,6 +59,10 @@ Check before you publish:
 - **Android:** the script prints who signed each package. It has to be `CN=DevDeck` with the SHA-256 in
   [app/store/README.md](../app/store/README.md#signing), never `CN=Android Debug`: Android refuses an
   update signed by another key, and people would have to delete the app and lose what is in it.
+- **Android and iPhone:** both scripts end with `app/scripts/look-into-app.mjs`, which opens the finished
+  packages and stops when a part of Google's services or the home folder of the computer is in one. The
+  privacy policy promises the first, so don't publish a package it stops at. For any other file:
+  `node app/scripts/look-into-app.mjs FILE`.
 - **Mac:** sign with the same certificate as last time. macOS remembers the Accessibility permission by
   it, so with another one people have to allow AuthDeck Agent again. `codesign --verify --deep --strict
   "dist/mac-arm64/AuthDeck Agent.app"` says nothing when all is well.
