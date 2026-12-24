@@ -217,6 +217,7 @@ export interface OutgoingFile {
 
 /** A file the person sent that waits for a free slot; it is offered to its computer then. */
 export interface QueuedSend {
+  /** Unlike any other, also after a restart: the computer knows a request by it whose reply got lost. */
   sendId: string;
   agentId: string;
   computerName: string;
@@ -398,7 +399,6 @@ export class TransferController {
   /** When each queued offer or send joined the queue, so they start oldest first. */
   private readonly queuedAt = new Map<string, number>();
   private queueCount = 0;
-  private sendCount = 0;
   private readonly batches: Batch[] = [];
   /** Computers whose files wait before they are asked about again. */
   private readonly holds = new Holds();
@@ -510,10 +510,10 @@ export class TransferController {
   /** The files that waited, or could not be moved, when the app ended. Past WAITING_KEPT_MS they ask before they go. */
   private takeUp(kept: SavedWaiting): void {
     const named = <T extends { agentId: string }>(item: T) => ({ ...item, computerName: this.deps.computerName(item.agentId) });
-    const unsent = kept.unsent.map((file): UnsentFile => ({ ...named(file), key: file.direction === 'upload' ? this.newSendId() : file.key }));
+    const unsent = kept.unsent.map(named);
     const starts: QueuedStart[] = [
       ...kept.saves.map(({ transferId: _handedOver, ...offer }): QueuedStart => ({ kind: 'pull', offer: named(offer) })),
-      ...kept.sends.map(({ agentId, file }): QueuedStart => ({ kind: 'send', send: { ...named({ agentId }), sendId: this.newSendId(), file } })),
+      ...kept.sends.map(({ agentId, sendId, file }): QueuedStart => ({ kind: 'send', send: { ...named({ agentId }), sendId: sendId ?? this.newSendId(), file } })),
     ];
     // The computer sends its offers again on sign-in; these are answered already.
     for (const offer of kept.saves) this.offers.add(offer.offerId);
@@ -602,7 +602,8 @@ export class TransferController {
   }
 
   private newSendId(): string {
-    return `send-${++this.sendCount}`;
+    const some = () => Math.random().toString(36).slice(2, 12);
+    return `send-${some()}${some()}`;
   }
 
   /** Asks for notifications the first time. A transfer runs with and without them. */
@@ -631,7 +632,7 @@ export class TransferController {
     let reply: FileMethods['file.offer']['result'];
     try {
       // It may have changed while it waited, and the computer takes exactly the size it was told.
-      reply = await this.deps.link.request('file.offer', { name: file.name, size: this.deps.sizeOf?.(file.uri, false) ?? file.size });
+      reply = await this.deps.link.request('file.offer', { name: file.name, size: this.deps.sizeOf?.(file.uri, false) ?? file.size, requestId: sendId });
     } catch (err) {
       if (this.forgetsOf(computer.agentId) === forgetsBefore) this.notTaken(next, computer, err);
       return;
@@ -900,8 +901,8 @@ export class TransferController {
     const waiting: SavedWaiting = {
       at: this.now(),
       sends: [
-        ...handing.flatMap(({ start, transferId }) => (start.kind === 'send' ? [{ agentId: start.send.agentId, file: start.send.file, transferId }] : [])),
-        ...queuedSends.map(({ agentId, file }) => ({ agentId, file })),
+        ...handing.flatMap(({ start, transferId }) => (start.kind === 'send' ? [{ ...unnamed(start.send), transferId }] : [])),
+        ...queuedSends.map(unnamed),
       ],
       saves: [...handing.flatMap(({ start, transferId }) => (start.kind === 'pull' ? [{ ...unnamed(start.offer), transferId }] : [])), ...queued.map(unnamed)],
       unsent: unsent.map(unnamed),

@@ -209,7 +209,7 @@ answers `file.*` as an unknown method.
 
 | Request | From | Params | Reply |
 |---|---|---|---|
-| `file.offer` | phone | `{ name, size, chunkSize? }` | `{ transferId, token, port, spkiSha256, name, size, chunkSize }`, where `name` is the sanitized name. Or, when the computer has no room, `{ refused: 'insufficient_space', needed, free, port, spkiSha256 }`: a result, not an error, and nothing was created |
+| `file.offer` | phone | `{ name, size, chunkSize?, requestId? }` | `{ transferId, token, port, spkiSha256, name, size, chunkSize }`, where `name` is the sanitized name. Or, when the computer has no room, `{ refused: 'insufficient_space', needed, free, port, spkiSha256 }`: a result, not an error, and nothing was created |
 | `file.pull` | phone, after `file.offered` | `{ offerId, chunkSize? }` | `{ transferId, token, port, spkiSha256, name, size, chunkSize }`. `not_found` when the offer is gone, or the file changed or moved on the computer |
 | `file.token` | phone | `{ transferId }` | `{ transferId, token, port, spkiSha256 }`. Another device's transfer is answered as `not_found`, like none at all |
 | `file.cancel` | phone | `{ transferId }` or `{ offerId }` | `{ port, spkiSha256 }`. Ends a transfer (its tokens, `.part` and record) or declines an offer. Idempotent: an unknown id, or another device's, is left alone and answered the same way |
@@ -362,6 +362,10 @@ started, or when the person cancels it.
 - An agent before 0.6.1 never gives a request its place back, so 1,000 files to one take about four
   minutes (4 a second), but all of them arrive. An app before 0.6.1 with a newer agent isn't held
   back while its files arrive; what it is refused, it still drops.
+
+**A lost first word.** A phone that never heard the reply to its `file.offer` or `file.pull` asks again,
+with the same `requestId` or `offerId`, and gets the same transfer as long as it has not begun it. So
+a Wi-Fi that keeps dropping neither opens a file twice nor uses up the device's 16 transfers.
 
 **A lost last word.** When the connection breaks between the agent's last step and its reply, the
 file is there but the phone doesn't know. For a day the agent keeps the last 1,000 finished

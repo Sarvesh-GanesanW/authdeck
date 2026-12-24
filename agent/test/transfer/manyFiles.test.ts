@@ -301,6 +301,48 @@ describe('many files from the computer', () => {
   });
 });
 
+describe('an offer whose reply was lost', () => {
+  const file = { name: 'a.txt', size: 5, requestId: 'send-one' };
+
+  it('is answered again with the same transfer until the phone begins it, and takes no second place', async () => {
+    const h = await startRig();
+    const lost = await h.ask('file.offer', file);
+    h.advance(UNSTARTED_TTL_MS - 1);
+    const again = await h.ask('file.offer', file);
+    assert.deepEqual([again.transferId, again.name, again.size, again.chunkSize], [lost.transferId, 'a.txt', 5, lost.chunkSize]);
+    h.advance(UNSTARTED_TTL_MS - 1);
+    h.files.sweep();
+    assert.ok((await h.ask('file.token', { transferId: lost.transferId })).token, 'its ten minutes start over');
+
+    assert.equal((await h.call('GET', `/ft/v1/transfers/${again.transferId}`, again.token)).status, 200);
+    assert.notEqual((await h.ask('file.offer', file)).transferId, again.transferId, 'one the phone has begun is not given out twice');
+  });
+
+  it('so a Wi-Fi that keeps dropping never uses up the phone’s places', async () => {
+    const h = await startRig();
+    for (let i = 0; i < MAX_OPEN_TRANSFERS_PER_DEVICE + 4; i++) await h.ask('file.offer', file);
+    const { transferId } = await h.ask('file.offer', file);
+    assert.ok((await h.ask('file.offer', { name: 'b.txt', size: 5, requestId: 'send-two' })).token);
+    await h.ask('file.cancel', { transferId });
+    assert.notEqual((await h.ask('file.offer', file)).transferId, transferId, 'a cancelled one is gone');
+  });
+
+  it('only for the same file of the same phone; one that changed meanwhile takes the place of the old one', async () => {
+    const h = await startRig({ freeBytes: async () => 256 * MIB + 9 });
+    const first = await h.ask('file.offer', file);
+    const changed = await h.ask('file.offer', { ...file, size: 9 });
+    assert.notEqual(changed.transferId, first.transferId);
+    assert.equal(changed.size, 9, 'the room of the old one is free again');
+    assert.equal((await refusal(h.ask('file.token', { transferId: first.transferId }))).code, 'not_found');
+    await h.ask('file.cancel', { transferId: changed.transferId });
+
+    const mine = await h.ask('file.offer', { ...file, size: 1 });
+    assert.notEqual((await h.ask('file.offer', { ...file, size: 1 }, 'tablet')).transferId, mine.transferId);
+    assert.notEqual((await h.ask('file.offer', { name: 'a.txt', size: 1 })).transferId, mine.transferId, 'an app before 0.6.1 names no request');
+    assert.equal((await refusal(h.ask('file.offer', { ...file, requestId: 'x'.repeat(65) }))).code, 'bad_request');
+  });
+});
+
 describe('a pull whose reply was lost', () => {
   it('is answered again with the same transfer until the phone begins it, and to nobody else', async () => {
     const h = await startRig();

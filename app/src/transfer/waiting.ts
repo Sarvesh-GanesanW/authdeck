@@ -17,7 +17,7 @@ export interface SavedWaiting {
   /** When this was written, ms since the epoch: files that waited past WAITING_KEPT_MS ask before they go. */
   at: number;
   /** Files the person sent, in their order. */
-  sends: ({ agentId: string; file: OutgoingFile } & HandedOver)[];
+  sends: ({ agentId: string; sendId?: string; file: OutgoingFile } & HandedOver)[];
   /** Offers the person said yes to, in their order. */
   saves: (Unnamed<IncomingOffer> & HandedOver)[];
   unsent: Unnamed<UnsentFile>[];
@@ -33,6 +33,8 @@ export const MAX_WAITING_TEXT = 1_000_000;
 /** A longer reason is cut: it is there to be read. */
 const MAX_REASON = 1000;
 const MAX_NAME = 1024;
+/** As long as a computer takes a `requestId`. */
+const MAX_SEND_ID = 64;
 
 /** The text to write: all of it, or the first half, quarter… of each list that fits. */
 export function waitingText(waiting: SavedWaiting): string {
@@ -53,7 +55,8 @@ const handedOver = ({ transferId }: { transferId?: unknown }): HandedOver => (is
 function sendFrom(v: unknown): SavedWaiting['sends'][number] | null {
   if (!isFields(v) || !isAgentId(v.agentId) || !isFields(v.file)) return null;
   const { uri, name, size } = v.file;
-  return isUri(uri) && isText(name, MAX_NAME) && isSize(size) ? { agentId: v.agentId, file: { uri, name, size }, ...handedOver(v) } : null;
+  const sendId = isText(v.sendId, MAX_SEND_ID) ? { sendId: v.sendId } : {};
+  return isUri(uri) && isText(name, MAX_NAME) && isSize(size) ? { agentId: v.agentId, ...sendId, file: { uri, name, size }, ...handedOver(v) } : null;
 }
 
 function saveFrom(v: unknown): SavedWaiting['saves'][number] | null {

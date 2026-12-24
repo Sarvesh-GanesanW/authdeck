@@ -856,9 +856,11 @@ export interface FileMethods {
   /**
    * Phone to computer: reserves room for the file and starts an upload. `name` is sanitized into
    * one plain file name (the reply's `name`); the file is saved as it, or "name (1).ext" when taken.
-   * An upload never started ends after 10 minutes.
+   * An upload never started ends after 10 minutes. A phone that never heard the reply asks with the
+   * same `requestId` again and gets the same upload, until it begins it. Agents before 0.6.1 don't
+   * read it, apps before it don't send it.
    */
-  'file.offer': { params: { name: string; size: number; chunkSize?: number }; result: FileOfferResult };
+  'file.offer': { params: { name: string; size: number; chunkSize?: number; requestId?: string }; result: FileOfferResult };
   /** Computer to phone: accepts a `file.offered` and starts its download. */
   'file.pull': { params: { offerId: string; chunkSize?: number }; result: FileTicket & { name: string; size: number; chunkSize: number } };
   /** A new token for one of this device's transfers (after a 401, or on resume). */

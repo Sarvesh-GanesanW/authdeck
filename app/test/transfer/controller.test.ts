@@ -24,7 +24,7 @@ describe('phone to computer', () => {
     await h.controller.start();
     await h.controller.send([{ uri: 'content://media/1', name: 'a/b.mov', size: 50 * MB }]);
 
-    assert.deepEqual(h.link.sentOf('file.offer'), [{ name: 'a/b.mov', size: 50 * MB }]);
+    assert.deepEqual(h.link.offered(), [{ name: 'a/b.mov', size: 50 * MB }]);
     const [upload] = h.native.callsOf('startUpload');
     assert.deepEqual(upload!.start, {
       host: MAC.host,
@@ -99,7 +99,7 @@ describe('phone to computer', () => {
     h.setComputer(MAC);
     await h.controller.computerChanged();
     await settle();
-    assert.deepEqual(h.link.sentOf('file.offer'), [{ name: 'b.mov', size: 50 * MB }]);
+    assert.deepEqual(h.link.offered(), [{ name: 'b.mov', size: 50 * MB }]);
     assert.equal(h.native.callsOf('startUpload').length, 1);
     assert.equal(h.controller.view().queuedSends.length, 0);
   });
@@ -505,7 +505,7 @@ describe('files shared from another app', () => {
     assert.deepEqual(h.controller.view().shared, [item]);
     assert.equal(h.link.sent.length, 0);
     await h.controller.sendShared();
-    assert.deepEqual(h.link.sentOf('file.offer'), [{ name: 'photo.jpg', size: 2 * MB }]);
+    assert.deepEqual(h.link.offered(), [{ name: 'photo.jpg', size: 2 * MB }]);
     assert.deepEqual(h.controller.view().shared, []);
   });
 

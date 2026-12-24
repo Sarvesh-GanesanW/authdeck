@@ -46,6 +46,11 @@ export class ScriptedLink implements FileLink {
   sentOf(method: FileMethod): unknown[] {
     return this.sent.filter((s) => s.method === method).map((s) => s.params);
   }
+
+  /** The files offered to the computer; what each request is called is left out. */
+  offered(): { name: string; size: number }[] {
+    return (this.sentOf('file.offer') as FileMethods['file.offer']['params'][]).map(({ name, size }) => ({ name, size }));
+  }
 }
 
 export interface Harness {

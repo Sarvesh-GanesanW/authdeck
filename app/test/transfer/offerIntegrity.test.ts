@@ -80,7 +80,7 @@ describe('file names on the phone', () => {
     assert.equal(h.controller.view().shared[0]!.name, 'sharedfdp.exe');
 
     await h.controller.send([{ uri: 'content://2', name: 'up\u0007load.txt', size: 1 }]);
-    assert.deepEqual(h.link.sentOf('file.offer'), [{ name: 'upload.txt', size: 1 }]);
+    assert.deepEqual(h.link.offered(), [{ name: 'upload.txt', size: 1 }]);
     assert.equal(h.native.callsOf('startUpload')[0]!.start.name, 'upload.txt');
     assert.equal(h.controller.view().rows[0]!.name, 'upload.txt');
   });

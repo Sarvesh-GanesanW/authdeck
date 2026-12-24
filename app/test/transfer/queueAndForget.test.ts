@@ -484,7 +484,7 @@ describe('uploads share the cap', () => {
     await settle();
     await settle();
     assert.equal(h.controller.view().rows.some((r) => r.transferId === first), false);
-    assert.deepEqual(h.link.sentOf('file.offer').at(-1), { name: 'u1', size: MB });
+    assert.deepEqual(h.link.offered().at(-1), { name: 'u1', size: MB });
   });
 
   it('refusals for room among queued files are told in one notice once the last was offered', async () => {

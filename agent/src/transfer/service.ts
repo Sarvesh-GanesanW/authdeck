@@ -60,6 +60,7 @@ export const OFFER_IN_LINE_TTL_MS = 24 * 60 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 60 * 1000;
 /** A name longer than this is not a file name. Sanitizing cuts it to 240 bytes anyway. */
 const MAX_RAW_NAME_LENGTH = 4096;
+const MAX_REQUEST_ID_LENGTH = 64;
 /** Open transfers per device; it finishes or cancels some before starting more. */
 export const MAX_OPEN_TRANSFERS_PER_DEVICE = 16;
 /** When a device with all of them open may ask again: one of them may be through by then. */
@@ -171,8 +172,11 @@ export class FileTransfers implements FileLinkHandler {
   private readonly requestsOf = new Map<string, number>();
   /** When each device last took a file from this computer. */
   private readonly lastTaken = new Map<string, number>();
-  /** The transfer each pulled offer became (offerId to transferId), until the device begins it. */
-  private readonly pulledAs = new Map<string, string>();
+  /**
+   * The transfer each pulled offer (by its id) and each file a device offered (by the device and its
+   * `requestId`) became, until the device begins it.
+   */
+  private readonly becameTransfer = new Map<string, string>();
   private readonly now: () => number;
   private link: FileLinkPort = { sendTo: () => {}, connected: () => new Set() };
   private readonly listeners = new Set<TransferEventListener>();
@@ -389,7 +393,7 @@ export class FileTransfers implements FileLinkHandler {
     const now = this.now();
     this.tokens.sweep();
     this.finished.sweep();
-    for (const offerId of this.pulledAs.keys()) if (!this.pulledNotBegun(offerId)) this.pulledAs.delete(offerId);
+    for (const key of this.becameTransfer.keys()) if (!this.notBegun(key)) this.becameTransfer.delete(key);
     for (const offer of [...this.offers.values()]) if (now >= this.offerEndsAt(offer)) this.endOffer(offer, 'expired');
     for (const record of this.transfers.all()) {
       // An upload nobody started holds room for its bytes. A download holds only its open file: the
@@ -449,7 +453,7 @@ export class FileTransfers implements FileLinkHandler {
     if (typeof name !== 'string' || name.length > MAX_RAW_NAME_LENGTH) throw badRequest('"name" must be the file\'s name.');
     if (!Number.isSafeInteger(size) || (size as number) < 0 || (size as number) > MAX_FILE_SIZE) throw badRequest('"size" must be a whole number of bytes, up to 1 TiB.');
     const chunkSize = this.chunkSizeFrom(params);
-    if (this.openFor(deviceId) >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw tooManyOpen();
+    const request = this.requestFrom(deviceId, params);
     let safeName: string;
     try {
       safeName = sanitizeName(name);
@@ -457,6 +461,14 @@ export class FileTransfers implements FileLinkHandler {
       if (err instanceof InvalidNameError) throw badRequest(err.message);
       throw err;
     }
+    const before = request === null ? undefined : this.notBegun(request);
+    if (before && before.name === safeName && before.size === size && before.chunkSize === chunkSize) {
+      before.createdAt = this.now();
+      return { ...this.ticket(before), name: safeName, size: before.size, chunkSize };
+    }
+    // The file is another one by now, and nobody will send the old one.
+    if (before) await this.endTransfer(before, 'cancelled');
+    if (this.openFor(deviceId) >= MAX_OPEN_TRANSFERS_PER_DEVICE) throw tooManyOpen();
     const receiveDir = this.deps.receiveDir();
     try {
       await fsp.mkdir(receiveDir, { recursive: true });
@@ -509,17 +521,28 @@ export class FileTransfers implements FileLinkHandler {
       await this.endTransfer(record, 'cancelled');
       throw notPaired();
     }
+    if (request !== null) this.becameTransfer.set(request, record.id);
     this.log(`File transfer: ${this.deps.deviceName(deviceId)} is sending "${safeName}" (${size} bytes).`);
     return { ...this.ticket(record), name: safeName, size: record.size, chunkSize };
   }
 
-  /**
-   * The transfer a pulled offer became, while the device has not begun it on the transfer port. Then
-   * it may never have heard the reply to its pull, and may pull or decline the offer once more.
-   */
+  /** What `becameTransfer` keeps an upload under: no device can name another one's. */
+  private requestFrom(deviceId: string, { requestId }: Params): string | null {
+    if (requestId === undefined) return null;
+    if (typeof requestId !== 'string' || requestId.length > MAX_REQUEST_ID_LENGTH) throw badRequest(`"requestId" must be text of up to ${MAX_REQUEST_ID_LENGTH} characters.`);
+    return JSON.stringify([deviceId, requestId]);
+  }
+
+  /** The transfer that came of a request, while the device has not begun it on the transfer port: then it may never have heard the reply. */
+  private notBegun(key: string): TransferRecord | undefined {
+    const record = this.transfers.get(this.becameTransfer.get(key) ?? '');
+    return record?.startedAt === null ? record : undefined;
+  }
+
+  /** The transfer a pulled offer became, while the device may pull or decline the offer once more. */
   private pulledNotBegun(offerId: unknown): DownloadRecord | undefined {
-    const record = this.transfers.get(this.pulledAs.get(offerId as string) ?? '');
-    return record?.direction === 'download' && record.startedAt === null ? record : undefined;
+    const record = typeof offerId === 'string' ? this.notBegun(offerId) : undefined;
+    return record?.direction === 'download' ? record : undefined;
   }
 
   private async pull(deviceId: string, params: Params): Promise<FileMethods['file.pull']['result']> {
@@ -577,7 +600,7 @@ export class FileTransfers implements FileLinkHandler {
       throw notPaired();
     }
     this.lastTaken.set(deviceId, now);
-    this.pulledAs.set(offer.offerId, record.id);
+    this.becameTransfer.set(offer.offerId, record.id);
     this.emit({ type: 'transfer.offerEnded', ...offerLabelOf(offer), outcome: 'accepted', transferId: record.id });
     return { ...this.ticket(record), name: record.name, size: record.size, chunkSize };
   }

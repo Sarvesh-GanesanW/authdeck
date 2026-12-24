@@ -319,6 +319,30 @@ describe('the connection breaks in the first request', () => {
     });
   }
 
+  it('a file asked about again is named as the same one, also after a restart of the app, and no other file is', async () => {
+    const h = harness();
+    const mac = computer(h, () => new LinkError('offline', 'The connection to the computer dropped.'));
+    await h.controller.start();
+    await h.controller.send(files(2));
+    await h.controller.computerChanged();
+    const asked = h.link.sentOf('file.offer') as { name: string; requestId: string }[];
+    assert.deepEqual(asked.map((a) => a.name), ['u1', 'u1']);
+    assert.match(asked[0]!.requestId, /^.{12,64}$/);
+    assert.equal(asked[1]!.requestId, asked[0]!.requestId);
+    h.controller.stop();
+    await settle();
+
+    const again = harness({ waiting: readWaiting(waitingText(h.waiting()!)) });
+    computer(again);
+    void mac;
+    await again.controller.start();
+    await again.controller.send(files(1));
+    const later = again.link.sentOf('file.offer') as { name: string; requestId: string }[];
+    assert.deepEqual(later.map((a) => a.name), ['u1', 'u2', 'u1']);
+    assert.equal(later[0]!.requestId, asked[0]!.requestId);
+    assert.equal(new Set(later.map((a) => a.requestId)).size, 3, 'the same file sent once more is another request');
+  });
+
   it('goes on by itself when the computer never seemed gone', async () => {
     const h = harness();
     let broken = true;
