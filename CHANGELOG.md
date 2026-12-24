@@ -9,9 +9,9 @@ Install it over the version you have, on your computer and on your phone or tabl
 settings, codes and paired devices stay.
 
 **Every file arrives.** When you sent many files at once, some were turned away and never came. Now
-each one waits its turn. If the phone sleeps, the Wi-Fi drops or you close AuthDeck in between, the
-rest go on once it is open and connected again. From your computer you can send up to 1,000 files at a
-time; before, it was 64.
+each one waits its turn. If the phone sleeps, the Wi-Fi drops, your computer restarts or you close
+AuthDeck in between, the rest go on once both are open and connected again. From your computer you can
+send up to 1,000 files at a time; before, it was 64.
 
 **You see what waits.** Transfers says how many files are waiting, and for what. A file that can't be
 moved stays in the list with the reason, and one button tries all of them again.
@@ -29,6 +29,8 @@ files.
   AuthDeck tells you, and Try again sends it the way it is then.
 - When the connection broke in the very last moment, a file that had arrived could show as failed. It
   now shows as what it is.
+- When a file stands still, Transfers no longer keeps showing the speed and the time left from before.
+- A phone without any free space no longer holds up the files that wait.
 - On an iPhone or iPad, stopping a file on its way to the computer could close the app. It no longer
   does.
 - Many files that arrive together are two notifications on your computer, no longer one for each file.
