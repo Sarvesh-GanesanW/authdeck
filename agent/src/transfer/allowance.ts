@@ -11,8 +11,8 @@ import type { RateLimit } from '../rateLimit';
 /** Requests whose files have not arrived: 64 at once, then 4 a second. */
 export const FILE_REQUEST_RATE: RateLimit = { burst: 64, refillMs: 250 };
 /**
- * All requests: 1,000 at once, then 250 a second. No phone gets there by moving files: the most
- * measured was 138 small files a second, with no Wi-Fi in between (docs/file-transfer.md).
+ * All requests: 1,000 at once, then 250 a second. No phone gets there by moving files: over a
+ * network the most measured was 103 small files a second (docs/file-transfer.md).
  */
 export const FILE_REQUEST_CEILING: RateLimit = { burst: 1000, refillMs: 4 };
 

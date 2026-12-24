@@ -203,8 +203,10 @@ describe('how many files a phone may send', () => {
       }
       return files;
     };
-    // 138 a second: the most measured, with no Wi-Fi between phone and computer.
-    assert.equal(sent(5000, 1000 / 138), 5000);
+    // The most measured: 103 a second over a network, 307 with phone and computer in one machine.
+    assert.equal(sent(5000, 1000 / 103), 5000);
+    now += 60_000;
+    assert.equal(sent(1000, 1000 / 307), 1000);
     now += 60_000;
     assert.ok(sent(5000, 1) < 2000, 'a thousand files a second go on for ever');
     assert.throws(() => allowance.take(), (err: AgentError) => err.code === 'rate_limited' && err.retryAfterMs! > 0 && err.retryAfterMs! <= FILE_REQUEST_CEILING.refillMs);

@@ -234,9 +234,8 @@ answers `file.*` as an unknown method.
   - **64 requests whose files have not arrived**, then 4 more a second. A request gets its place
     back when its file has arrived, so a phone that sends what it announced never runs out, while
     one that only announces is held back. `file.cancel` doesn't count here.
-  - **1,000 requests in all**, then 250 a second, a ceiling for every `file.*` request. The most
-    that files moved in a measurement was 138 small ones a second, with both programs on one
-    computer and no Wi-Fi in between.
+  - **1,000 requests in all**, then 250 a second, a ceiling for every `file.*` request. No phone
+    gets there by moving files (see [Measured with many files](#measured-with-many-files-060-and-061)).
   - **1,000 offers** from the computer wait for one device. The window and `authdeck send` refuse
     more before any is sent.
 
@@ -493,6 +492,38 @@ What the numbers say:
   0.7–1.1 cores. At Wi-Fi speeds, a tenth of the throughput, expect about a tenth of the CPU.
 
 Not measured here: real Wi-Fi, phone CPU and battery, and Android's Conscrypt.
+
+## Measured with many files (0.6.0 and 0.6.1)
+
+Setup: a Linux laptop with the agent in Electron's Node and, in the phone's place, the app's own
+queue (TypeScript) and the Kotlin of the Android module on a JVM. Between them a relay holds the
+bytes to the given speed and makes every round trip 5 ms longer. Both versions ran in turn on
+24 and 25 December 2026, while the laptop had other work on three to four of its cores. It is not a
+phone and not a Wi-Fi: what counts is the difference between the two versions.
+
+Seconds until the last file had arrived. ↑ is phone to computer; ↓ is computer to phone.
+
+| Files | Speed | 0.6.0 ↑ | 0.6.0 ↓ | 0.6.1 ↑ | 0.6.1 ↓ |
+|---|---:|---:|---:|---:|---:|
+| 100 photos of 4 MB | 600 Mbit/s | 7.5, 93 of 100 arrived | 7.5, 93 of 100 arrived | 5.5 | 5.5 |
+| 100 photos of 4 MB | 200 Mbit/s | 17.0 | 18.7 | 16.4 | 16.2 |
+| 100 photos of 4 MB | 50 Mbit/s | 64.6 | 64.7 | 64.4 | 64.3 |
+| 1,000 files of 50 KB | 600 Mbit/s | 93 of 1,000 arrived | 76 of 1,000 arrived | 10.7 | 11.3 |
+| the same, without 0.6.0's limit | 600 Mbit/s | 51.6 | 48.2 | | |
+| 1,000 files of 50 KB | 200 Mbit/s | 91 of 1,000 arrived | 75 of 1,000 arrived | 12.3 | 12.9 |
+| 1,000 files of 50 KB | 50 Mbit/s | 96 of 1,000 arrived | 77 of 1,000 arrived | 13.1 | 15.2 |
+| 60 files of 50 KB | 600 Mbit/s | 2.8 | 2.2 | 0.7 | 0.7 |
+| one video of 1 GB | 600 Mbit/s | 13.5 | 13.5 | 13.5 | 13.4 |
+
+- **0.6.1 loses none.** Every file arrived with the bytes it left with, and the agent refused not
+  one of the 1,000 requests.
+- **What the time went into.** A connection of its own for every file, each with its handshakes and
+  40 ms of waiting for nothing, and the phone reading all of its records from the disk again for
+  every file. One large file meets each of them once, and is as fast as before.
+- **With only one side updated** all 1,000 small files arrive too, at 600 Mbit/s: in 58 s ↑ and
+  54 s ↓ with 0.6.0's app and 0.6.1's agent, and in 234 s each way with 0.6.1's app and 0.6.0's
+  agent, which takes 64 and then four a second.
+- **The most in one second** was 103 small files over the relay, and 307 without it.
 
 ## Reliability tests
 
