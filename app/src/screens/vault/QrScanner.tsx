@@ -2,16 +2,15 @@
  * Reads 2FA QR codes with the camera (the pattern from screens/pair/ScanSheet). Browsers have no
  * scanner here, so the web gets a field for pasting the otpauth:// link instead.
  */
-import { type BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import { useCallback, useRef, useState } from 'react';
 import { cameraStep } from './cameraStep';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { Linking, Platform, View } from 'react-native';
 
 import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
 import { deckBridge } from '../../platform/device';
 import { Glyph } from '../../ui/Icon';
+import { QrCamera, useCameraPermission } from '../../ui/QrCamera';
 import { Text } from '../../ui/Text';
-import { ON_CAMERA } from '../../theme/colorways';
 import { useColorway, useScreen } from '../../ui/theme';
 import { LINE, Outline, Plate } from '../../ui/paper';
 
@@ -23,24 +22,30 @@ export function scannerHeight(compact: boolean): number {
   return compact ? 232 : 300;
 }
 
-export function QrScanner({ onCode, onTypeKey, label }: { onCode: (text: string) => void; onTypeKey: () => void; label: string }) {
+export interface QrScannerProps {
+  /** The text of a code. The answer true means it was taken, and nothing more is read. */
+  onCode: (text: string) => boolean;
+  onTypeKey: () => void;
+  label: string;
+}
+
+export function QrScanner({ onCode, onTypeKey, label }: QrScannerProps) {
   return canUseCamera ? <CameraScanner onCode={onCode} onTypeKey={onTypeKey} label={label} /> : <PasteLink onCode={onCode} />;
 }
 
-function CameraScanner({ onCode, onTypeKey, label }: { onCode: (text: string) => void; onTypeKey: () => void; label: string }) {
-  const cw = useColorway();
+function CameraScanner({ onCode, onTypeKey, label }: QrScannerProps) {
   const { compact } = useScreen();
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission] = useCameraPermission();
   const last = useRef({ text: '', at: 0 });
 
   // Never asked on open: the system prompt comes only once the person picks scanning.
 
   const onScanned = useCallback(
-    ({ data }: BarcodeScanningResult) => {
+    (text: string): boolean => {
       const now = Date.now();
-      if (data === last.current.text && now - last.current.at < SAME_CODE_COOLDOWN_MS) return;
-      last.current = { text: data, at: now };
-      onCode(data);
+      if (text === last.current.text && now - last.current.at < SAME_CODE_COOLDOWN_MS) return false;
+      last.current = { text, at: now };
+      return onCode(text);
     },
     [onCode],
   );
@@ -53,13 +58,7 @@ function CameraScanner({ onCode, onTypeKey, label }: { onCode: (text: string) =>
   }
   return (
     <View style={{ height: scannerHeight(compact), padding: LINE }}>
-      <Plate fill={cw.soft} line={cw.lineStrong} />
-      <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} accessibilityLabel={label} />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-        <View style={{ height: '70%', aspectRatio: 1, opacity: 0.9 }}>
-          <Outline color={ON_CAMERA} width={2} />
-        </View>
-      </View>
+      <QrCamera onCode={onScanned} label={label} square={{ height: '70%' }} />
     </View>
   );
 }
@@ -115,7 +114,7 @@ function CameraBlocked({ canAskAgain, onAllow, onTypeKey }: { canAskAgain: boole
 }
 
 /** Web only: paste the link a QR code holds. */
-function PasteLink({ onCode }: { onCode: (text: string) => void }) {
+function PasteLink({ onCode }: Pick<QrScannerProps, 'onCode'>) {
   const [text, setText] = useState('');
   const submit = () => {
     if (text.trim()) onCode(text.trim());

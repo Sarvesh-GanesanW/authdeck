@@ -177,48 +177,52 @@ function metroInputs(platform, label) {
   return [...inputs];
 }
 
-/** The folders of the packages whose native code autolinking adds to the Android and iOS builds. */
+/** The folders of the packages whose native code autolinking adds to the Android and iOS builds, and those in the Android build. */
 function autolinkedPackages() {
   const dirs = new Set();
-  const add = (dir) => {
+  const android = new Set();
+  const add = (dir, platform) => {
     const found = dir && packageDirOf(path.join(dir, 'package.json'));
-    if (found) dirs.add(found);
+    if (!found) return;
+    dirs.add(found);
+    if (platform === 'android') android.add(found);
   };
   const cli = 'expo-modules-autolinking/bin/expo-modules-autolinking';
   for (const [expo, community] of [['android', 'android'], ['apple', 'ios']]) {
     for (const module of JSON.parse(appTool(cli, ['resolve', '-p', expo, '--json'])).modules) {
-      for (const project of module.projects ?? []) add(project.sourceDir);
-      for (const pod of module.pods ?? []) add(pod.podspecDir);
+      for (const project of module.projects ?? []) add(project.sourceDir, expo);
+      for (const pod of module.pods ?? []) add(pod.podspecDir, expo);
     }
-    for (const dependency of Object.values(JSON.parse(appTool(cli, ['react-native-config', '-p', community, '--json'])).dependencies ?? {})) add(dependency.root);
+    for (const dependency of Object.values(JSON.parse(appTool(cli, ['react-native-config', '-p', community, '--json'])).dependencies ?? {})) add(dependency.root, community);
   }
-  return [...dirs];
+  return { dirs: [...dirs], android };
 }
 
 // Native libraries, which no package.json names
 
-const PLAY_SERVICES = 'Proprietary (Android SDK licence)';
-const ML_KIT = 'Proprietary (ML Kit terms)';
-/** Which licence a library from Maven has, by its name. */
+/**
+ * Which licence a library from Maven has, by its name. Google's ML Kit, Play services, Firebase and DataTransport
+ * are left out on purpose: they do not belong in the app, so `--gradle` complains when one comes back.
+ */
 const MAVEN = [
   [/^androidx\./, 'Apache-2.0', ['apache-2.0.txt']],
   [/^org\.jetbrains(\.kotlinx?)?:/, 'Apache-2.0', ['apache-2.0.txt']],
   [/^com\.squareup\.(okhttp3|okio|zstd):/, 'Apache-2.0', ['apache-2.0.txt']],
   [/^com\.google\.code\.(gson|findbugs):/, 'Apache-2.0', ['apache-2.0.txt']],
-  [/^com\.google\.(firebase|android\.datatransport|dagger|guava|errorprone|j2objc):/, 'Apache-2.0', ['apache-2.0.txt']],
+  [/^com\.google\.(auto\.value|dagger|guava|errorprone|j2objc|zxing):/, 'Apache-2.0', ['apache-2.0.txt']],
   [/^(javax\.inject|org\.jspecify|com\.vanniktech):/, 'Apache-2.0', ['apache-2.0.txt']],
+  [/^jakarta\.inject:/, 'Apache-2.0', ['jakarta-inject-notice.txt', 'apache-2.0.txt']],
   [/^com\.facebook\.(fbjni|soloader):/, 'Apache-2.0', ['apache-2.0.txt']],
   [/^commons-io:/, 'Apache-2.0', ['commons-io-notice.txt', 'apache-2.0.txt']],
   [/^commons-codec:/, 'Apache-2.0', ['commons-codec-notice.txt', 'apache-2.0.txt']],
   [/^org\.brotli:/, 'MIT', ['brotli.txt']],
   [/^com\.facebook\.fresco:/, 'MIT', ['fresco.txt']],
   [/^com\.facebook\.(infer\.annotation|yoga|hermes):/, 'MIT', ['hermes.txt']],
+  [/^com\.parse\.bolts:/, 'BSD-3-Clause', ['bolts.txt']],
   [/^com\.facebook\.device\.yearclass:/, 'BSD-3-Clause', ['device-year-class.txt']],
   [/^com\.github\.bumptech\.glide:/, 'BSD-2-Clause AND MIT AND Apache-2.0', ['glide.txt']],
   [/^io\.github\.expo(\.[\w]+)?:/, 'MIT', ['expo.txt']],
   [/^org\.checkerframework:/, 'MIT', ['expo.txt']],
-  [/^com\.google\.android\.gms:/, PLAY_SERVICES, ['google-play-services.txt']],
-  [/^com\.google\.mlkit:/, ML_KIT, ['google-ml-kit.txt']],
 ];
 
 /** And a pod of CocoaPods, under the name the list gives it. The C++ ones are built into React Native on Android too. */
@@ -235,10 +239,10 @@ const PODS = {
 
 /** What the builds bring along with the libraries above, and no build file of a module names. */
 const BROUGHT_ALONG = [
-  ['Google Play services: base, basement and tasks (Android)', PLAY_SERVICES, ['google-play-services.txt']],
-  ['ML Kit: barcode models and vision libraries (Android)', ML_KIT, ['google-ml-kit.txt']],
-  ['Android DataTransport, Firebase components and encoders, Dagger (Android, under ML Kit)', 'Apache-2.0', ['apache-2.0.txt']],
   ['Guava ListenableFuture, Error Prone and J2ObjC annotations (Android)', 'Apache-2.0', ['apache-2.0.txt']],
+  ['Dagger and AutoValue annotations (Android, in CameraX)', 'Apache-2.0', ['apache-2.0.txt']],
+  ['Jakarta Dependency Injection (Android, in CameraX)', 'Apache-2.0', ['jakarta-inject-notice.txt', 'apache-2.0.txt']],
+  ['Bolts (Android, in Fresco)', 'BSD-3-Clause', ['bolts.txt']],
   ['libc++ from the Android NDK', 'Apache-2.0 WITH LLVM-exception', ['libcxx.txt']],
   ['SocketRocket (iOS)', 'BSD-3-Clause', ['socketrocket.txt']],
   ['libjpeg-turbo (Android, in Fresco)', 'IJG AND BSD-3-Clause AND Zlib', ['libjpeg-turbo.txt']],
@@ -256,7 +260,7 @@ const POD_OF_A_PACKAGE = /^(React|Expo|RCT(?!-Folly)|RN|react-native|Yoga|Fabric
  * The libraries from Maven and the pods that the native modules and React Native ask for, read from their
  * build files, so a new one can't slip in unseen.
  */
-function declaredNative(packageDirs) {
+function declaredNative(packageDirs, android) {
   const maven = new Map();
   const pods = new Map();
   const addMaven = (group, artifact, version) => {
@@ -277,6 +281,8 @@ function declaredNative(packageDirs) {
   for (const dir of [...packageDirs.filter((d) => path.basename(d) !== 'react-native'), ...moduleDirs]) {
     for (const file of ['android/build.gradle', 'android/build.gradle.kts']) {
       if (!fs.existsSync(path.join(dir, file))) continue;
+      // A package that only the iOS build takes in brings no Android library.
+      if (packageDirs.includes(dir) && !android.has(dir)) continue;
       const gradle = read(path.join(dir, file));
       const defined = Object.fromEntries([...gradle.matchAll(/^\s*(?:def|val)\s+(\w+)\s*=\s*["']([\w.+-]+)["']/gm)].map((m) => [m[1], m[2]]));
       const asked = /^\s*(?:implementation|api|runtimeOnly|releaseImplementation|add\s*\()[^\n"']*(?:\w+\s*,\s*)?["']([\w.-]+):([\w.-]+)(?::([^"'\n]+))?["']/gm;
@@ -319,10 +325,10 @@ function declaredNative(packageDirs) {
   return { maven, pods };
 }
 
-function nativeEntries(packageDirs, unknown) {
+function nativeEntries(packageDirs, android, unknown) {
   const entries = [];
   const texts = (files) => files.map(licenceText).join('\n\n');
-  const { maven, pods } = declaredNative(packageDirs);
+  const { maven, pods } = declaredNative(packageDirs, android);
   // Where modules ask for different versions of one library, Gradle takes the newest.
   const newest = (versions) => [...versions].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1) ?? '';
   for (const [coordinate, versions] of maven) {
@@ -434,7 +440,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'en') || String(a.version)
 export async function collect(product) {
   const unknown = [];
   let files;
-  let linked = [];
+  let linked = { dirs: [], android: new Set() };
   if (product === 'agent') files = await agentInputs();
   else if (product === 'desktop') files = [...(await desktopInputs()), ...metroInputs('web', 'desktop')];
   else if (product === 'app') {
@@ -442,8 +448,8 @@ export async function collect(product) {
     linked = autolinkedPackages();
   } else throw new Error(`No product is called ${product}. Say agent, desktop or app.`);
 
-  // The app's own two native modules are folders of this repository, not packages.
-  const dirs = [...new Set([...files.map(packageDirOf).filter(Boolean), ...linked])];
+  // The app's own native modules are folders of this repository, not packages.
+  const dirs = [...new Set([...files.map(packageDirOf).filter(Boolean), ...linked.dirs])];
   const packages = new Map();
   for (const dir of dirs) {
     const found = readPackage(dir);
@@ -453,7 +459,7 @@ export async function collect(product) {
   if (product !== 'agent') entries.push(...copiedIn(files, dirs));
   else entries.push(...copiedIn(files, dirs).filter((entry) => entry.name.startsWith('QRCode')));
   if (product === 'desktop') entries.push(...desktopExtras());
-  if (product === 'app') entries.push(...nativeEntries(linked, unknown));
+  if (product === 'app') entries.push(...nativeEntries(linked.dirs, linked.android, unknown));
   return { entries: entries.sort(byName), unknown };
 }
 
