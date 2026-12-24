@@ -24,6 +24,7 @@ npx expo prebuild --clean --platform ios --no-install
 mkdir -p "$DIST_DIR"
 rm -rf "$ARCHIVE"
 
+# Built in a new temporary folder, not in the one Xcode keeps in the home folder, whose path could get into the app.
 archive() {
   xcodebuild archive \
     -workspace "ios/$SCHEME.xcworkspace" \
@@ -31,6 +32,7 @@ archive() {
     -configuration Release \
     -destination 'generic/platform=iOS' \
     -archivePath "$ARCHIVE" \
+    -derivedDataPath "$WORK_DIR/derived" \
     "$@"
 }
 
