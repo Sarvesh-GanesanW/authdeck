@@ -68,6 +68,8 @@ export const MAX_OPEN_TRANSFERS_PER_DEVICE = 16;
 const TOO_MANY_OPEN_RETRY_MS = 5_000;
 /** Offers waiting for one device: as many as the app lists (MAX_INCOMING_OFFERS). */
 export const MAX_OFFERS_PER_DEVICE = 1000;
+/** A file that is being put in its place when the agent stops gets this long; a big one is checked again after the start. */
+const STOP_WAITS_MS = 2_000;
 /** Apps before 0.6.1 list this many and pass over the rest, so each is sent again once it is among the first. */
 const OFFERS_LISTED_BEFORE_061 = 64;
 
@@ -260,6 +262,7 @@ export class FileTransfers implements FileLinkHandler {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
     await this.server.close();
+    await this.routes.finishesSettled(STOP_WAITS_MS);
     await this.routes.closeAllFiles();
     await this.savedOffers.settled();
   }

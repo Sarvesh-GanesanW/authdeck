@@ -549,6 +549,8 @@ describe('a finish whose reply was lost', () => {
       const offer = await sent(h);
       void finish(h, offer, finishBody(sha(content))).catch(() => undefined);
       await marking;
+      await stop?.();
+      assert.deepEqual(files(h), ['a.txt'], 'it is there when the program has ended');
       h = await restarted(root);
       assert.equal((await asksAgain(h, offer)).status, 200);
       await new Promise((resolve) => setTimeout(resolve, 200));

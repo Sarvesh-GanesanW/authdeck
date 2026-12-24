@@ -291,6 +291,14 @@ export class TransferRoutes {
     return run;
   }
 
+  /** Waits until no finish or cancel is running, for `ms` at most. */
+  async finishesSettled(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+    await Promise.race([Promise.all(this.locks.values()), enough]);
+    clearTimeout(timer);
+  }
+
   /** Aborts and waits for any chunk uploads or downloads of `id` still in flight. */
   async abortInFlight(id: string): Promise<void> {
     const uploads = [...this.chunksInFlight].filter(([key]) => key.startsWith(`${id}/`)).map(([, entry]) => entry);
