@@ -18,6 +18,7 @@ import { PairingSync, type PairingControl } from './pairingSync';
 import { settingsMenuItems } from './settingsMenu';
 import { diskFiles, FileSending, type SendingUi } from './fileSending';
 import { licencesPath, readLicences } from './licences';
+import { reachNoOutsideServer } from './outsideServers';
 import { endGrantsOnLockAndSleep } from './powerEvents';
 import { isStartAtSignInEnabled, setStartAtSignIn, startedHidden, WINDOWS_APP_ID } from './startAtSignIn';
 import { Throttle } from './throttle';
@@ -78,6 +79,7 @@ if (isWindows && app.isPackaged) app.setAppUserModelId(WINDOWS_APP_ID);
 
 // Before the app is ready, as Electron requires: the deck's page gets a real, secure origin.
 protocol.registerSchemesAsPrivileged([DECK_SCHEME_PRIVILEGES]);
+reachNoOutsideServer(app);
 const deck = new ComputerDeck({
   home,
   platform,
