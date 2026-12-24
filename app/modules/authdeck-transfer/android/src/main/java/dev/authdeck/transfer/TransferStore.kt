@@ -57,7 +57,7 @@ class TransferStore(private val directory: File, private val clock: () -> Long =
 
   fun all(): List<StoredTransfer> = synchronized(lock) { records.values.sortedBy { it.updatedAt } }
 
-  /** Saves [transfer], stamping `updatedAt`, and returns what was saved. */
+  /** Saves [transfer], stamping `updatedAt`, and returns what was saved. Throws if the disk doesn't take it. */
   fun put(transfer: StoredTransfer): StoredTransfer = synchronized(lock) {
     val stamped = transfer.copy(updatedAt = clock())
     writeAtomically(fileFor(stamped.transferId), encode(stamped).toString())
@@ -65,9 +65,21 @@ class TransferStore(private val directory: File, private val clock: () -> Long =
     stamped
   }
 
-  /** Applies [change] to the stored transfer and saves it; null if there is none. */
+  /**
+   * Applies [change] to the stored transfer and saves it; null if there is none. On a phone too full
+   * to save it the change still holds, and the next one that can be saved carries it along: a file
+   * that ended has to be over, whatever the disk says. A restart before that finds the older record,
+   * from which the transfer goes on.
+   */
   fun update(transferId: String, change: (StoredTransfer) -> StoredTransfer): StoredTransfer? = synchronized(lock) {
-    get(transferId)?.let { put(change(it)) }
+    val changed = change(get(transferId) ?: return null).copy(updatedAt = clock())
+    records[transferId] = changed
+    try {
+      writeAtomically(fileFor(transferId), encode(changed).toString())
+    } catch (unsaved: IOException) {
+      // Kept in memory.
+    }
+    changed
   }
 
   fun delete(transferId: String): Boolean = synchronized(lock) {

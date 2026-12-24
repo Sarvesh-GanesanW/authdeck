@@ -182,12 +182,24 @@ class TransferStoreTest {
     assertEquals("a.bin", reopened.get(ids[1])?.name)
   }
 
-  @Test fun `a change that could not be saved did not happen`() {
+  @Test fun `on a phone too full to save it a change still holds, and is on disk with the next that can be saved`() {
     store.put(sample())
     directory.deleteRecursively()
     directory.writeText("a file in the folder's place")
-    assertTrue(runCatching { store.update(id) { it.copy(state = TransferState.DONE) } }.isFailure)
-    assertEquals(TransferState.RUNNING, store.get(id)?.state)
+    assertEquals(TransferState.DONE, store.update(id) { it.copy(state = TransferState.DONE) }?.state)
+    assertEquals("a file that arrived does not run for ever", TransferState.DONE, store.get(id)?.state)
+    directory.delete()
+    store.update(id) { it.copy(savedName = "b.bin") }
+    val reopened = TransferStore(directory).get(id)
+    assertEquals(TransferState.DONE, reopened?.state)
+    assertEquals("b.bin", reopened?.savedName)
+  }
+
+  @Test fun `a new transfer that could not be saved is refused, and nothing of it is kept`() {
+    directory.deleteRecursively()
+    directory.writeText("a file in the folder's place")
+    assertTrue(runCatching { store.put(sample()) }.isFailure)
+    assertNull(store.get(id))
   }
 
   @Test fun `the saved file holds no token field and no staging file is left`() {
