@@ -791,6 +791,36 @@ describe('Try again, tapped twice', () => {
   });
 });
 
+describe('the phone is full', () => {
+  it('and can not even write its lists: every file goes on its way all the same', async () => {
+    const h = harness();
+    computer(h);
+    h.controller['deps'].storage.save = async () => {
+      throw new Error('database or disk is full');
+    };
+    h.controller['deps'].waiting!.save = async () => {
+      throw new Error('database or disk is full');
+    };
+    let refused = 0;
+    const start = h.native.startUpload.bind(h.native);
+    h.native.startUpload = async (upload) => {
+      if (upload.name === 'u2' && refused++ === 0) throw nativeRefusal('internal', 'Try again.');
+      await start(upload);
+    };
+    await h.controller.start();
+    await h.controller.send(files(6));
+    await finishAll(h, 4);
+    assert.deepEqual(uploads(h).map((u) => u.name), ['u1', 'u3', 'u4', 'u5', 'u6']);
+    assert.deepEqual(h.controller.view().unsent.map((f) => [f.name, f.reason]), [['u2', 'Try again.']]);
+    assert.ok(h.controller.view().rows.every((row) => row.state === 'done'), 'no row is left that nothing moves');
+    await h.controller.tryAllAgain();
+    assert.equal(uploads(h).at(-1)!.name, 'u2');
+    await finishAll(h);
+    await h.controller.clearFinished();
+    assert.equal(h.controller.view().rows.length, 0);
+  });
+});
+
 describe('a file that changes', () => {
   it('while it waits is offered with the size it has now', async () => {
     const sizes: Record<string, number> = { 'content://1': 10 };

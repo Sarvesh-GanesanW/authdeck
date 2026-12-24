@@ -1211,7 +1211,7 @@ export class TransferController {
 
   async setAutoSave(agentId: string, on: boolean): Promise<void> {
     const others = this.saved.autoSave.filter((id) => id !== agentId);
-    await this.persist({ ...this.saved, autoSave: on ? [...others, agentId] : others });
+    await this.write({ ...this.saved, autoSave: on ? [...others, agentId] : others });
     this.update({ autoSave: this.saved.autoSave });
   }
 
@@ -1802,8 +1802,13 @@ export class TransferController {
     return this.deps.now?.() ?? Date.now();
   }
 
-  /** Serializes storage writes and coalesces concurrent updates to always commit the latest state. */
+  /** Keeps what the transfers need after a restart. A phone too full for that still moves its files. */
   private persist(next: SavedTransfers): Promise<void> {
+    return this.write(next).catch(() => undefined);
+  }
+
+  /** Serializes storage writes and coalesces concurrent updates to always commit the latest state. */
+  private write(next: SavedTransfers): Promise<void> {
     this.saved = next;
     if (this.persistQueued) return this.persistQueued;
     const run = this.persistChain.then(async () => {
