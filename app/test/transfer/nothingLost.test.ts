@@ -766,6 +766,31 @@ describe('what can not be moved', () => {
   });
 });
 
+describe('Try again, tapped twice', () => {
+  it('sends the file once, whatever it stopped for and however long the phone takes to let go of the old transfer', async () => {
+    for (const code of ['source_changed', 'transfer_unknown'] as const) {
+      const h = harness();
+      computer(h, (method) => (method === 'file.token' ? new LinkError('not_found', 'The computer has no such transfer.') : null));
+      await h.controller.start();
+      await h.controller.send(files(1));
+      const [{ transferId }] = uploads(h) as [{ transferId: string }];
+      h.native.emit('onFailed', { transferId, code, message: 'x' });
+      const forget = h.native.forget.bind(h.native);
+      h.native.forget = async (gone) => {
+        for (let i = 0; i < 3; i++) await settle();
+        await forget(gone);
+      };
+      const first = h.controller.retry(transferId);
+      const second = settle().then(() => h.controller.retry(transferId));
+      const third = settle().then(() => h.controller.tryAllAgain());
+      await Promise.all([first, second, third]);
+      for (let i = 0; i < 5; i++) await settle();
+      assert.equal(uploads(h).length, 2, `${code}: the first time, and once more`);
+      assert.deepEqual(h.notices, []);
+    }
+  });
+});
+
 describe('a file that changes', () => {
   it('while it waits is offered with the size it has now', async () => {
     const sizes: Record<string, number> = { 'content://1': 10 };

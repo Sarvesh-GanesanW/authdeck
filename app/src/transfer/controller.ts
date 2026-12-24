@@ -441,6 +441,8 @@ export class TransferController {
   private readonly goneCancelled = new Set<string>();
   /** Transfers whose cancel was initiated locally (app Cancel, forgetComputer, isGone) so `onCancelled` doesn't send `file.cancel`. */
   private readonly locallyCancelled = new Set<string>();
+  /** Stopped transfers whose file joined the queue again as a new one. */
+  private readonly sentAfresh = new Set<string>();
   private isForgettingOldest = false;
   /** Waiters notified when native emits `onDone`, `onFailed`, or `onCancelled` for a transfer. */
   private readonly terminalWaiters = new Map<string, Set<() => void>>();
@@ -1303,10 +1305,16 @@ export class TransferController {
       this.patchRow(row.transferId, { state: 'failed', failure: goneWords(row.direction, this.nameFor(row)) });
       return;
     }
+    // Tapped twice it is still one file: its row stays until native has let go of the old transfer.
+    if (this.sentAfresh.has(row.transferId)) return;
+    this.sentAfresh.add(row.transferId);
     const send = { sendId: this.newSendId(), agentId: row.agentId, computerName: this.nameFor(row), file: { uri: source, name: row.name, size: row.size } };
     this.enqueue([{ kind: 'send', send }]);
-    await this.removeAll([row.transferId]);
-    await this.startQueued();
+    try {
+      await this.removeAll([row.transferId]);
+    } finally {
+      await this.startQueued();
+    }
   }
 
   /** Drops a finished, failed or cancelled transfer from the list. */
