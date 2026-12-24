@@ -21,7 +21,7 @@ class AuthdeckQrModule : Module() {
     }
 
     View(AuthdeckQrView::class) {
-      Events("onCode")
+      Events("onCode", "onCamera")
 
       Prop("reading") { view: AuthdeckQrView, reading: Boolean ->
         view.reading = reading

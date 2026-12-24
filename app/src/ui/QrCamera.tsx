@@ -6,6 +6,7 @@ import { ON_CAMERA } from '../theme/colorways';
 import { onReturn } from '../lib/onReturn';
 import { CameraView, useCameraPermission as usePermission } from './cameraView';
 import { Outline, Plate } from './paper';
+import { Text } from './Text';
 import { useColorway } from './theme';
 
 /** The permission for the camera. Read again when the person comes back, as they may have allowed it in Settings. */
@@ -29,6 +30,7 @@ export function QrCamera({
 }) {
   const cw = useColorway();
   const [reading, setReading] = useState(true);
+  const [available, setAvailable] = useState(true);
   // Set at once, so a code that was on its way when the first one was taken is not handed on.
   const taken = useRef(false);
 
@@ -44,11 +46,17 @@ export function QrCamera({
   return (
     <>
       <Plate fill={cw.soft} line={cw.lineStrong} />
-      <CameraView reading={reading} onText={onText} label={label} />
+      <CameraView reading={reading} onText={onText} onAvailable={setAvailable} label={label} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-        <View style={[square, { aspectRatio: 1, opacity: 0.9 }]}>
-          <Outline color={ON_CAMERA} width={2} />
-        </View>
+        {available ? (
+          <View style={[square, { aspectRatio: 1, opacity: 0.9 }]}>
+            <Outline color={ON_CAMERA} width={2} />
+          </View>
+        ) : (
+          <Text center color={ON_CAMERA} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 24 }}>
+            The camera can't be opened. It may be turned off, or another app is using it.
+          </Text>
+        )}
       </View>
     </>
   );

@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Size
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -17,6 +19,8 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -44,6 +48,7 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
   override val shouldUseAndroidLayout = true
 
   private val onCode by EventDispatcher<Map<String, Any>>()
+  private val onCamera by EventDispatcher<Map<String, Any>>()
   private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
   private val preview = PreviewView(context).apply {
     // A plain view that moves with the sheet around it; the faster kind is a window of its own.
@@ -61,6 +66,8 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
   /** The activity whose coming and going decides about the camera, while this view is on the screen. */
   private var owner: LifecycleOwner? = null
   private var session: Session? = null
+  /** What JavaScript was last told about the camera; it starts out believing that there is one. */
+  private var available = true
 
   private val comingAndGoing = LifecycleEventObserver { _, event ->
     if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_STOP) update()
@@ -72,6 +79,7 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    hideFromPictures()
     owner = (appContext.currentActivity as? LifecycleOwner)?.also { it.lifecycle.addObserver(comingAndGoing) }
     update()
   }
@@ -81,6 +89,19 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
     owner = null
     update()
     super.onDetachedFromWindow()
+  }
+
+  /**
+   * Keeps what the camera shows out of screenshots and of the picture Android stores for the recent apps.
+   * A Modal is a window of its own, which the app's block does not reach. It ends with its sheet, so this
+   * is never undone. The app's own window belongs to SecureSheet, which draws a scanner only once it is blocked.
+   */
+  private fun hideFromPictures() {
+    val window = rootView
+    if (window === appContext.currentActivity?.window?.decorView) return
+    val params = window.layoutParams as? WindowManager.LayoutParams ?: return
+    params.flags = params.flags or WindowManager.LayoutParams.FLAG_SECURE
+    context.getSystemService(WindowManager::class.java).updateViewLayout(window, params)
   }
 
   /** The view is gone for good. */
@@ -102,6 +123,12 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
     }
   }
 
+  private fun say(available: Boolean) {
+    if (this.available == available) return
+    this.available = available
+    onCamera(mapOf("available" to available))
+  }
+
   /** The camera from opening to closing. After `close` nothing of it is reported or kept. */
   private inner class Session(private val owner: LifecycleOwner) {
     @Volatile private var closed = false
@@ -109,6 +136,11 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
     private var shown: Preview? = null
     private var read: ImageAnalysis? = null
     private var thread: ExecutorService? = null
+    private var state: LiveData<CameraState>? = null
+    private val watcher = Observer<CameraState> {
+      // While another app has the camera, CameraX waits and opens it as soon as it is free.
+      if (it.error != null) say(false) else if (it.type == CameraState.Type.OPEN) say(true)
+    }
 
     fun open() {
       scope.launch {
@@ -119,7 +151,8 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
-          // No back camera, or another app has it: the place stays empty, and the person can type instead.
+          // There is no back camera, or the camera service refused: the person can type instead.
+          if (!closed) say(false)
           close()
         }
       }
@@ -141,17 +174,19 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
         .also { read = it }
       read.setAnalyzer(thread, Pictures())
       this.provider = provider
-      provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, shown, read)
+      val camera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, shown, read)
+      state = camera.cameraInfo.cameraState.also { it.observe(owner, watcher) }
     }
 
     fun close() {
       if (closed) return
       closed = true
+      state?.removeObserver(watcher)
       read?.clearAnalyzer()
       provider?.unbind(*listOfNotNull(shown, read).toTypedArray())
       shown?.surfaceProvider = null
       thread?.shutdown()
-      provider = null; shown = null; read = null; thread = null
+      provider = null; shown = null; read = null; thread = null; state = null
     }
 
     /** Reads one picture after the other. The copy of a picture is written over by the next one and goes with the session. */
@@ -161,13 +196,18 @@ class AuthdeckQrView(context: Context, appContext: AppContext) : ExpoView(contex
       private var restUntil = 0L
 
       override fun analyze(image: ImageProxy) {
-        val text = image.use {
-          if (closed || SystemClock.uptimeMillis() < restUntil) return
-          val brightness = it.planes[0]
-          val bytes = brightness.buffer
-          if (grey.size != bytes.remaining()) grey = ByteArray(bytes.remaining())
-          bytes.get(grey)
-          reader.read(grey, brightness.rowStride, it.width, it.height)
+        val text = try {
+          image.use {
+            if (closed || SystemClock.uptimeMillis() < restUntil) return
+            val brightness = it.planes[0]
+            val bytes = brightness.buffer
+            if (grey.size != bytes.remaining()) grey = ByteArray(bytes.remaining())
+            bytes.get(grey)
+            reader.read(grey, brightness.rowStride, it.width, it.height)
+          }
+        } catch (_: RuntimeException) {
+          // Thrown here it would end the app. Whatever is wrong with this picture, the next one is read.
+          null
         } ?: return
         restUntil = SystemClock.uptimeMillis() + REST_MS
         post { if (!closed) onCode(mapOf("text" to text)) }

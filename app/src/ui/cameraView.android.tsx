@@ -4,6 +4,14 @@ import type { CameraViewProps } from './cameraView';
 
 export const useCameraPermission = useQrPermission;
 
-export function CameraView({ reading, onText, label }: CameraViewProps) {
-  return <AuthdeckQrView style={{ flex: 1 }} reading={reading} onCode={(event) => onText(event.nativeEvent.text)} accessibilityLabel={label} />;
+export function CameraView({ reading, onText, onAvailable, label }: CameraViewProps) {
+  return (
+    <AuthdeckQrView
+      style={{ flex: 1 }}
+      reading={reading}
+      onCode={(event) => onText(event.nativeEvent.text)}
+      onCamera={(event) => onAvailable(event.nativeEvent.available)}
+      accessibilityLabel={label}
+    />
+  );
 }

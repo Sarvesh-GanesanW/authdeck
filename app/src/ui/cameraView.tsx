@@ -7,12 +7,14 @@ export interface CameraViewProps {
   reading: boolean;
   /** The text of a QR code in view; it comes again and again while the code stays there. */
   onText: (text: string) => void;
+  /** False when the camera can't be opened, true when it works again. */
+  onAvailable: (available: boolean) => void;
   label: string;
 }
 
 export const useCameraPermission = useCameraPermissions;
 
-export function CameraView({ reading, onText, label }: CameraViewProps) {
+export function CameraView({ reading, onText, onAvailable, label }: CameraViewProps) {
   const onScanned = useCallback(
     ({ data }: BarcodeScanningResult) => {
       if (reading) onText(data);
@@ -25,6 +27,8 @@ export function CameraView({ reading, onText, label }: CameraViewProps) {
       facing="back"
       barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
       onBarcodeScanned={onScanned}
+      onCameraReady={() => onAvailable(true)}
+      onMountError={() => onAvailable(false)}
       accessibilityLabel={label}
     />
   );

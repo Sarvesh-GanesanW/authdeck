@@ -12,6 +12,9 @@
  * - Only the newest picture is read; pictures that arrive meanwhile are dropped.
  * - `onCode` gets the text of a QR code. It comes again while the code stays in view, at most about
  *   three times a second. Set `reading` to false once a code has been taken.
+ * - `onCamera` says when the camera can't be opened (there is none, or another app has it) and when it
+ *   works again. Until it comes, the camera works or is being opened.
+ * - A sheet with this view in it can't be photographed by Android (screenshots, recent apps).
  *
  * Android only: import it from files that end in .android.tsx.
  */
@@ -21,6 +24,7 @@ import type { ViewProps } from 'react-native';
 export interface AuthdeckQrViewProps extends ViewProps {
   reading: boolean;
   onCode: (event: { nativeEvent: { text: string } }) => void;
+  onCamera?: (event: { nativeEvent: { available: boolean } }) => void;
 }
 
 interface AuthdeckQrNative {
