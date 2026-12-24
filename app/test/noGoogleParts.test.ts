@@ -118,3 +118,18 @@ describe('no part of Google in the Android app', () => {
     assert.deepEqual(names.filter((name) => GOOGLE_PACKAGE.test(name)), []);
   });
 });
+
+test('every permission a package brings is taken out or explained on the data page', () => {
+  const blocked: string[] = JSON.parse(read(path.join(appDir, 'app.json'))).expo.android.blockedPermissions;
+  const explained = read(path.join(appDir, 'store', 'data-safety.md')).split('The release manifest keeps only:')[1]!.split('Removed with')[0]!;
+  const unexplained = new Set<string>();
+  for (const dir of dirs) {
+    for (const file of buildFiles(dir)) {
+      if (path.basename(file) !== 'AndroidManifest.xml' || /[\\/]src[\\/]debug/.test(file)) continue;
+      for (const [, name] of withoutComments(read(file)).matchAll(/<uses-permission[^>]*android:name="([^"]+)"/g)) {
+        if (!blocked.includes(name!) && !explained.includes(`\`${name!.replace('android.permission.', '')}\``)) unexplained.add(`${name} (${path.relative(appDir, file)})`);
+      }
+    }
+  }
+  assert.deepEqual([...unexplained], []);
+});

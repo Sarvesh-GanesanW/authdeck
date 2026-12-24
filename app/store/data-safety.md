@@ -64,8 +64,10 @@ The release manifest keeps only:
 - `POST_NOTIFICATIONS`: the progress of a file transfer. Without it transfers still run.
 - `RUN_USER_INITIATED_JOBS`: a transfer the user started keeps going when they switch apps (Android 14 and later).
 - `FOREGROUND_SERVICE` and `WAKE_LOCK`: the same on Android 13 and older.
+- `RECEIVE_BOOT_COMPLETED` (from WorkManager, which runs those transfers): Android can take up its jobs again after a restart.
+- `DETECT_SCREEN_CAPTURE` (from expo-screen-capture, which hides codes and secrets from screenshots): Android 14 and later tell the app that a screenshot was taken. AuthDeck does nothing with it.
 
-Removed with `android.blockedPermissions` because nothing uses them: `ACCESS_WIFI_STATE`, `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `RECORD_AUDIO`.
+Removed with `android.blockedPermissions` because nothing uses them: `ACCESS_WIFI_STATE`, `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `RECORD_AUDIO`.
 
 ## App Store: App Privacy
 
