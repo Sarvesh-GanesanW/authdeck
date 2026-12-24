@@ -1526,14 +1526,14 @@ export class TransferController {
   }
 
   /**
-   * Resumes the transfer if it still waits on the system or stands where its way broke, and its
+   * Resumes the transfer if it still waits on the system or a token, or stands where its way broke, and its
    * computer is connected. Offline, it stays: computerChanged resumes it when the link is back.
    */
   private async resumeStopped(transferId: string): Promise<void> {
     const row = this.row(transferId);
-    if (!row || !(row.state === 'paused' || brokeOff(row)) || row.pauseReason === 'person' || this.saved.pausedByPerson.includes(transferId)) return;
+    if (!row || !(row.state === 'paused' || row.state === 'waiting-token' || brokeOff(row)) || row.pauseReason === 'person' || this.saved.pausedByPerson.includes(transferId)) return;
     if (this.deps.computer()?.agentId !== row.agentId) return;
-    await this.resumeWithinCap(row, 'resume');
+    await this.resumeWithinCap(row, row.state === 'waiting-token' ? 'provide' : 'resume');
   }
 
   private slotFreed(record: () => void): void {
@@ -1632,7 +1632,8 @@ export class TransferController {
         this.holdAfter(computer.agentId, err);
         return this.queueResume({ transferId, how, retry });
       }
-      // The phone would not start it: it keeps waiting, and the next connection or the app's return tries again.
+      // The phone would not start it, or the computer had a fault: it keeps waiting and is tried again after a while.
+      this.retryAfterPause(transferId);
       return 'later';
     } finally {
       this.resuming.delete(transferId);

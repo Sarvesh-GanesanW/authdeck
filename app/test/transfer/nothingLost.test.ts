@@ -462,6 +462,32 @@ describe('the numbers of a running file', () => {
   });
 });
 
+describe('a file that waits for the way in', () => {
+  beforeEach((t) => clock(t as TestContext));
+
+  it('asks again after a while when it did not get it, though the link never dropped', async () => {
+    for (const fault of ['the phone', 'the computer'] as const) {
+      const h = harness();
+      let isBroken = true;
+      computer(h, (method) => (isBroken && fault === 'the computer' && method === 'file.token' ? new LinkError('failed', 'The agent hit an error.') : null));
+      const provide = h.native.provideToken.bind(h.native);
+      h.native.provideToken = async (...given) => {
+        if (isBroken && fault === 'the phone') throw nativeRefusal('internal', 'No.');
+        await provide(...given);
+      };
+      await h.controller.start();
+      await h.controller.send(files(1));
+      h.native.emit('onNeedsToken', { transferId: uploads(h)[0]!.transferId });
+      await settle();
+      assert.equal(h.controller.view().rows[0]!.state, 'waiting-token');
+      isBroken = false;
+      await pass(SYSTEM_PAUSE_RETRY_MS[0]);
+      assert.equal(h.controller.view().rows[0]!.state, 'running', `${fault} refused once`);
+      h.controller.stop();
+    }
+  });
+});
+
 describe('a file cancelled in the moment the computer opens it', () => {
   it('is dropped there too, at the next connection when the Wi-Fi goes in that moment', async () => {
     const h = harness();
