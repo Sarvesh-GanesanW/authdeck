@@ -7,6 +7,7 @@ import { isOlderPairLink, type PairLink, parsePairLink } from '../../net/discove
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { QrCamera, useCameraPermission } from '../../ui/QrCamera';
+import { useHiddenSnapshot } from '../../ui/SecureSheet';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
@@ -47,6 +48,8 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
   const [permission, requestPermission] = useCameraPermission();
   const [wrongCode, setWrongCode] = useState<'other' | 'older' | null>(null);
   const lastWrong = useRef(0);
+  // The code lets a device pair. On Android the camera view itself keeps it out of the recent apps.
+  useHiddenSnapshot();
 
   // Ask on open only while the person has never answered; after that the buttons below take over.
   const undetermined = permission?.status === 'undetermined';

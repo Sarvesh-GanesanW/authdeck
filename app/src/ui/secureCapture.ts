@@ -36,24 +36,14 @@ export class SecureCapture {
 
   block(): CaptureBlock {
     const key = `authdeck-secret-${++this.nextKey}`;
-    const holdsSnapshot = this.api.hideSnapshot !== undefined;
     let released = false;
     let heldSnapshot = false;
     const ready = (async () => {
       try {
         await this.api.prevent(key);
-        if (holdsSnapshot) {
+        if (this.api.hideSnapshot) {
           heldSnapshot = true;
-          this.snapshotHolders++;
-          // Not only the first holder: a second sheet opening while the first's hide is still
-          // queued must not draw its secret before the snapshot is hidden either.
-          if (!this.hiding) {
-            this.hiding = this.api.hideSnapshot!().catch((e: unknown) => {
-              this.hiding = null;
-              throw e;
-            });
-          }
-          await this.hiding;
+          await this.holdSnapshot();
         }
         return true;
       } catch {
@@ -67,19 +57,45 @@ export class SecureCapture {
         released = true;
         this.schedule(() => {
           this.api.allow(key).catch(() => undefined);
-          if (holdsSnapshot) {
-            void ready.then(() => {
-              if (!heldSnapshot) return;
-              this.snapshotHolders = Math.max(0, this.snapshotHolders - 1);
-              if (this.snapshotHolders === 0) {
-                this.hiding = null;
-                this.api.showSnapshot!().catch(() => undefined);
-              }
-            });
-          }
+          void ready.then(() => {
+            if (heldSnapshot) this.dropSnapshot();
+          });
         }, delayMs);
       },
     };
+  }
+
+  /**
+   * Hides only the app-switcher snapshot, for a screen that needs no more than that. Does nothing where
+   * there is no such switch. Gives the function that ends it.
+   */
+  hideSnapshot(): (delayMs: number) => void {
+    if (!this.api.hideSnapshot) return () => undefined;
+    const hidden = this.holdSnapshot().catch(() => undefined);
+    let released = false;
+    return (delayMs) => {
+      if (released) return;
+      released = true;
+      this.schedule(() => void hidden.then(() => this.dropSnapshot()), delayMs);
+    };
+  }
+
+  private holdSnapshot(): Promise<void> {
+    this.snapshotHolders++;
+    // Not only the first holder: a second sheet opening while the first's hide is still
+    // queued must not draw its secret before the snapshot is hidden either.
+    this.hiding ??= this.api.hideSnapshot!().catch((e: unknown) => {
+      this.hiding = null;
+      throw e;
+    });
+    return this.hiding;
+  }
+
+  private dropSnapshot(): void {
+    this.snapshotHolders = Math.max(0, this.snapshotHolders - 1);
+    if (this.snapshotHolders > 0) return;
+    this.hiding = null;
+    this.api.showSnapshot!().catch(() => undefined);
   }
 }
 

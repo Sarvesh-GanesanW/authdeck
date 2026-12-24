@@ -104,6 +104,49 @@ describe('SecureSheet capture blocking', () => {
   });
 });
 
+describe('hiding only the app-switcher snapshot', () => {
+  it('blocks no screenshot, and ends after the delay', async () => {
+    const fake = fakeApi({ ios: true });
+    const timers = manualTimers();
+    const release = new SecureCapture(fake.api, timers.schedule).hideSnapshot();
+    assert.equal(fake.state.snapshotHidden, true);
+    assert.equal(fake.blocked(), false);
+    release(800);
+    release(800); // a second release is ignored
+    await timers.advance(799);
+    assert.equal(fake.state.snapshotHidden, true);
+    await timers.advance(1);
+    assert.deepEqual(fake.state.calls, ['hide', 'show']);
+  });
+
+  it('stays hidden while a secure sheet still holds it, and the other way round', async () => {
+    for (const sheetFirst of [true, false]) {
+      const fake = fakeApi({ ios: true });
+      const timers = manualTimers();
+      const capture = new SecureCapture(fake.api, timers.schedule);
+      const endScreen = capture.hideSnapshot();
+      const sheet = capture.block();
+      await sheet.ready;
+      if (sheetFirst) sheet.release(0);
+      else endScreen(0);
+      await timers.advance(0);
+      assert.equal(fake.state.snapshotHidden, true);
+      if (sheetFirst) endScreen(0);
+      else sheet.release(0);
+      await timers.advance(0);
+      assert.deepEqual(fake.state.calls, ['hide', 'show']);
+    }
+  });
+
+  it('does nothing where the system has no such switch', async () => {
+    const fake = fakeApi();
+    const timers = manualTimers();
+    new SecureCapture(fake.api, timers.schedule).hideSnapshot()(0);
+    await timers.advance(0);
+    assert.deepEqual(fake.state.calls, []);
+  });
+});
+
 describe('the dev-only capture test modes', () => {
   it('are both off unless the test switch is on', () => {
     assert.deepEqual(readCaptureTestModes(false, '1', '1'), CAPTURE_TEST_MODES_OFF);

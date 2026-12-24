@@ -48,6 +48,14 @@ const capture = new SecureCapture(
   withCaptureTestModes(deckBridge ? windowCaptureApi((on) => deckBridge!.window.protectContent(on)) : phoneCapture, captureTestModes),
 );
 
+/** Keeps a screen out of the picture iPhone and iPad store for the app switcher while it is mounted. */
+export function useHiddenSnapshot(): void {
+  useEffect(() => {
+    const release = capture.hideSnapshot();
+    return () => release(RELEASE_AFTER_CLOSE_MS);
+  }, []);
+}
+
 type CaptureState = 'pending' | 'blocked' | 'failed' | 'shownAnyway';
 
 export function SecureSheet(props: Omit<SheetProps, 'inWindow'>) {
