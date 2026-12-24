@@ -269,6 +269,7 @@ async function bootMain(options: MainHarnessOptions = {}) {
       exit: () => {},
       whenReady: () => readyPromise,
       on: (event: string, listener: (...args: unknown[]) => void) => appEvents.on(event, listener),
+      commandLine: { appendSwitch: () => {} },
       dock: { show: async () => {}, hide: () => {} },
       getLoginItemSettings: () => ({ openAtLogin: false, wasOpenedAtLogin: options.startedHidden === true }),
       setLoginItemSettings: (settings: unknown) => loginItemSettingsCalls.push(settings),
