@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it, mock, type TestContext } from 'node:test';
 
+import { rowView } from '../../src/screens/transfer/view';
 import { MAX_RUNNING_TRANSFERS, SYSTEM_PAUSE_RETRY_MS } from '../../src/transfer/controller';
 import { readSavedTransfers } from '../../src/transfer/saved';
 import { readWaiting, type SavedWaiting, waitingText } from '../../src/transfer/waiting';
@@ -396,7 +397,7 @@ describe('the way for the files breaks while the computer still answers', () => 
     computer(h);
     await h.controller.start();
     await h.controller.send(files(1));
-    const [{ transferId }] = uploads(h) as [{ transferId: string }];
+    const { transferId } = uploads(h)[0]!;
     const breaks = () => h.native.emit('onFailed', { transferId, code: 'unreachable', message: 'x' });
     const resumes = () => h.native.callsOf('resume').length;
     breaks();
@@ -431,6 +432,33 @@ describe('the way for the files breaks while the computer still answers', () => 
     await h.controller.remove(first);
     await pass(10 * 60_000);
     assert.equal(h.native.callsOf('resume').length, 0);
+  });
+});
+
+describe('the numbers of a running file', () => {
+  beforeEach((t) => clock(t as TestContext));
+
+  it('claim no speed and no time left once nothing has moved for a moment', async () => {
+    const h = harness();
+    computer(h);
+    await h.controller.start();
+    await h.controller.send(files(1));
+    const { transferId } = uploads(h)[0]!;
+    const shown = () => rowView(h.controller.view().rows[0]!, 'MacBook', 'android');
+    const moves = (bytesDone: number) => h.native.emit('onProgress', { transferId, bytesDone, bytesTotal: MB, bytesPerSecond: 50_000 });
+    moves(100_000);
+    await pass(2_000);
+    moves(200_000);
+    await pass(2_000);
+    assert.deepEqual([shown().speed, shown().timeLeft], ['50 KB/s', '16 s left']);
+    // The Wi-Fi is gone. The phone tries again for half a minute before it says so.
+    await pass(1_500);
+    assert.deepEqual([shown().status, shown().speed, shown().timeLeft], ['200 KB of 1 MB', null, null]);
+    moves(300_000);
+    assert.equal(shown().speed, '50 KB/s');
+    h.native.emit('onDone', { transferId, size: MB });
+    await pass(5_000);
+    assert.equal(shown().status, 'Sent, 1 MB');
   });
 });
 
@@ -773,7 +801,7 @@ describe('Try again, tapped twice', () => {
       computer(h, (method) => (method === 'file.token' ? new LinkError('not_found', 'The computer has no such transfer.') : null));
       await h.controller.start();
       await h.controller.send(files(1));
-      const [{ transferId }] = uploads(h) as [{ transferId: string }];
+      const { transferId } = uploads(h)[0]!;
       h.native.emit('onFailed', { transferId, code, message: 'x' });
       const forget = h.native.forget.bind(h.native);
       h.native.forget = async (gone) => {

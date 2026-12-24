@@ -69,6 +69,8 @@ export const MAX_RUNNING_TRANSFERS = 3;
  * over once the transfer moves data again.
  */
 export const SYSTEM_PAUSE_RETRY_MS = [5_000, 30_000, 120_000] as const;
+/** A running transfer that moved nothing for this long shows no speed: as long as native looks back to measure it. */
+const STANDSTILL_MS = 3_000;
 /** With auto-save on, a file bigger than this is asked about (the Incoming sheet), not saved silently. */
 export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
@@ -431,6 +433,8 @@ export class TransferController {
   /** Resumes tried for each system-paused transfer since it last moved data. */
   private readonly systemRetries = new Map<string, number>();
   private readonly systemRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** For each transfer that moved data a moment ago: takes its speed off the row if nothing follows. */
+  private readonly standstillTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What auto-save took from each computer lately, for AUTO_SAVE_MAX_WINDOW_BYTES. */
   private autoSaved: { agentId: string; at: number; size: number }[] = [];
   /** Bumped each time a computer is forgotten, so a pull or offer under way for it stops. */
@@ -537,6 +541,8 @@ export class TransferController {
     this.unsubscribers = [];
     this.systemRetryTimers.forEach((timer) => clearTimeout(timer));
     this.systemRetryTimers.clear();
+    this.standstillTimers.forEach((timer) => clearTimeout(timer));
+    this.standstillTimers.clear();
     clearTimeout(this.holdTimer);
     this.holdTimer = undefined;
     if (this.waitingTimer !== undefined) this.saveWaiting();
@@ -1452,8 +1458,19 @@ export class TransferController {
     if (!row || row.state !== 'running') return;
     this.systemRetries.delete(e.transferId);
     this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond });
+    this.watchForStandstill(e.transferId);
     // In the background this may be the only thing that moves: see isHeld.
     if (this.holds.any) this.startNextQueued();
+  }
+
+  /** Native reports only what moves, so a speed would stay on the row for as long as the connection hangs. */
+  private watchForStandstill(transferId: string): void {
+    clearTimeout(this.standstillTimers.get(transferId));
+    const timer = setTimeout(() => {
+      this.standstillTimers.delete(transferId);
+      if (this.row(transferId)?.bytesPerSecond) this.patchRow(transferId, { bytesPerSecond: 0 });
+    }, STANDSTILL_MS);
+    this.standstillTimers.set(transferId, timer);
   }
 
   private paused(e: PausedEvent): void {
