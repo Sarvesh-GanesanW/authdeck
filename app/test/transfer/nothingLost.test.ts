@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it, mock, type TestContext } from 'node:test';
 
 import { MAX_RUNNING_TRANSFERS } from '../../src/transfer/controller';
+import { readSavedTransfers } from '../../src/transfer/saved';
 import { readWaiting, type SavedWaiting, waitingText } from '../../src/transfer/waiting';
 import { aRecord, FakeTransferModule } from './fakeNative';
 import { type Harness, LinkError, MAC, PIN, harness, id, settle, token } from './harness';
@@ -923,6 +924,31 @@ describe('after a restart of the app', () => {
     await settle();
     assert.ok(writes.length > 0);
     for (const written of writes) assert.deepEqual([written.sends.length, written.saves.length, written.unsent.length], [1, 1, 1]);
+  });
+
+  it('a file that stopped because the computer gave it up is still there to be tried again, not one the person cancelled', async () => {
+    const native = new FakeTransferModule();
+    native.records = [
+      aRecord({ transferId: id(50), name: 'u1', size: MB, state: 'paused', updatedAt: LATER }),
+      aRecord({ transferId: id(51), name: 'u2', size: MB, state: 'cancelled', updatedAt: LATER - 1 }),
+    ];
+    const owners = { [id(50)]: { agentId: MAC.agentId, sourceUri: 'content://1' }, [id(51)]: { agentId: MAC.agentId, sourceUri: 'content://2' } };
+    const h = harness({ native, saved: { owners } });
+    computer(h, (method) => (method === 'file.token' ? new LinkError('not_found', 'The computer has no such transfer.') : null));
+    await h.controller.start();
+    assert.equal(h.controller.view().rows[0]!.failedBy, 'transfer_unknown');
+
+    // The phone's transfers have ended it as if it had been cancelled.
+    const next = new FakeTransferModule();
+    next.records = native.records.map((record) => ({ ...record, state: 'cancelled' as const }));
+    const gone: string[] = [];
+    const again = harness({ native: next, saved: readSavedTransfers(JSON.stringify(h.saved())), letGo: (list) => gone.push(...list.map((file) => file.uri)) });
+    computer(again, (method) => (method === 'file.token' ? new LinkError('not_found', 'The computer has no such transfer.') : null));
+    await again.controller.start();
+    assert.deepEqual(again.controller.view().rows.map((r) => [r.name, r.state, r.failure?.canRetry]), [['u1', 'failed', true], ['u2', 'cancelled', undefined]]);
+    assert.deepEqual(gone, ['content://2'], 'the copy it is sent from is still needed');
+    await again.controller.tryAllAgain();
+    assert.deepEqual(uploads(again).map((u) => u.sourceUri), ['content://1']);
   });
 
   it('closed and opened again without ending, it has everything once, and knows what went on meanwhile', async () => {

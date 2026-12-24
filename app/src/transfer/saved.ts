@@ -25,7 +25,7 @@ function owners(v: unknown): SavedTransfers['owners'] {
   if (!isFields(v)) return out;
   for (const [transferId, owner] of Object.entries(v).slice(0, MAX_ENTRIES)) {
     if (!isTransferId(transferId) || !isFields(owner) || !isAgentId(owner.agentId)) continue;
-    out[transferId] = isUri(owner.sourceUri) ? { agentId: owner.agentId, sourceUri: owner.sourceUri } : { agentId: owner.agentId };
+    out[transferId] = { agentId: owner.agentId, ...(isUri(owner.sourceUri) ? { sourceUri: owner.sourceUri } : {}), ...(owner.gone === true ? { gone: true } : {}) };
   }
   return out;
 }

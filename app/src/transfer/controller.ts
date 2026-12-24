@@ -123,8 +123,11 @@ type Cancelled = { agentId: string; transferId: string } | { agentId: string; of
 
 /** What is kept on the device between launches. */
 export interface SavedTransfers {
-  /** Which computer each transfer belongs to; an upload also keeps its source, to send it again. */
-  owners: Record<string, { agentId: string; sourceUri?: string }>;
+  /**
+   * Which computer each transfer belongs to; an upload also keeps its source, to send it again.
+   * `gone`: the computer gave it up. Native can only cancel it then, but the person never did.
+   */
+  owners: Record<string, { agentId: string; sourceUri?: string; gone?: boolean }>;
   /** Paused by the person: never resumed on its own. */
   pausedByPerson: string[];
   /** Computers whose files are saved without asking. */
@@ -1592,6 +1595,8 @@ export class TransferController {
         await this.deps.native.cancel(transferId).catch(() => undefined);
         const row = this.row(transferId);
         if (row) this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure: this.failureFor('transfer_unknown', row), failedBy: 'transfer_unknown' });
+        const owner = this.saved.owners[transferId];
+        if (owner) this.own(transferId, { ...owner, gone: true });
         return 'gone';
       }
       if (isReasonToWait(err)) {
@@ -1641,7 +1646,9 @@ export class TransferController {
   }
 
   private rowFrom(record: TransferRecord): TransferRow {
-    const agentId = this.saved.owners[record.transferId]?.agentId ?? null;
+    const { agentId = null, gone = false } = this.saved.owners[record.transferId] ?? {};
+    const isGivenUp = gone && record.state === 'cancelled';
+    const error = isGivenUp ? 'transfer_unknown' : record.error;
     const row: TransferRow = {
       transferId: record.transferId,
       agentId,
@@ -1650,12 +1657,12 @@ export class TransferController {
       size: record.size,
       bytesDone: record.bytesDone,
       bytesPerSecond: 0,
-      state: record.state,
+      state: isGivenUp ? 'failed' : record.state,
       savedUri: record.savedUri,
     };
-    if (record.state === 'failed' && record.error) {
-      row.failure = this.failureFor(record.error, row);
-      row.failedBy = record.error;
+    if (row.state === 'failed' && error) {
+      row.failure = this.failureFor(error, row);
+      row.failedBy = error;
     }
     return row;
   }
