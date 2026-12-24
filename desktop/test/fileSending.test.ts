@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { forbidWriting, needsFileLinks, plantFolderLink } from '../../agent/test/helpers/disk.ts';
-import { diskFiles, FileSending, isInsideFolder, isWritableFolder, type FileSendingDeps } from '../src/main/fileSending.ts';
+import { diskFiles, FileSending, isInsideFolder, isWritableFolder, MAX_FILES_AT_ONCE, type FileSendingDeps } from '../src/main/fileSending.ts';
 import type { ReceiverView } from '../src/shared/state.ts';
 
 const pixel: ReceiverView = { deviceId: 'pixel', deviceName: 'Pixel 8', connected: true };
@@ -29,7 +29,7 @@ fs.writeFileSync(one, '1');
 fs.writeFileSync(two, '2');
 fs.writeFileSync(path.join(agentHome, 'transfer-tls-key.pem'), 'key');
 
-function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelId?: string | null; setReceiveDirError?: Error } = {}) {
+function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: ReceiverView | null; files?: string[]; folder?: string | null; refuse?: string[]; agent?: boolean; saved?: { path: string; folder: string } | null; cancelIds?: string[]; setReceiveDirError?: Error } = {}) {
   const calls: unknown[][] = [];
   const deps: FileSendingDeps = {
     agent: () =>
@@ -52,7 +52,7 @@ function setUp(options: { logs?: string[]; receivers?: ReceiverView[]; pick?: Re
           },
     receivers: () => options.receivers ?? [pixel],
     receiveDir: () => '/Users/ada/Downloads/AuthDeck',
-    cancelId: () => options.cancelId ?? null,
+    cancelIds: () => options.cancelIds ?? [],
     saved: () => options.saved ?? null,
     ui: {
       pickFiles: async () => options.files ?? [],
@@ -160,6 +160,27 @@ describe('sending files', () => {
     assert.deepEqual(calls, [['offer', 'pixel', one]]);
   });
 
+  it('takes a hundred files at once, and says so before it sends any of too many', async () => {
+    const hundred = setUp();
+    await hundred.sending.send(Array(100).fill(one));
+    assert.equal(hundred.calls.length, 100);
+    const tooMany = setUp({ files: Array(MAX_FILES_AT_ONCE + 240).fill(one) });
+    await tooMany.sending.pickAndSend();
+    assert.deepEqual(tooMany.calls, [['error', 'AuthDeck sends up to 1,000 files at a time', 'These are 1,240, and none was sent. Send them in smaller groups.']]);
+  });
+
+  it('keeps the list of what was refused short', async () => {
+    const { sending, calls } = setUp();
+    const gone = Array.from({ length: 40 }, (_, i) => path.join(picked, `gone-${i}.txt`));
+    await sending.send(gone);
+    const [, message, detail] = calls.at(-1)!;
+    assert.equal(message, 'Could not send 40 files');
+    const lines = (detail as string).split('\n');
+    assert.equal(lines.length, 11);
+    assert.match(lines[0]!, /^gone-0\.txt is not a file/);
+    assert.equal(lines.at(-1), 'and 30 more.');
+  });
+
   it('says so when the agent is not running', async () => {
     const { sending, calls } = setUp({ agent: false });
     await sending.send([one]);
@@ -169,10 +190,10 @@ describe('sending files', () => {
 
 describe('Cancel', () => {
   it('cancels the row by the id the agent knows it by, and does nothing for a row that is over', async () => {
-    const open = setUp({ cancelId: 't1' });
+    const open = setUp({ cancelIds: ['t1'] });
     await open.sending.cancel('o1');
     assert.deepEqual(open.calls, [['cancel', 't1']]);
-    const over = setUp({ cancelId: null });
+    const over = setUp({ cancelIds: [] });
     await over.sending.cancel('o1');
     assert.deepEqual(over.calls, []);
   });

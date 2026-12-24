@@ -59,7 +59,7 @@ describe('the sendFiles channel from a compromised renderer', () => {
       }),
       receivers: () => [{ deviceId: 'pixel', deviceName: 'Pixel 8', connected: true }],
       receiveDir: () => path.join(userHome, 'Downloads', 'AuthDeck'),
-      cancelId: () => null,
+      cancelIds: () => [],
       saved: () => null,
       ui: {
         pickFiles: async () => [],

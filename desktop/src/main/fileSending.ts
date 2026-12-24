@@ -8,6 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ReceiverView } from '../shared/state.ts';
 
+/** Files sent in one go: as many as the agent lets wait for one device (MAX_OFFERS_PER_DEVICE). */
+export const MAX_FILES_AT_ONCE = 1000;
+/** Reasons listed in one dialog; a longer list wouldn't fit on the screen. */
+const REASONS_SHOWN = 10;
+
 /** The part of RunningAgent this needs. */
 export interface SendingAgent {
   offerToDevice(deviceId: string, file: string): Promise<{ offerId: string; name: string; size: number }>;
@@ -79,8 +84,8 @@ export interface FileSendingDeps {
   agent(): SendingAgent | null;
   receivers(): ReceiverView[];
   receiveDir(): string;
-  /** The agent's id to cancel a row by; null once it has ended. */
-  cancelId(rowId: string): string | null;
+  /** The agent's ids to cancel a row by; none once it has ended. */
+  cancelIds(rowId: string): string[];
   /** Where a finished receive was saved, and the receive folder at the time. */
   saved(rowId: string): { path: string; folder: string } | null;
   ui: SendingUi;
@@ -114,6 +119,10 @@ export class FileSending {
     if (paths.length === 0) return;
     const agent = this.deps.agent();
     if (!agent) return this.deps.ui.showError('File transfer is not running', 'AuthDeck Agent has not started. Try again in a moment.');
+    if (paths.length > MAX_FILES_AT_ONCE) {
+      const [most, chosen] = [MAX_FILES_AT_ONCE, paths.length].map((n) => n.toLocaleString('en-US'));
+      return this.deps.ui.showError(`AuthDeck sends up to ${most} files at a time`, `These are ${chosen}, and none was sent. Send them in smaller groups.`);
+    }
     const { sendable, failures } = await this.sendablePaths(paths);
     let receiver: ReceiverView | null = null;
     if (sendable.length > 0) {
@@ -123,7 +132,10 @@ export class FileSending {
     }
     if (failures.length === 0) return;
     const what = failures.length === 1 ? 'a file' : `${failures.length} files`;
-    await this.deps.ui.showError(`Could not send ${what}${receiver ? ` to ${receiver.deviceName}` : ''}`, failures.join('\n'));
+    const reasons = [...new Set(failures)];
+    const more = reasons.length > REASONS_SHOWN + 1 ? [`and ${reasons.length - REASONS_SHOWN} more.`] : [];
+    const listed = more.length > 0 ? reasons.slice(0, REASONS_SHOWN) : reasons;
+    await this.deps.ui.showError(`Could not send ${what}${receiver ? ` to ${receiver.deviceName}` : ''}`, [...listed, ...more].join('\n'));
   }
 
   /** Offers each file to `receiver`; returns the agent's reason for each it refused. */
@@ -175,8 +187,7 @@ export class FileSending {
   }
 
   async cancel(rowId: string): Promise<void> {
-    const id = this.deps.cancelId(rowId);
-    if (id) await this.deps.agent()?.cancelTransfer(id);
+    for (const id of this.deps.cancelIds(rowId)) await this.deps.agent()?.cancelTransfer(id);
   }
 
   /** Show in Finder: only a file that is still inside the receive folder it was saved to. */

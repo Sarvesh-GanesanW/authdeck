@@ -7,6 +7,10 @@ import type { TransferEvent } from '../../../agent/src/events';
 
 /** Transfer rows kept; older finished ones drop off first. */
 export const TRANSFER_ROW_LIMIT = 30;
+/** Waiting files of one device with a row of their own: the ones it takes next. The rest share a row. */
+export const WAITING_ROWS_SHOWN = 20;
+/** The id of a shared row: this, then the id of the last file in it. */
+const REST = 'rest-';
 
 export type TransferRowState = 'waiting' | 'moving' | 'done' | 'failed' | 'cancelled';
 
@@ -58,7 +62,7 @@ function failureReason(outcome: 'declined' | 'expired' | 'changed', deviceName: 
     case 'declined':
       return `${deviceName} declined it`;
     case 'expired':
-      return `${deviceName} didn't take it within 10 minutes`;
+      return `${deviceName} didn't take it in time`;
     case 'changed':
       return `It changed on this computer before ${deviceName} took it`;
   }
@@ -127,8 +131,9 @@ export class TransferBook {
     }
   }
 
+  /** Newest first. Hundreds of files waiting for one device are not hundreds of rows. */
   views(names: DeviceNames): TransferRowView[] {
-    return this.rows.map((row) => ({
+    const view = (row: TransferRow): TransferRowView => ({
       rowId: row.rowId,
       at: row.at,
       direction: row.direction,
@@ -141,7 +146,21 @@ export class TransferBook {
       deviceConnected: names.isConnected(row.deviceId),
       reason: row.reason,
       canShow: row.saved !== null,
-    }));
+    });
+    const shared = new Map([...new Set(this.rows.map((row) => row.deviceId))].map((deviceId) => [deviceId, this.sharingARow(deviceId)]));
+    return this.rows.flatMap((row) => {
+      const rest = shared.get(row.deviceId)!;
+      if (!rest.includes(row)) return [view(row)];
+      if (rest[0] !== row) return [];
+      return [{ ...view(row), rowId: `${REST}${row.rowId}`, name: `${rest.length} more files`, size: rest.reduce((sum, r) => sum + r.size, 0) }];
+    });
+  }
+
+  /** The waiting files of a device that share one row, newest first; none while they are few. */
+  private sharingARow(deviceId: string): TransferRow[] {
+    const waiting = this.rows.filter((row) => row.deviceId === deviceId && row.state === 'waiting');
+    const rest = waiting.slice(0, Math.max(0, waiting.length - WAITING_ROWS_SHOWN));
+    return rest.length > 1 ? rest : [];
   }
 
   /** Where a finished receive was saved, with the receive folder at the time. */
@@ -149,11 +168,14 @@ export class TransferBook {
     return this.rows.find((row) => row.rowId === rowId)?.saved ?? null;
   }
 
-  /** The id the agent cancels a row by: the transfer once there is one, else the offer. */
-  cancelId(rowId: string): string | null {
+  /** The ids the agent cancels a row by: the transfer once there is one, else the offer; all of them for a shared row. */
+  cancelIds(rowId: string): string[] {
+    const last = rowId.startsWith(REST) ? this.rows.find((r) => r.rowId === rowId.slice(REST.length)) : undefined;
+    if (last) return this.sharingARow(last.deviceId).map((r) => r.rowId);
     const row = this.rows.find((r) => r.rowId === rowId);
-    if (!row || (row.state !== 'waiting' && row.state !== 'moving')) return null;
-    return row.transferId ?? (row.direction === 'send' ? row.rowId : null);
+    if (!row || (row.state !== 'waiting' && row.state !== 'moving')) return [];
+    const id = row.transferId ?? (row.direction === 'send' ? row.rowId : null);
+    return id === null ? [] : [id];
   }
 
   private rowFor(transferId: string, direction: 'upload' | 'download', deviceId: string, name: string, size: number): TransferRow {

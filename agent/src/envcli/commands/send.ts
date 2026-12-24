@@ -84,7 +84,7 @@ export function resultLine(file: SendFileProgress, device: string): { ok: boolea
     case 'declined':
       return { ok: false, text: `✗ ${device} declined ${name}.` };
     case 'expired':
-      return { ok: false, text: `✗ ${device} didn't take ${name} within 10 minutes. Open AuthDeck on it, then send it again.` };
+      return { ok: false, text: `✗ ${device} didn't take ${name} in time. Open AuthDeck on it, then send it again.` };
     case 'cancelled':
       return { ok: false, text: `✗ ${name} was cancelled before it arrived.` };
     case 'changed':

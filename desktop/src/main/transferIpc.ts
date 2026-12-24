@@ -6,8 +6,8 @@ import type { IpcMain, IpcMainEvent } from 'electron';
 import { IPC } from '../shared/state.ts';
 import type { FileSending } from './fileSending.ts';
 
-/** Matches SEND_MAX_FILES in the agent's socket contract: one drop offers at most this many. */
-export const MAX_DROPPED_FILES = 64;
+/** No person drops more. What is over MAX_FILES_AT_ONCE and under this gets an answer from FileSending. */
+export const MAX_DROPPED_FILES = 100_000;
 const MAX_PATH_LENGTH = 4096;
 const MAX_ROW_ID_LENGTH = 64;
 

@@ -167,8 +167,8 @@ export interface EnvListResult {
  * (docs/file-transfer.md). The agent answers once every file has arrived, or was declined, expired
  * or cancelled; closing the connection cancels the ones still open.
  */
-/** Files one `send` may offer: the agent keeps at most 64 offers waiting per device. */
-export const SEND_MAX_FILES = 64;
+/** Files one `send` may offer: as many as the agent lets wait for one device (MAX_OFFERS_PER_DEVICE). */
+export const SEND_MAX_FILES = 1000;
 
 export interface SendParams {
   /** Absolute paths the command found to be files. */

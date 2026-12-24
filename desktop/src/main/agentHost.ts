@@ -196,8 +196,8 @@ export class AgentHost {
     return this.transfers.saved(rowId);
   }
 
-  transferCancelId(rowId: string): string | null {
-    return this.transfers.cancelId(rowId);
+  transferCancelIds(rowId: string): string[] {
+    return this.transfers.cancelIds(rowId);
   }
 
   private deviceNames(): DeviceNames {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { TransferEvent } from '../../agent/src/events.ts';
-import { TRANSFER_ROW_LIMIT, TransferBook, shortFolder, type DeviceNames } from '../src/shared/transfers.ts';
+import { TRANSFER_ROW_LIMIT, TransferBook, WAITING_ROWS_SHOWN, shortFolder, type DeviceNames } from '../src/shared/transfers.ts';
 
 const names: DeviceNames = { name: (id) => (id === 'pixel' ? 'Pixel 8' : 'A device'), isConnected: (id) => id === 'pixel' };
 const RECEIVE_DIR = '/Users/ada/Downloads/AuthDeck';
@@ -22,15 +22,15 @@ describe('sending a file', () => {
     const { transfers, apply, rows } = book();
     assert.equal(apply({ type: 'transfer.offered', ...offer('o1') }), null);
     assert.deepEqual(rows().map((r) => [r.rowId, r.direction, r.state, r.deviceName, r.deviceConnected]), [['o1', 'send', 'waiting', 'Pixel 8', true]]);
-    assert.equal(transfers.cancelId('o1'), 'o1', 'a waiting offer is cancelled by its offer id');
+    assert.deepEqual(transfers.cancelIds('o1'), ['o1'], 'a waiting offer is cancelled by its offer id');
     apply({ type: 'transfer.offerEnded', ...offer('o1'), outcome: 'accepted', transferId: 't1' });
-    assert.equal(transfers.cancelId('o1'), 't1', 'a taken one by its transfer');
+    assert.deepEqual(transfers.cancelIds('o1'), ['t1'], 'a taken one by its transfer');
     apply({ type: 'transfer.progress', ...download('t1'), bytesDone: 400, bytesTotal: 1000, bytesPerSecond: 2000 });
     assert.deepEqual(rows().map((r) => [r.state, r.bytesDone, r.bytesPerSecond]), [['moving', 400, 2000]]);
     const notice = apply({ type: 'transfer.ended', ...download('t1'), outcome: 'done' });
     assert.deepEqual(notice, { title: 'AuthDeck', body: 'Sent photo.jpg to Pixel 8', showRowId: null });
     assert.deepEqual(rows().map((r) => [r.state, r.bytesDone, r.canShow]), [['done', 1000, false]]);
-    assert.equal(transfers.cancelId('o1'), null, 'nothing to cancel once over');
+    assert.deepEqual(transfers.cancelIds('o1'), [], 'nothing to cancel once over');
   });
 
   it('says in plain words why a send did not happen', () => {
@@ -44,7 +44,7 @@ describe('sending a file', () => {
       rows().reverse().map((r) => [r.state, r.reason]),
       [
         ['failed', 'Pixel 8 declined it'],
-        ['failed', "Pixel 8 didn't take it within 10 minutes"],
+        ['failed', "Pixel 8 didn't take it in time"],
         ['failed', 'It changed on this computer before Pixel 8 took it'],
         ['cancelled', 'Cancelled before it was taken'],
       ],
@@ -68,7 +68,7 @@ describe('receiving a file', () => {
     const { transfers, apply, rows } = book();
     apply({ type: 'transfer.progress', ...upload('t9'), bytesDone: 10, bytesTotal: 50, bytesPerSecond: 5 });
     assert.deepEqual(rows().map((r) => [r.rowId, r.direction, r.state, r.size]), [['t9', 'receive', 'moving', 50]]);
-    assert.equal(transfers.cancelId('t9'), 't9');
+    assert.deepEqual(transfers.cancelIds('t9'), ['t9']);
     const notice = apply({ type: 'transfer.ended', ...upload('t9'), outcome: 'done', savedPath: `${RECEIVE_DIR}/scan (1).pdf` });
     assert.deepEqual(notice, { title: 'AuthDeck', body: 'Pixel 8 sent scan (1).pdf', showRowId: 't9' });
     assert.ok(!notice!.body.includes('/'), 'never a path in the body');
@@ -108,6 +108,38 @@ describe('the row limit', () => {
     assert.equal(ids.length, TRANSFER_ROW_LIMIT);
     assert.ok(ids.includes('open'));
     assert.equal(ids[0], `o${TRANSFER_ROW_LIMIT + 4}`);
+  });
+});
+
+describe('hundreds of files for one phone', () => {
+  const MANY = 1000;
+
+  it('shows the ones it takes next and one row for the rest, which cancels them all', () => {
+    const { transfers, apply, rows } = book();
+    for (let i = 0; i < MANY; i++) apply({ type: 'transfer.offered', ...offer(`o${i}`) });
+    apply({ type: 'transfer.offerEnded', ...offer('o0'), outcome: 'accepted', transferId: 't0' });
+    const shown = rows();
+    assert.equal(shown.length, 1 + WAITING_ROWS_SHOWN + 1, 'the one on its way, the next ones and the rest');
+    const [rest] = shown;
+    const hidden = MANY - 1 - WAITING_ROWS_SHOWN;
+    assert.deepEqual([rest!.name, rest!.size, rest!.state, rest!.deviceName], [`${hidden} more files`, hidden * 1000, 'waiting', 'Pixel 8']);
+    assert.deepEqual(shown.at(-1)!.rowId, 'o0');
+    assert.deepEqual(shown.at(-2)!.rowId, 'o1');
+    assert.ok(rest!.rowId.length <= 64, 'an id the window may send back');
+    const cancelled = transfers.cancelIds(rest!.rowId);
+    assert.equal(cancelled.length, hidden);
+    assert.ok(!cancelled.includes('o1') && cancelled.includes(`o${MANY - 1}`));
+
+    // The rest keeps its row while the line gets shorter.
+    apply({ type: 'transfer.offerEnded', ...offer('o1'), outcome: 'accepted', transferId: 't1' });
+    assert.deepEqual([rows()[0]!.rowId, rows()[0]!.name], [rest!.rowId, `${hidden - 1} more files`]);
+  });
+
+  it('a single file more is a row of its own', () => {
+    const { apply, rows } = book();
+    for (let i = 0; i <= WAITING_ROWS_SHOWN; i++) apply({ type: 'transfer.offered', ...offer(`o${i}`) });
+    assert.equal(rows()[0]!.rowId, `o${WAITING_ROWS_SHOWN}`);
+    assert.equal(rows().length, WAITING_ROWS_SHOWN + 1);
   });
 });
 

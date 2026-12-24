@@ -624,7 +624,7 @@ const sending = new FileSending({
   agent: () => host.running,
   receivers: () => host.receivers(),
   receiveDir: () => host.receiveDir(),
-  cancelId: (rowId) => host.transferCancelId(rowId),
+  cancelIds: (rowId) => host.transferCancelIds(rowId),
   saved: (rowId) => host.savedFile(rowId),
   ui: sendingUi,
   files: diskFiles,
