@@ -78,6 +78,10 @@ cp -R "$ARCHIVE/Products/Applications/$SCHEME.app" "$WORK_DIR/Payload/"
 rm -f "$IPA_OUT"
 (cd "$WORK_DIR" && zip -qry "$IPA_OUT" Payload)
 
+# Stops here when a part of Google's services or the home folder of this computer is in the app.
+echo
+node scripts/look-into-app.mjs "$IPA_OUT"
+
 echo
 echo "Wrote $IPA_OUT (UNSIGNED)."
 echo "The App Store needs a signed build: set APPLE_TEAM_ID to your Apple Developer Team ID"

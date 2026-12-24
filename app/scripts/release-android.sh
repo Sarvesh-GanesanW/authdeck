@@ -28,6 +28,8 @@ npx expo prebuild --clean --platform android --no-install
 mkdir -p "$DIST_DIR"
 cp android/app/build/outputs/bundle/release/app-release.aab "$AAB_OUT"
 cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+# R8 shortens the names of classes; this list has the real ones, for the look into the packages below.
+MAPPING="android/app/build/outputs/mapping/release/mapping.txt"
 
 # The same package once more with one architecture; it lands on the same path, so the copies come first.
 (cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a)
@@ -48,6 +50,10 @@ if [[ -n "$APKSIGNER" ]]; then
 else
   echo "apksigner not found under $SDK_DIR/build-tools; skipped the APK certificate check." >&2
 fi
+
+# Stops here when a part of Google's services or the home folder of this computer is in a package.
+echo
+node scripts/look-into-app.mjs "$AAB_OUT" "$APK_OUT" "$ARM64_OUT" "$MAPPING"
 
 echo
 echo "Wrote:"
