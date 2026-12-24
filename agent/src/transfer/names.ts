@@ -2,6 +2,7 @@
  * File names that arrive from a device are data. They become one plain name inside the receive
  * folder, never a path, and an existing file is never replaced: the new one becomes "name (1).ext".
  */
+import type { BigIntStats } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { renameOverAsync } from '../files';
@@ -64,6 +65,17 @@ async function isTaken(file: string): Promise<boolean> {
       throw err;
     },
   );
+}
+
+/** The name under which `placeWithoutOverwrite` put this very file in `folder`; null if it isn't there any more. */
+export async function placedName(folder: string, name: string, isIt: (file: BigIntStats) => boolean): Promise<string | null> {
+  for (let attempt = 0; attempt <= MAX_COLLISION_SUFFIX; attempt++) {
+    const candidate = candidateName(name, attempt);
+    const found = await fsp.lstat(path.join(folder, candidate), { bigint: true }).catch(() => null);
+    if (!found) return null;
+    if (found.isFile() && isIt(found)) return candidate;
+  }
+  return null;
 }
 
 /**

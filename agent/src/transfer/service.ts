@@ -194,8 +194,11 @@ export class FileTransfers implements FileLinkHandler {
     this.now = deps.now ?? Date.now;
     this.log = (line) => deps.log(logSafe(line));
     this.tokens = new TokenStore(deps.tokenTimes, this.now);
-    this.finished = new FinishedTransfers(this.now);
     this.transfers = new TransferStore(deps.home, (file) => this.log(`File transfer: dropped an unreadable transfer record (${file}).`));
+    this.finished = new FinishedTransfers(this.now, (id) => {
+      this.transfers.dropFinished(id).catch((err: unknown) => this.log(`File transfer: could not delete the record of a finished transfer (${errorCode(err)}).`));
+    });
+    for (const record of this.transfers.finishedBefore.splice(0)) this.finished.addFromBefore(record);
     this.progress = new ProgressReporter((progress, label) => this.emit({ type: 'transfer.progress', ...label, ...progress }), this.now);
     this.routes = new TransferRoutes({
       tokens: this.tokens,
@@ -287,7 +290,7 @@ export class FileTransfers implements FileLinkHandler {
       case 'file.pull':
         return this.serialized(() => this.pull(deviceId, params));
       case 'file.token':
-        return Promise.resolve(this.newToken(deviceId, params));
+        return this.newToken(deviceId, params);
       case 'file.cancel':
         return this.cancel(deviceId, params);
       default:
@@ -615,9 +618,9 @@ export class FileTransfers implements FileLinkHandler {
     }
   }
 
-  private newToken(deviceId: string, params: Params): FileTicket {
+  private async newToken(deviceId: string, params: Params): Promise<FileTicket> {
     // One that is through already, too: the phone may not know it (finished.ts).
-    const record = typeof params.transferId === 'string' ? (this.transfers.get(params.transferId) ?? this.finished.get(params.transferId)?.record) : undefined;
+    const record = typeof params.transferId === 'string' ? (this.transfers.get(params.transferId) ?? (await this.finished.recall(params.transferId, deviceId))) : undefined;
     // Another device's transfer looks the same as none at all.
     if (!record || record.deviceId !== deviceId) throw new AgentError('not_found', 'The computer has no such transfer.', 'Start the transfer again.');
     record.activeAt = this.now();

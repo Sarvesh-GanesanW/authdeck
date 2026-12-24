@@ -17,6 +17,8 @@ export const MIN_CHUNK_SIZE = 1024 * 1024;
 export const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
 export const PARTIAL_DIR = '.authdeck-partial';
 const RECORDS_DIR = 'transfers';
+/** Not `.json`: an agent before 0.6.1 would take it for an open transfer. */
+const FINISHED_SUFFIX = '.finished';
 const ID_BYTES = 16;
 export const TRANSFER_ID = /^[0-9a-f]{32}$/;
 
@@ -274,7 +276,12 @@ function isRecord(value: unknown): value is TransferRecord {
   return r.direction === 'download' && isAbsolutePath(r.sourcePath) && typeof r.sourceMtimeMs === 'number' && isIdentity(r.sourceIdentity);
 }
 
+/** An upload that has all its bytes but no `.part`: the agent ended after moving it into its place. */
+const isPlaced = (record: TransferRecord): boolean => record.direction === 'upload' && !record.chunkSha256.includes(null) && !fs.existsSync(record.partFile);
+
 export class TransferStore {
+  /** Uploads whose file had been put in place when the agent ended, oldest first (see finished.ts). */
+  readonly finishedBefore: UploadRecord[] = [];
   private readonly folder: string;
   private readonly records = new Map<string, TransferRecord>();
   /** Saves of one record run one after another, so an older state never lands last. */
@@ -286,7 +293,7 @@ export class TransferStore {
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     for (const file of fs.readdirSync(this.folder)) {
       const full = path.join(this.folder, file);
-      if (!file.endsWith('.json')) {
+      if (!file.endsWith('.json') && !file.endsWith(FINISHED_SUFFIX)) {
         // A staging file a crash left behind.
         if (file.endsWith('.tmp')) fs.rmSync(full, { force: true });
         continue;
@@ -297,12 +304,14 @@ export class TransferStore {
       } catch {
         // Damaged: dropped below.
       }
-      if (isRecord(parsed) && `${parsed.id}.json` === file) this.records.set(parsed.id, parsed);
+      if (isRecord(parsed) && `${parsed.id}.json` === file && !isPlaced(parsed)) this.records.set(parsed.id, parsed);
+      else if (isRecord(parsed) && parsed.direction === 'upload' && path.parse(file).name === parsed.id) this.finishedBefore.push(parsed);
       else {
         fs.rmSync(full, { force: true });
         skipped(file);
       }
     }
+    this.finishedBefore.sort((a, b) => a.activeAt - b.activeAt);
   }
 
   get(id: string): TransferRecord | undefined {
@@ -336,6 +345,23 @@ export class TransferStore {
     await this.saveQueues.get(id);
     this.saveQueues.delete(id);
     await fsp.rm(this.recordFile(id), { force: true });
+  }
+
+  /** Forgets the record of an upload that is in its place, but leaves it on disk for a restart, until `dropFinished`. */
+  async finish(id: string): Promise<void> {
+    this.records.delete(id);
+    await this.saveQueues.get(id);
+    this.saveQueues.delete(id);
+    await renameOverAsync(this.recordFile(id), this.finishedFile(id));
+  }
+
+  async dropFinished(id: string): Promise<void> {
+    await fsp.rm(this.finishedFile(id), { force: true });
+    if (!this.records.has(id)) await fsp.rm(this.recordFile(id), { force: true });
+  }
+
+  private finishedFile(id: string): string {
+    return path.join(this.folder, `${id}${FINISHED_SUFFIX}`);
   }
 
   private recordFile(id: string): string {

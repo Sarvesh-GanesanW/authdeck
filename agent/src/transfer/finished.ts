@@ -2,9 +2,11 @@
  * Transfers that came to a good end, kept for a while. When the Wi-Fi drops at the very last
  * moment, the file is there but the phone never hears it, and it asks again. Without this the
  * agent would answer that it knows no such transfer: the phone would throw away a whole download,
- * or send a file a second time. In memory only.
+ * or send a file a second time. The record of an upload stays on disk as long, so that a restarted
+ * agent still knows it; whether its file is where it was put is looked up when the phone asks.
  */
-import type { TransferRecord } from './records';
+import { placedName } from './names';
+import type { TransferRecord, UploadRecord } from './records';
 
 /** A phone that went out of range asks when it is back. */
 export const FINISHED_KEPT_MS = 24 * 60 * 60 * 1000;
@@ -20,14 +22,25 @@ export interface FinishedTransfer {
 }
 
 export class FinishedTransfers {
-  /** Oldest first. */
-  private readonly kept = new Map<string, FinishedTransfer>();
+  /** Oldest first. No reply yet: finished before the agent was restarted. */
+  private readonly kept = new Map<string, Omit<FinishedTransfer, 'reply'> & { reply: FinishedTransfer['reply'] | null }>();
   private chunks = 0;
 
-  constructor(private readonly now: () => number) {}
+  constructor(
+    private readonly now: () => number,
+    private readonly dropped: (id: string) => void,
+  ) {}
 
   add(record: TransferRecord, reply: FinishedTransfer['reply']): void {
-    this.kept.set(record.id, { record, reply, finishedAt: this.now() });
+    this.keep(record, reply, this.now());
+  }
+
+  addFromBefore(record: UploadRecord): void {
+    this.keep(record, null, record.activeAt);
+  }
+
+  private keep(record: TransferRecord, reply: FinishedTransfer['reply'] | null, finishedAt: number): void {
+    this.kept.set(record.id, { record, reply, finishedAt });
     this.chunks += record.chunkSha256.length;
     for (const id of this.kept.keys()) {
       if (this.kept.size <= MAX_KEPT && this.chunks <= MAX_KEPT_CHUNKS) break;
@@ -36,7 +49,25 @@ export class FinishedTransfers {
   }
 
   get(id: string): FinishedTransfer | undefined {
-    return this.kept.get(id);
+    const kept = this.kept.get(id);
+    return kept?.reply ? { ...kept, reply: kept.reply } : undefined;
+  }
+
+  /** The transfer `deviceId` asks about; one from before a restart counts only while its very file is where it was put. */
+  async recall(id: string, deviceId: string): Promise<TransferRecord | undefined> {
+    const kept = this.kept.get(id);
+    if (!kept || kept.record.deviceId !== deviceId) return undefined;
+    const { record } = kept;
+    if (kept.reply || record.direction !== 'upload') return record;
+    const { dev, ino } = record.partIdentity;
+    const savedAs = await placedName(record.receiveDir, record.name, (file) => file.dev.toString() === dev && file.ino.toString() === ino && file.size === BigInt(record.size));
+    if (this.kept.get(id) !== kept) return undefined;
+    if (savedAs === null) {
+      this.forget(id);
+      return undefined;
+    }
+    kept.reply = { savedAs, size: record.size };
+    return record;
   }
 
   forgetDevice(deviceId: string): void {
@@ -50,5 +81,6 @@ export class FinishedTransfers {
   private forget(id: string): void {
     this.chunks -= this.kept.get(id)?.record.chunkSha256.length ?? 0;
     this.kept.delete(id);
+    this.dropped(id);
   }
 }

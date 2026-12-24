@@ -228,7 +228,7 @@ describe('file.offer and the upload routes', () => {
     assert.deepEqual(fs.readFileSync(saved), content);
     assert.deepEqual(h.marked, [part]);
     assert.deepEqual(fs.readdirSync(path.join(h.receiveDir, '.authdeck-partial')), []);
-    assert.deepEqual(fs.readdirSync(path.join(h.home, 'transfers')), []);
+    assert.deepEqual(fs.readdirSync(path.join(h.home, 'transfers')).map((file) => path.extname(file)), ['.finished'], 'none is open; the finished one is remembered for a day');
     const progress = h.events.filter((e) => e.type === 'transfer.progress');
     assert.ok(progress.length >= 2);
     const { bytesPerSecond, ...last } = progress.at(-1) as Extract<AgentEvent, { type: 'transfer.progress' }>;

@@ -624,7 +624,7 @@ export class TransferRoutes {
     this.ctx.finished.add(record, reply);
     await this.closeFile(record.id);
     this.ctx.tokens.revokeTransfer(record.id);
-    await this.ctx.transfers.remove(record.id);
+    await this.ctx.transfers.finish(record.id);
     await this.ctx.uploaded(record, savedAs);
     sendJson(res, 200, reply);
   }

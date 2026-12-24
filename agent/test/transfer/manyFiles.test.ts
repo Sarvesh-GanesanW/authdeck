@@ -61,9 +61,8 @@ afterEach(async () => {
   stop = null;
 });
 
-async function startRig(overrides: Partial<FileTransfersDeps> = {}): Promise<Rig> {
+async function startRig(overrides: Partial<FileTransfersDeps> = {}, root = tempDir('authdeck-many-')): Promise<Rig> {
   let now = 1_700_000_000_000;
-  const root = tempDir('authdeck-many-');
   const home = path.join(root, 'home');
   const receiveDir = path.join(root, 'Received');
   const outbox = path.join(root, 'outbox');
@@ -388,6 +387,85 @@ describe('a finish whose reply was lost', () => {
     assert.deepEqual(await finish(h, fresh, finishBody(sha(content))), first);
     assert.deepEqual(fs.readdirSync(h.receiveDir).filter((name) => name.endsWith('.txt')), ['a.txt']);
     assert.equal(h.events.filter((e) => e.type === 'transfer.ended').length, 1);
+  });
+
+  describe('and then the computer was restarted', () => {
+    const content = Buffer.from('the only copy');
+    const files = (h: Rig) => fs.readdirSync(h.receiveDir).filter((name) => name.endsWith('.txt')).sort();
+    async function sent(h: Rig, name = 'a.txt'): Promise<Ticket> {
+      const offer = await h.ask('file.offer', { name, size: content.length });
+      await h.call('PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, offer.token, content);
+      return offer;
+    }
+    async function restarted(root: string, overrides: Partial<FileTransfersDeps> = {}): Promise<Rig> {
+      await stop?.();
+      return startRig(overrides, root);
+    }
+    const asksAgain = async (h: Rig, { transferId }: Ticket) => finish(h, await h.ask('file.token', { transferId }), finishBody(sha(content)));
+
+    it('the phone still hears that its file is there, under the name it has', async () => {
+      const root = tempDir('authdeck-many-');
+      let h = await startRig({}, root);
+      const offers = [await sent(h), await sent(h)];
+      for (const offer of offers) await finish(h, offer, finishBody(sha(content)));
+      h = await restarted(root);
+      assert.deepEqual(await asksAgain(h, offers[1]!), { status: 200, body: { savedAs: 'a (1).txt', size: content.length } });
+      assert.deepEqual(await asksAgain(h, offers[0]!), { status: 200, body: { savedAs: 'a.txt', size: content.length } });
+      assert.deepEqual(files(h), ['a (1).txt', 'a.txt']);
+    });
+
+    it('also when it ended between putting the file in its place and noting it', async () => {
+      const root = tempDir('authdeck-many-');
+      let h = await startRig({}, root);
+      const offer = await sent(h);
+      await stop?.();
+      fs.renameSync(path.join(h.receiveDir, '.authdeck-partial', `${offer.transferId}.part`), path.join(h.receiveDir, 'a.txt'));
+      h = await restarted(root);
+      assert.deepEqual(await asksAgain(h, offer), { status: 200, body: { savedAs: 'a.txt', size: content.length } });
+      assert.deepEqual(files(h), ['a.txt']);
+    });
+
+    it('a file the person moved away, another file of that name, or another phone gets no such answer', async () => {
+      const root = tempDir('authdeck-many-');
+      let h = await startRig({}, root);
+      const [moved, kept] = [await sent(h, 'moved.txt'), await sent(h, 'kept.txt')];
+      for (const offer of [moved, kept]) await finish(h, offer, finishBody(sha(content)));
+      fs.renameSync(path.join(h.receiveDir, 'moved.txt'), path.join(root, 'elsewhere.txt'));
+      fs.writeFileSync(path.join(h.receiveDir, 'moved.txt'), content);
+      h = await restarted(root);
+      assert.equal((await refusal(h.ask('file.token', { transferId: moved.transferId }))).code, 'not_found');
+      assert.equal((await refusal(h.ask('file.token', { transferId: kept.transferId }, 'tablet'))).code, 'not_found');
+      h.files.deviceUnpaired('phone');
+      assert.equal((await refusal(h.ask('file.token', { transferId: kept.transferId }))).code, 'not_found');
+    });
+
+    it('such records take none of the places of the phone, and go after a day', async () => {
+      const root = tempDir('authdeck-many-');
+      let h = await startRig({}, root);
+      for (let i = 0; i < MAX_OPEN_TRANSFERS_PER_DEVICE + 1; i++) await finish(h, await sent(h, `${i}.txt`), finishBody(sha(content)));
+      h = await restarted(root);
+      await sent(h);
+      const records = () => fs.readdirSync(path.join(root, 'home', 'transfers')).length;
+      assert.equal(records(), MAX_OPEN_TRANSFERS_PER_DEVICE + 2);
+      h.advance(24 * 60 * 60 * 1000);
+      h.files.sweep();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(records(), 1);
+    });
+
+    it('a restart in the middle of putting a file in its place leaves it there once', async () => {
+      const root = tempDir('authdeck-many-');
+      let isMarking = () => {};
+      const marking = new Promise<void>((resolve) => (isMarking = resolve));
+      let h = await startRig({ platform: 'windows', markReceived: async () => { isMarking(); await new Promise((resolve) => setTimeout(resolve, 100)); } }, root);
+      const offer = await sent(h);
+      void finish(h, offer, finishBody(sha(content))).catch(() => undefined);
+      await marking;
+      h = await restarted(root);
+      assert.equal((await asksAgain(h, offer)).status, 200);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.deepEqual(files(h), ['a.txt']);
+    });
   });
 
   it('two finishes at the same moment both hear that the file is there', async () => {
