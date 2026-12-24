@@ -18,7 +18,8 @@ connected to the computer.
 
 - **Send files.** In AuthDeck, open your computer's sheet. Under "Send files to <computer>", tap
   **Photos and videos** or **Files**, and pick one or more. **Transfers** lists what is moving and
-  what has arrived.
+  what has arrived. The phone copies photos and videos before AuthDeck gets them: until they are
+  ready a line says so, with **Cancel**.
 - **Share, on Android.** In any app, tap Share and pick **AuthDeck**, then choose the computer.
   Sharing starts nothing until you choose.
 - On iPhone and iPad AuthDeck has no entry in the share sheet; use **Send files**.
@@ -46,7 +47,16 @@ picked, and says so.
 
 The phone asks before it saves a file: **Save** or **Decline**. To skip the question for one
 computer, turn on "Save files from <computer> without asking" in its sheet. A file the phone
-doesn't take within 10 minutes is withdrawn.
+doesn't take within 10 minutes is withdrawn, unless the phone is taking other files one after the
+other: then it waits its turn.
+
+### Many files at once
+
+Pick, share or drop as many as you like; up to 1,000 can wait for one phone. Three move at a time,
+and the others wait in **Transfers** under "Waiting to start". They go on by themselves after the
+computer had enough for a moment, the Wi-Fi dropped or the phone slept, and they are still there
+when AuthDeck was closed in between. What can't be sent or saved stays in the list with the reason,
+and **Try all again** tries all of it once more.
 
 ### Where files land
 
@@ -73,17 +83,20 @@ starts over.
   finished piece when the phone is back on the network. On Android it does this by itself, in the
   background. On iPhone it resumes when the network returns while AuthDeck runs.
 - **You switch away from AuthDeck.** On Android, the transfer keeps running with a notification
-  that shows progress and has Pause and Stop. On iPhone with iOS 26 or later it keeps going for as
+  that shows progress and has Pause and Stop. Files that haven't started wait until AuthDeck is in
+  front again, because Android starts no new transfer behind another app. On iPhone with iOS 26 or later it keeps going for as
   long as iOS allows, with its progress in a Live Activity. On older iOS it gets a short time to
   finish, then pauses. Either way it carries on when you open AuthDeck again.
 - **The phone restarts, or the app is closed.** The transfer waits on the phone, and carries on
   once AuthDeck is open and connected to the computer. On iPhone, a file you picked in the Files
-  app stays readable after a restart.
+  app stays readable after a restart. On Android, a file you picked or shared that hadn't started
+  yet may have to be picked again; the list says so.
 - **The computer restarts, or the agent is restarted.** The agent keeps its half-received files
   and their progress. The phone asks it for a fresh permission and carries on.
 - **Something never comes back.** A transfer nobody touches for a week is ended on the computer,
   and its half-received file is deleted. A file sent from the computer to a phone that is off is
-  offered to it when it reconnects, for 10 minutes, and only while the agent keeps running.
+  offered to it when it reconnects, for 10 minutes, or for a day once the phone has taken others,
+  and only while the agent keeps running.
 
 ### Windows firewall
 
@@ -153,8 +166,13 @@ tokens and the pin.
   may still read it; it is released when the transfer is done, cancelled or forgotten. On iOS, the
   record keeps a security-scoped bookmark made when the file was picked, and each resume reopens
   the file through it. Files shared into AuthDeck on iOS are AuthDeck's own copies and are deleted
-  when their upload ends. A file that changed since it was offered (size or modification time) is
-  refused, on both sides.
+  when their upload ends.
+- **A file that changes on the phone while it is sent.** Half of the old file and half of the new
+  one is neither, so it never arrives. When the modification time is another one than at the first
+  chunk, before a resume goes on or before the finish, the phone hashes again what it has sent. The
+  same bytes go on: some apps hand out a new copy each time. Others end the transfer
+  (`source_changed`), and **Try again** sends the file as it is then. A file whose size is another
+  one by the time its turn comes is offered with the size it has.
 - **A download's source.** When the computer offers a file, the agent resolves links (`realpath`)
   and keeps the real path, its device and inode, size and modification time. A source inside the
   agent home is refused. `file.pull` opens the file and checks all four; the handle stays open
@@ -162,6 +180,8 @@ tokens and the pin.
   agent restart the source is reopened with `O_NOFOLLOW` and checked the same way; a mismatch is
   `409 source_changed`. Each chunk also re-checks the size and modification time through the
   handle, which catches an edit in place.
+- **A download is saved first.** Once every hash agrees, the phone puts the file in its place, and
+  only then tells the agent. The file counts as received also when that last word gets lost.
 - **Finish.** Before placing an upload, the agent calls `fsync` and checks the size. Where the
   partial folder could not be shown private (FAT, exFAT, Windows), it then re-hashes every chunk
   through the open handle (see [The partial folder](#the-partial-folder)). It never
@@ -172,8 +192,7 @@ tokens and the pin.
 - **Free space** is checked when the offer arrives, before any byte is written: free space, less
   the bytes every open upload has still to write, must hold the file plus a 256 MiB reserve.
   Otherwise the offer is refused (`insufficient_space`, below). `ENOSPC` during a write still maps
-  to 507 `disk_full`. The phone checks its own room before a download (256 MiB reserve on Android,
-  64 MiB on iOS).
+  to 507 `disk_full`. The phone checks its own room before a download, with a reserve of 256 MiB.
 
 ## Protocol
 
@@ -201,12 +220,26 @@ answers `file.*` as an unknown method.
   dials the same address it uses for the Noise link.
 - An offer to a phone that is offline is held for **10 minutes, in memory only**: it is sent when
   the phone is connected, and again each time it signs in, until it is pulled, declined, or the
-  10 minutes pass. An agent restart drops it.
+  10 minutes pass. An agent restart drops it. Once the phone has taken a file after this one was
+  put up, the offer is in the phone's line, and waits **24 hours** after the last file it took.
 - An upload that `file.offer` created but no request on the transfer port ever started ends after
-  10 minutes.
-- **Limits per device:** at most **16 open transfers** (more `file.offer` or `file.pull` calls get
-  `rate_limited`, "finish or cancel some first"), at most **64 offers** waiting from the computer,
-  and `file.*` requests at a burst of 64, then one per 250 ms (`rate_limited`).
+  10 minutes, because it holds room for its bytes. A pulled download waits 24 hours: the phone said
+  yes to it and starts it when it can.
+- A `file.pull` that is repeated for an offer the phone pulled already, and hasn't begun, gets the
+  same transfer with a new token: its first reply got lost.
+- **Limits per device.** Past the first three, a request gets `rate_limited` with `retryAfterMs`,
+  how long to wait before asking again:
+  - **16 open transfers.**
+  - **64 requests whose files have not arrived**, then 4 more a second. A request gets its place
+    back when its file has arrived, so a phone that sends what it announced never runs out, while
+    one that only announces is held back. `file.cancel` doesn't count here.
+  - **1,000 requests in all**, then 250 a second, a ceiling for every `file.*` request. The most
+    that files moved in a measurement was 138 small ones a second, with both programs on one
+    computer and no Wi-Fi in between.
+  - **1,000 offers** from the computer wait for one device. The window and `authdeck send` refuse
+    more before any is sent.
+
+  A device that isn't paired never gets this far: the Noise link answers only paired ones.
 
 ### On the transfer port (47475, HTTPS)
 
@@ -224,7 +257,10 @@ characters.
 `{ transferId, deviceId, idle deadline, hard deadline, revoked }`. Lookup is by hash, so no
 comparison leaks timing about the token.
 
-**Connections.** The port allows **256 connections** in all and **16 per device**. The phone runs
+**Connections.** Both ends send small packets at once (`TCP_NODELAY`; Node's HTTPS server does it by
+itself, the Android module in `Pinning.kt`). Without it, a phone holds its first request back until
+the computer has confirmed the end of the handshake, which a computer with nothing to say puts off
+for 40 ms, for every new connection. The port allows **256 connections** in all and **16 per device**. The phone runs
 at most **3 transfers at once** (uploads and downloads together, the rest wait in its queue) with
 **4 connections** each, so 12 at most, with room left for a transfer's connections that are still
 closing while the next one opens. A connection belongs to a device once a request on it shows that
@@ -298,6 +334,29 @@ A failed finish lets chunks in again. A download's finish is refused with `409 c
    That is the only re-read, and it happens only on resume.
 5. Download: before finish, it compares every chunk's hash with the status reply and fetches again
    any that differ.
+
+**Waiting and trying again.** The phone runs 3 transfers at a time and keeps the others in a queue
+(`app/src/transfer/controller.ts`). A file leaves the queue only when its transfer has really
+started, or when the person cancels it.
+
+- What only needs time holds the queue: `rate_limited` (as long as `retryAfterMs` says; an agent
+  before 0.6.1 doesn't say, and is asked again after 1, 2, 5, 10 and 30 seconds), a request nobody
+  answered, a computer that is out of reach, and Android, which starts no new transfer while the
+  app is off screen. The list says what the files wait for, not that something failed.
+- What can't be sent or saved (no room on either side, the file is gone) moves to "Not sent or
+  saved" with its reason. **Try all again** puts all of it back in the queue.
+- The queue and that list are on the phone's disk for a day (about 4,000 files; more wait in memory
+  only), so they outlast a restart of the app. Files from the computer are found again by their
+  `offerId` when the agent sends its offers anew.
+- An agent before 0.6.1 never gives a request its place back, so 1,000 files to one take about four
+  minutes (4 a second), but all of them arrive. An app before 0.6.1 with a newer agent isn't held
+  back while its files arrive; what it is refused, it still drops.
+
+**A lost last word.** When the connection breaks between the agent's last step and its reply, the
+file is there but the phone doesn't know. For a day the agent keeps the last 1,000 finished
+transfers in memory (`transfer/finished.ts`): a repeated `POST …/finish` with the token the transfer
+ended with, or a new one, gets the same reply, and `GET` status still answers. So an upload isn't
+sent twice, and a download isn't thrown away.
 
 ### The agent without the transfer port
 
@@ -593,7 +652,7 @@ require a LAN-only network; and how much memory a share extension may use.
 |---|---|---|---|
 | **LAN attacker** (sees and changes traffic, can connect to 47475) | Read or change file bytes in flight; impersonate the agent; use a transfer | TLS 1.3, and the phone checks the agent's key against the pin it got over Noise, not a CA. A wrong pin is refused before any request is sent. Every request needs a token that only a paired device can get, over Noise. A changed chunk would fail TLS first, and the hash check second. Connection limits (256 in all, 16 per device, 8 unproven per address; a full port evicts from the address holding the most unproven connections), a 10-second handshake and 5-second header deadline, and a closed connection after every 401, 403 or 503 | They can see that 47475 is open and read the certificate, which shows only what `GET /authdeck/hello` already shows: an AuthDeck agent is here. A flood of handshakes still costs the agent CPU. A neighbour with about 256 addresses can still crowd a phone off a full port (see Connections). |
 | **Stolen token** (a bug that leaks it, or someone with access to the phone's memory) | Act on **one** transfer, until it finishes, 15 idle minutes pass, or 24 hours are up. Upload: write chunks into that `.part`. Download: read that one file. | A token covers one transfer and one device; the agent stores only its hash; it is never logged or written to disk on either side; it travels only inside Noise and inside TLS to the pinned key; it ends at finish, cancel and unpair. An upload is checked against the *phone's* manifest at finish, so a chunk the thief changed shows up as `chunk_mismatch` and is resent. | Binding the token to the TLS session (RFC 9266 exporter) would make a stolen token useless, but URLSession has no way to read the exporter. Not planned. |
-| **Malicious paired device** | It can already run commands as you, so file transfer gives it nothing new in power. In bytes: send files into the receive folder; download files the computer offered. | Names are sanitized, files land only in the receive folder and never overwrite, and downloads need an `offerId` the *computer* created: there is no way to ask for an arbitrary path. At most 16 open transfers per device, and offers must fit in free space less what open uploads still owe. Unpairing revokes its tokens, closes its transfer connections, cancels its transfers and deletes their `.part` files; an offer or pull still waiting on the disk when the unpair lands checks again afterwards, deletes its `.part` and is refused with the not-paired error, so nothing is left behind. Received files carry the downloaded-file mark. | It can fill the disk up to the 256 MiB reserve, one transfer after another. The agent's log names every file it saves and the device it came from. |
+| **Malicious paired device** | It can already run commands as you, so file transfer gives it nothing new in power. In bytes: send files into the receive folder; download files the computer offered. | Names are sanitized, files land only in the receive folder and never overwrite, and downloads need an `offerId` the *computer* created: there is no way to ask for an arbitrary path. At most 16 open transfers per device, 64 requests whose files have not arrived, and offers must fit in free space less what open uploads still owe. Unpairing revokes its tokens, closes its transfer connections, cancels its transfers and deletes their `.part` files; an offer or pull still waiting on the disk when the unpair lands checks again afterwards, deletes its `.part` and is refused with the not-paired error, so nothing is left behind. Received files carry the downloaded-file mark. | It can fill the disk up to the 256 MiB reserve, one transfer after another. The agent's log names every file it saves and the device it came from. |
 | **Path traversal in names** | `../../.ssh/authorized_keys`, `C:\Windows\…`, `CON`, `CON .txt`, control characters (C0 and C1), line separators, bidi tricks, a 4 KB name | `sanitizeName` keeps one plain name (see [Names](#names)). `.part` files are named by a random id. The final name is claimed with an exclusive create, which never follows a planted link. | Tested in `agent/test/transfer/`. |
 | **Local process or account that can write in the receive folder** (a shared or external volume, or a pre-made `.authdeck-partial`) | Swap a `.part` for a symlink so the phone's bytes go into a file it chose, a chmod turns a 0600 file into 0644, or the "received file" is the link | The `.part` is created exclusive with `O_NOFOLLOW` and written only through the handle opened then; size and chmod use the handle; after a restart it is reopened with `O_NOFOLLOW` and must be the same device and inode; after the rename the placed entry must be that inode, or it is unlinked and the transfer ends. `.authdeck-partial` that is a link is refused; one owned by another account or writable by others is refused where the volume keeps permissions (see [The partial folder](#the-partial-folder)). | On a volume without permissions (FAT, exFAT) anyone with access can delete or replace a `.part`: the transfer then fails with `part_replaced` instead of writing elsewhere. A write into the `.part` itself is caught by finish's re-hash (FAT, exFAT, Windows) and the changed chunks are resent; after placing, the file sits in a folder they can write anyway. Clean-up skips a linked or foreign `.authdeck-partial`. Tested in `agent/test/ftattacks/partSymlink.test.ts` and `agent/test/ftattacks2/`. |
 | **Hostile computer (a paired agent turned bad, or one the phone wrongly trusts)** | Offer many or huge downloads to fill the phone; answer with redirects or endless error bodies | The phone limits downloads running at once and counts space promised to open downloads before taking another. Both phone engines refuse HTTP redirects and read at most 64 KB of an error body. Forgetting a computer on the phone cancels its transfers. The Android share target refuses `file://` URIs and AuthDeck's own content URIs, so a share can't send the app's private files. | — |
@@ -631,11 +690,13 @@ require a LAN-only network; and how much memory a share extension may use.
 |---|---|---|
 | Agent: link methods, offers, limits, timers | `agent/src/transfer/service.ts`, the `file.*` dispatch in `agent/src/server.ts`, `startFileTransfers` in `agent/src/agent.ts` | `agent/test/transfer/agent.test.ts` |
 | Agent: transfer port | `transfer/httpsServer.ts`, `routes.ts`, `connections.ts`, `tokens.ts`, `cert.ts`, `der.ts` | `agent/test/transfer/reliability.test.ts` (real agent, both spike clients) |
+| Agent: how much a device may ask, and transfers that are through | `transfer/allowance.ts`, `env/throttle.ts`, `transfer/finished.ts` | `agent/test/transfer/manyFiles.test.ts` |
 | Agent: files on disk | `transfer/records.ts`, `names.ts`, `space.ts`, `cleanup.ts`, `quarantine.ts`; `receiveDir` and `transferPort` in `config.ts` | the same |
 | Phone: native contract | `app/modules/authdeck-transfer/index.ts` | — |
 | Android module | `app/modules/authdeck-transfer/android/` | JVM unit tests; `src/androidTest/host/run-instrumented.sh` on an emulator |
 | iOS module | `app/modules/authdeck-transfer/ios/` (`Engine/` is plain Swift, also built by `Package.swift`) | `ios/Tests/run-tests.sh` on a simulator |
-| Phone screens | `app/src/transfer/`, `app/src/screens/transfer/` | `app/test/transfer/` |
+| Phone: queue, waiting and trying again | `app/src/transfer/controller.ts`, `holds.ts` (how long a computer is left alone), `waiting.ts` (the queue on disk) | `app/test/transfer/nothingLost.test.ts`, `waiting.test.ts` |
+| Phone screens | `app/src/transfer/` (`picking.ts`: choosing files), `app/src/screens/transfer/` | `app/test/transfer/` |
 | Desktop and CLI | `desktop/src/main/fileSending.ts`, `transferIpc.ts`, `trayTransfers.ts`; `agent/src/envcli/commands/send.ts`, `agent/src/transfer/sendCommand.ts` | desktop and agent tests |
 
 ## Wiring

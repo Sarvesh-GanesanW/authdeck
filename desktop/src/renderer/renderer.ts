@@ -229,7 +229,7 @@ function transferDetail(row: TransferRowView): { text: string; title: string } {
     case 'waiting':
       return {
         text: `Waiting for ${row.deviceName}`,
-        title: row.deviceConnected ? `${row.deviceName} has been asked to take it.` : `${row.deviceName} is offline. It gets the file when it connects, within 10 minutes.`,
+        title: row.deviceConnected ? `${row.deviceName} has been asked to take it.` : `${row.deviceName} is offline. The file waits for it for at least 10 minutes.`,
       };
     case 'moving': {
       const parts = [`${percentDone(row.bytesDone, row.size)}%`];

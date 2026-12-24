@@ -387,7 +387,8 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   capped at 8 per address. A full port closes the oldest unproven connection of the address that
   holds the most, so a neighbour only closes its own; one with about 256 addresses can still crowd
   a phone out. The TLS handshake must finish within 10 seconds and request headers within 5. A
-  device may have 16 transfers open, and 64 files offered to it and waiting.
+  device may have 16 transfers open, 64 requests whose files have not arrived, and 1,000 files
+  offered to it and waiting. Past a limit it hears how long to wait (`retryAfterMs`).
 - **Half-received files can't be redirected.** `.authdeck-partial` is made 0700; one that is a
   link is refused, and on volumes that keep permissions so is one owned by another account or
   writable by others. Each `.part` is created with `O_NOFOLLOW` and written only through the
@@ -439,7 +440,8 @@ in `agent.json`), with its own rules. The protocol and the full threat model are
   computer offered and refuses a `file.pull` reply that differs, and strips format characters from
   names. The desktop app escapes notification text on Linux.
 - **Clean-up.** An upload never started ends after 10 minutes, and an offer the device doesn't take
-  is withdrawn after 10 minutes (offers live in memory only). A transfer idle for a week ends, and
+  is withdrawn after 10 minutes, or 24 hours after the last file it took when it is working through
+  several (offers live in memory only). A transfer idle for a week ends, and
   half-received files idle for a week are deleted, at start-up and daily. Clean-up only looks in a
   `.authdeck-partial` that is a real folder (not a link) owned by the agent's own account, and only
   deletes files named `<transfer id>.part`.
