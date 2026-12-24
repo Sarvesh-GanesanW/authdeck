@@ -71,6 +71,10 @@ class File {
   get exists() {
     return fs.existsSync(this.path) && fs.statSync(this.path).isFile();
   }
+  /** 0 for one that isn't there, as the module answers. */
+  get size() {
+    return this.exists ? fs.statSync(this.path).size : 0;
+  }
   async text() {
     return fs.readFileSync(this.path, 'utf8');
   }

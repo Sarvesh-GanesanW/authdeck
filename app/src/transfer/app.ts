@@ -1,6 +1,6 @@
 /**
  * The transfer controller as the app runs it: the native module, the active computer's session
- * (net/connection.ts), saved state in AsyncStorage, and toasts. File transfer runs only in a phone
+ * (net/connection.ts), saved state and the files that wait in AsyncStorage, and toasts. File transfer runs only in a phone
  * build that has the native module, never in the computer deck or the browser, and is offered
  * only for a computer whose agent lists FILE_TRANSFER_FEATURE.
  */
@@ -18,11 +18,14 @@ import { useLive } from '../state/live';
 import { useStore } from '../state/store';
 import { type ChosenComputer, EMPTY_VIEW, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferView } from './controller';
 import { askForNotificationsOnce } from './notifications';
+import { roomForDownloads, sizeNow } from './phoneFiles';
 import { readSavedTransfers } from './saved';
 import { TRANSFER_SHOTS } from './shots';
 import { transferOfferedFor, transfersCanRun } from './support';
+import { readWaiting, waitingText } from './waiting';
 
 const SAVED_KEY = 'authdeck.transfers.v1';
+const WAITING_KEY = 'authdeck.transfers.waiting.v1';
 
 /** Samples stay out of release builds: they are required only where the condition can be true. */
 const samples = typeof __DEV__ !== 'undefined' && __DEV__ && TRANSFER_SHOTS ? (require('./samples') as typeof import('./samples')).sampleTransfers() : null;
@@ -70,6 +73,14 @@ export const transfers: TransferController | null =
           load: async () => readSavedTransfers(await AsyncStorage.getItem(SAVED_KEY)),
           save: (saved: SavedTransfers) => AsyncStorage.setItem(SAVED_KEY, JSON.stringify(saved)),
         },
+        waiting: {
+          load: async () => readWaiting(await AsyncStorage.getItem(WAITING_KEY)),
+          save: (waiting) => AsyncStorage.setItem(WAITING_KEY, waitingText(waiting)),
+        },
+        // The look build's files are made up, so the phone knows nothing of them.
+        roomHere: samples ? undefined : roomForDownloads,
+        sizeOf: samples ? undefined : sizeNow,
+        onScreen: () => AppState.currentState === 'active',
         beforeTransfer: askForNotificationsOnce,
         say: (notice) => useLive.getState().showToast(notice),
       })
@@ -97,9 +108,9 @@ export function startTransfers(): () => void {
     controller.computerChanged().catch(report);
   };
   const offLive = useLive.subscribe(followComputer);
-  // Android hands a share to the running app through onShared; one that started the app is read here.
+  // Files that waited while the app was away go on, and a share that brought it here is taken up.
   const appState = AppState.addEventListener('change', (state) => {
-    if (state === 'active' && started && !stopped) controller.takeShared().catch(report);
+    if (state === 'active' && started && !stopped) controller.cameToFront().catch(report);
   });
   controller
     .start()
