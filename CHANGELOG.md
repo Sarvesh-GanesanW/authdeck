@@ -36,9 +36,9 @@ repo. The values stay locked, and your phone still says yes to every use.
 - What a command prints keeps its letters in every language.
 - The pictures of your programs show up on computers where they were missing.
 
-**Nothing fetched from outside.** On Windows and Linux, AuthDeck Agent used to fetch a spelling
-dictionary from a server of Google when it first started, because the browser engine inside it does so
-by itself. It no longer does, and its windows can reach nothing but your own computer.
+**Nothing fetched from outside.** The browser engine inside AuthDeck Agent fetches a spelling
+dictionary from a server of Google when it first starts, on Linux and, by its own description, on
+Windows too. That is switched off now, and the windows of AuthDeck Agent can look up no other computer.
 
 **Good to know**
 
