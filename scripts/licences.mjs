@@ -234,6 +234,7 @@ const PODS = {
   glog: ['glog (Android, iOS)', 'BSD-3-Clause', 'glog.txt'],
   'hermes-engine': ['Hermes engine (Android, iOS)', 'MIT', 'hermes.txt'],
   'RCT-Folly': ['folly (Android, iOS)', 'Apache-2.0', 'apache-2.0.txt'],
+  SocketRocket: ['SocketRocket (iOS)', 'BSD-3-Clause', 'socketrocket.txt'],
   ZXingObjC: ['ZXingObjC (iOS)', 'Apache-2.0', 'zxingobjc.txt'],
 };
 
