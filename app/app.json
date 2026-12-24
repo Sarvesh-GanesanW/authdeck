@@ -142,7 +142,8 @@
       "./plugins/withReleaseSigning",
       "./plugins/withHighRefreshRate",
       "./plugins/withAsyncStorageSize",
-      "./plugins/withoutPlayServices"
+      "./plugins/withoutPlayServices",
+      "./plugins/withoutPrivatePaths"
     ]
   }
 }
