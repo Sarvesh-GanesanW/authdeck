@@ -516,7 +516,7 @@ describe('validation gaps in messages.ts and controller.ts', () => {
     assert.ok(h.controller.view().incoming.some((o) => o.offerId === id(MAX_INCOMING_OFFERS + 1)));
   });
 
-  it('forgets offerId when pull fails with transient offline or timeout so a resend on reconnect works', async () => {
+  it('keeps a saved offer waiting when its pull breaks off (offline or timeout), so a resend on reconnect does not ask again', async () => {
     for (const code of ['offline', 'timeout'] as const) {
       const h = harness();
       h.link.on('file.pull', () => {
@@ -527,9 +527,10 @@ describe('validation gaps in messages.ts and controller.ts', () => {
       await h.controller.save(id(1));
       assert.equal(h.controller.view().incoming.length, 0);
 
-      // On reconnect the computer re-sends the same offerId; it must appear again.
+      // On reconnect the computer re-sends the same offerId; the person said yes to it already.
       await h.controller.offered({ offerId: id(1), name: 'a.pdf', size: 100 });
-      assert.equal(h.controller.view().incoming.length, 1);
+      assert.equal(h.controller.view().incoming.length, 0);
+      assert.deepEqual(h.controller.view().queued.map((o) => o.offerId), [id(1)]);
     }
   });
 });

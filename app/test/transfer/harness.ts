@@ -1,12 +1,19 @@
 /** A TransferController over the fake native module, a scripted link and in-memory saved state. */
+import { afterEach } from 'node:test';
+
 import type { FileMethod, FileMethods } from '../../src/protocol';
 import { type ChosenComputer, EMPTY_SAVED, type FileLink, type SavedTransfers, type TransferComputer, TransferController, type TransferNotice } from '../../src/transfer/controller';
+import type { SavedWaiting } from '../../src/transfer/waiting';
 import { FakeTransferModule } from './fakeNative';
 
 export const MAC: TransferComputer = { agentId: 'agent-mac', name: 'MacBook', host: '192.168.1.20' };
 export const PIN = 'ab'.repeat(32);
 export const id = (n: number): string => n.toString(16).padStart(32, '0');
 export const token = (n: number): string => `ft1_${String(n).padStart(43, 'x')}`;
+
+/** Files that wait are asked about again by timers, which would keep the test process alive: every controller stops with its test. */
+const controllers: TransferController[] = [];
+afterEach(() => controllers.splice(0).forEach((controller) => controller.stop()));
 
 type Handler<M extends FileMethod> = (params: FileMethods[M]['params']) => Promise<FileMethods[M]['result']> | FileMethods[M]['result'];
 
@@ -47,6 +54,8 @@ export interface Harness {
   link: ScriptedLink;
   notices: TransferNotice[];
   saved: () => SavedTransfers;
+  /** What waits or could not be moved, as last written; null before the first write. */
+  waiting: () => SavedWaiting | null;
   setComputer: (computer: TransferComputer | null) => void;
   /** The computer files queue for while offline; follows the connected one unless set. */
   setChosen: (computer: ChosenComputer | null) => void;
@@ -54,12 +63,25 @@ export interface Harness {
 }
 
 export function harness(
-  options: { saved?: Partial<SavedTransfers>; computer?: TransferComputer | null; native?: FakeTransferModule; link?: ScriptedLink; now?: () => number } = {},
+  options: {
+    saved?: Partial<SavedTransfers>;
+    waiting?: SavedWaiting | null;
+    computer?: TransferComputer | null;
+    native?: FakeTransferModule;
+    link?: ScriptedLink;
+    now?: () => number;
+    /** Bytes downloads may still take on this phone; unknown unless given. */
+    roomHere?: () => number;
+    sizeOf?: (uri: string) => number | null;
+    onScreen?: () => boolean;
+    beforeTransfer?: () => Promise<void>;
+  } = {},
 ): Harness {
   const native = options.native ?? new FakeTransferModule();
   const link = options.link ?? new ScriptedLink();
   const notices: TransferNotice[] = [];
   let saved: SavedTransfers = { ...EMPTY_SAVED, ...options.saved };
+  let waiting: SavedWaiting | null = options.waiting ?? null;
   let computer = options.computer === undefined ? MAC : options.computer;
   let chosen: ChosenComputer | null | undefined;
   let asked = 0;
@@ -75,18 +97,30 @@ export function harness(
         saved = next;
       },
     },
+    waiting: {
+      load: async () => waiting,
+      save: async (next) => {
+        waiting = structuredClone(next);
+      },
+    },
+    roomHere: options.roomHere,
+    sizeOf: options.sizeOf,
+    onScreen: options.onScreen,
     beforeTransfer: async () => {
       asked++;
+      await options.beforeTransfer?.();
     },
     say: (notice) => notices.push(notice),
     now: options.now,
   });
+  controllers.push(controller);
   return {
     controller,
     native,
     link,
     notices,
     saved: () => saved,
+    waiting: () => waiting,
     setComputer: (next) => {
       computer = next;
     },

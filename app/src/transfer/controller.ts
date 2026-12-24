@@ -3,6 +3,10 @@
  * (`file.offer`, `file.pull`, `file.token`, `file.cancel`), hands what it answers to the native
  * transfer module, and keeps the list the screens draw. No file byte passes through here.
  *
+ * No file is lost on the way: what the computer, the connection or the phone's system holds back
+ * stays in the queue and is asked for again (holds.ts), what can't be moved stays in `unsent` with
+ * its reason until the person tries it again, and both are kept on the device (waiting.ts).
+ *
  * Everything outside (the native module, the link, saved state, the person's notices) comes in
  * through TransferDeps, so tests drive it with a fake module and a real agent.
  */
@@ -23,7 +27,25 @@ import type {
   TransferState,
 } from '../../modules/authdeck-transfer';
 import type { FileMethod, FileMethods, FileTicket } from '../protocol';
-import { cleanFileName, type FailureWords, failureWords, type PauseReason, goneWords, noRoomForSeveral, noRoomOnComputer, noRoomOnPhone, swappedPullWords } from './words';
+import { Holds } from './holds';
+import { type SavedWaiting, WAITING_KEPT_MS } from './waiting';
+import {
+  cleanFileName,
+  type FailureWords,
+  failureWords,
+  freshStartWords,
+  goneWords,
+  noRoomForSeveral,
+  noRoomHereReason,
+  noRoomOnComputer,
+  noRoomOnPhone,
+  noRoomOnPhoneForSeveral,
+  noRoomThereReason,
+  notMovedWords,
+  type PauseReason,
+  swappedPullWords,
+  waitedLongReason,
+} from './words';
 
 /** Parallel connections per transfer: the spike's choice for Wi-Fi (docs/file-transfer.md, decision 5). */
 export const TRANSFER_CONNECTIONS = 4;
@@ -51,8 +73,17 @@ export const AUTO_SAVE_MAX_FILE_BYTES = 4 * GIB;
 /** With auto-save on, a computer may send this much without asking within AUTO_SAVE_WINDOW_MS. */
 export const AUTO_SAVE_MAX_WINDOW_BYTES = 8 * GIB;
 export const AUTO_SAVE_WINDOW_MS = 10 * 60 * 1000;
-/** Maximum pending incoming offers kept in the Incoming sheet at once. */
-export const MAX_INCOMING_OFFERS = 64;
+/** Offers of one computer that wait for the person at once: as many as an agent lets wait for one device. */
+export const MAX_INCOMING_OFFERS = 1000;
+/** Finished transfers kept in the list. Older ones are forgotten in steps, so that neither the list nor what is saved of it grows without end. */
+export const KEPT_FINISHED = 500;
+const FORGET_STEP = 50;
+/** What waits is written at most this often: a thousand files that start one after the other are not a thousand writes. */
+export const SAVE_WAITING_EVERY_MS = 1_000;
+/** Android starts nothing new while the app is off screen: files wait this long, or until the app is in front again. */
+const OFF_SCREEN_WAIT_MS = 30_000;
+/** So often Android may refuse to start a file while the app is on screen before the person hears of it. */
+const MAX_REFUSALS_ON_SCREEN = 3;
 /** Maximum time to wait for native to unwind a cancelled transfer before retrying `forget()`. */
 export const FORGET_SETTLE_TIMEOUT_MS = 5_000;
 
@@ -72,11 +103,16 @@ export interface TransferComputer {
 /** A computer files can be queued for while its link is down: who, not where. */
 export type ChosenComputer = Pick<TransferComputer, 'agentId' | 'name'>;
 
-/** A link failure the controller tells apart: the computer said it has no such transfer or offer. */
+/** A link failure the controller tells apart: the computer has no such transfer or offer, it is asked too much, or nobody answered. */
 export interface LinkFailure {
   code: string;
   message: string;
+  /** With `rate_limited`: how long the computer wants to be left alone. */
+  retryAfterMs?: number;
 }
+
+/** What the person cancelled, for the computer to drop: a transfer, or an offer not taken yet. */
+type Cancelled = { agentId: string; transferId: string } | { agentId: string; offerId: string };
 
 /** What is kept on the device between launches. */
 export interface SavedTransfers {
@@ -87,7 +123,7 @@ export interface SavedTransfers {
   /** Computers whose files are saved without asking. */
   autoSave: string[];
   /** Cancels the computer hasn't heard about yet; sent when it is connected again. */
-  cancels: { agentId: string; transferId: string }[];
+  cancels: Cancelled[];
 }
 
 export const EMPTY_SAVED: SavedTransfers = { owners: {}, pausedByPerson: [], autoSave: [], cancels: [] };
@@ -117,6 +153,14 @@ export interface TransferDeps {
   /** A saved computer's name, for transfers whose computer isn't the active one. */
   computerName(agentId: string): string;
   storage: TransferStorage;
+  /** Where the files that wait are kept between launches. */
+  waiting?: { load(): Promise<SavedWaiting | null>; save(waiting: SavedWaiting): Promise<void> };
+  /** Bytes that downloads may still take on this phone, or null when it doesn't say. */
+  roomHere?(): number | null;
+  /** The size a picked file has now, or null when it can't be read. */
+  sizeOf?(uri: string): number | null;
+  /** The app is on screen. */
+  onScreen?(): boolean;
   /** Runs before every transfer starts; asks for notifications the first time on Android 13+. */
   beforeTransfer(): Promise<void>;
   say(notice: TransferNotice): void;
@@ -136,6 +180,8 @@ export interface TransferRow {
   bytesPerSecond: number;
   state: TransferState;
   failure?: FailureWords;
+  /** What stopped a failed one. */
+  failedBy?: TransferErrorCode;
   savedUri?: string;
   savedName?: string;
   /** Resume or Try again is waiting for a free transfer slot. */
@@ -168,21 +214,40 @@ export interface QueuedSend {
   file: OutgoingFile;
 }
 
+/** A file that could not be sent or saved. It stays in the list with the reason until it is tried again or removed. */
+export interface UnsentFile {
+  /** What it was in the queue: the send's id or the offer's. */
+  key: string;
+  agentId: string;
+  computerName: string;
+  direction: TransferDirection;
+  name: string;
+  size: number;
+  /** Why, in the person's words. */
+  reason: string;
+  /** False when trying again can't help, as when the computer no longer has the file. */
+  canRetry: boolean;
+  /** Uploads: what is sent. */
+  uri?: string;
+}
+
 export interface TransferView {
   /** Newest first. */
   rows: TransferRow[];
   incoming: IncomingOffer[];
-  /** Offers the person saved (or auto-save took) that wait for a free slot, oldest first. */
+  /** Offers the person saved (or auto-save took) that wait to start, oldest first. */
   queued: IncomingOffer[];
-  /** Files the person sent that wait for a free slot, oldest first. */
+  /** Files the person sent that wait to start, oldest first. */
   queuedSends: QueuedSend[];
+  /** Files that could not be moved, oldest first. */
+  unsent: UnsentFile[];
   /** Files another app shared to AuthDeck, waiting for Send or Cancel. */
   shared: SharedItem[];
   /** Computers whose files are saved without asking. */
   autoSave: string[];
 }
 
-export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], queuedSends: [], shared: [], autoSave: [] };
+export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], queuedSends: [], unsent: [], shared: [], autoSave: [] };
 
 const FINISHED: ReadonlySet<TransferState> = new Set(['done', 'failed', 'cancelled']);
 
@@ -198,11 +263,13 @@ function patched(row: TransferRow, patch: Partial<TransferRow>): TransferRow {
 /** The computer answered that a transfer or offer no longer exists there. */
 const isGone = (err: unknown): boolean => (err as LinkFailure | null)?.code === 'not_found';
 
-/** The link dropped or timed out before the computer answered, so the offer may arrive again on reconnect. */
-const isTransientLinkError = (err: unknown): boolean => {
-  const code = (err as LinkFailure | null)?.code;
-  return code === 'offline' || code === 'timeout';
-};
+/** The computer is asked too much, or the link broke off before it answered: nothing is wrong with the file, so it waits. */
+const isReasonToWait = (err: unknown): boolean => ['rate_limited', 'offline', 'timeout'].includes((err as LinkFailure | null)?.code ?? '');
+
+const toldWait = (err: unknown): number | undefined => (err as LinkFailure | null)?.retryAfterMs;
+
+/** Codes of transfers the network ended: they go on by themselves when the computer is back. */
+const brokeOff = (row: TransferRow): boolean => row.state === 'failed' && (row.failedBy === 'unreachable' || row.failedBy === 'too_many_retries');
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -240,21 +307,52 @@ interface QueuedResume {
   retry: boolean;
 }
 
-/** The next new transfer to open: a saved offer to pull or a send to offer. */
+/** A file that waits to start: a saved offer to pull or a send to offer. */
 type QueuedStart = { kind: 'pull'; offer: IncomingOffer } | { kind: 'send'; send: QueuedSend };
 
-interface NoRoom {
-  name: string;
-  needed: number;
-  free: number;
+const keyOf = (start: QueuedStart): string => (start.kind === 'pull' ? start.offer.offerId : start.send.sendId);
+
+/** Why a waiting file can't be moved now. */
+interface NotMoved {
+  reason: string;
+  canRetry: boolean;
+  /** Too little room, on the computer for an upload and on this phone for a download. */
+  noRoom?: { needed: number; free: number };
+  /** The notice, where the reason alone doesn't make a good one. */
+  notice?: { title: string; detail: string };
 }
 
-/** One Send's files: their refusals are told in one notice once the last of them was offered. */
-interface SendBatch {
+/** Files sent or saved together: what became of those that didn't start is told in one notice, once the last of them was tried. */
+interface Batch {
+  direction: TransferDirection;
   computer: ChosenComputer;
-  sendIds: Set<string>;
-  noRoom: NoRoom[];
+  keys: Set<string>;
+  notMoved: (NotMoved & { name: string; size: number })[];
 }
+
+/** What came of resuming a transfer: it runs, its computer no longer has it, it waits its turn, or nothing could be done now. */
+type Resumed = 'ok' | 'gone' | 'queued' | 'later';
+
+const directionOf = (start: QueuedStart): TransferDirection => (start.kind === 'pull' ? 'download' : 'upload');
+
+function unsentFrom(start: QueuedStart, { reason, canRetry }: NotMoved): UnsentFile {
+  const why = { key: keyOf(start), direction: directionOf(start), reason, canRetry };
+  if (start.kind === 'pull') {
+    const { agentId, computerName, name, size } = start.offer;
+    return { agentId, computerName, name, size, ...why };
+  }
+  const { agentId, computerName, file } = start.send;
+  return { agentId, computerName, ...file, ...why };
+}
+
+/** The way back: an unsent file as it waited. */
+function startFrom({ key, agentId, computerName, name, size, uri }: UnsentFile): QueuedStart {
+  if (uri === undefined) return { kind: 'pull', offer: { offerId: key, agentId, computerName, name, size } };
+  return { kind: 'send', send: { sendId: key, agentId, computerName, file: { uri, name, size } } };
+}
+
+const isSameCancel = (a: Cancelled, b: Cancelled): boolean =>
+  a.agentId === b.agentId && ('transferId' in a ? 'transferId' in b && a.transferId === b.transferId : 'offerId' in b && a.offerId === b.offerId);
 
 /** The pull reply names the file and size the offer did (its name cleaned as the offer's was). */
 function pullMatchesOffer(ticket: FileMethods['file.pull']['result'], offer: IncomingOffer): boolean {
@@ -273,15 +371,27 @@ export class TransferController {
   private readonly offers = new Set<string>();
   private unsubscribers: (() => void)[] = [];
   private starting: Promise<void> | null = null;
-  /** `file.pull`s and `file.offer`s asked and not yet handed to native: each holds a slot. */
-  private opening = 0;
+  /** Waiting files the computer is being asked about, or that are being handed to native, by key: each holds a slot. */
+  private readonly opening = new Set<string>();
   /** Stopped transfers waiting for a slot to resume, oldest first; their rows show `queued`. */
   private resumeQueue: QueuedResume[] = [];
   /** When each queued offer or send joined the queue, so they start oldest first. */
   private readonly queuedAt = new Map<string, number>();
   private queueCount = 0;
   private sendCount = 0;
-  private readonly sendBatches: SendBatch[] = [];
+  private readonly batches: Batch[] = [];
+  /** Computers whose files wait before they are asked about again. */
+  private readonly holds = new Holds();
+  private holdTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Downloads the computer opened and Android would not start yet, by offer: they need a fresh token, not a second pull. */
+  private readonly opened = new Map<string, FileMethods['file.pull']['result']>();
+  /** Starts Android refused one after the other while the app was on screen. */
+  private refusalsOnScreen = 0;
+  /** What waited when the app ended has been read, so the list may be written. */
+  private waitingRead = false;
+  private waitingSavedAt = 0;
+  private waitingTimer: ReturnType<typeof setTimeout> | undefined;
+  private waitingChain: Promise<void> = Promise.resolve();
   /** Resumes tried for each system-paused transfer since it last moved data. */
   private readonly systemRetries = new Map<string, number>();
   private readonly systemRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -316,12 +426,10 @@ export class TransferController {
       owners: { ...fromDisk.owners, ...this.saved.owners },
       pausedByPerson: [...new Set([...fromDisk.pausedByPerson, ...this.saved.pausedByPerson])],
       autoSave: [...new Set([...fromDisk.autoSave, ...this.saved.autoSave])],
-      cancels: [
-        ...fromDisk.cancels,
-        ...this.saved.cancels.filter((c) => !fromDisk.cancels.some((d) => d.agentId === c.agentId && d.transferId === c.transferId)),
-      ],
+      cancels: [...fromDisk.cancels, ...this.saved.cancels.filter((c) => !fromDisk.cancels.some((d) => isSameCancel(c, d)))],
     };
     this.update({ autoSave: this.saved.autoSave });
+    const kept = await this.deps.waiting?.load().catch(() => null);
     const records = await this.deps.native.listTransfers();
     const existing = this.view().rows;
     const existingIds = new Set(existing.map((row) => row.transferId));
@@ -330,8 +438,42 @@ export class TransferController {
       .filter((record) => !existingIds.has(record.transferId))
       .map((record) => this.rowFrom(record));
     this.update({ rows: [...existing, ...loaded] });
+    if (kept) this.takeUp(this.withoutBegun(kept, records));
+    this.waitingRead = true;
+    this.waitingChanged();
     await this.takeShared();
     await this.computerChanged();
+    await this.forgetOldest();
+  }
+
+  /**
+   * What waits is written a moment after it changed, so a file that started right before the app was
+   * ended may still be in it. Native has that file already, changed after the list was written.
+   */
+  private withoutBegun(kept: SavedWaiting, records: readonly TransferRecord[]): SavedWaiting {
+    const begun = records.filter((record) => record.updatedAt >= kept.at).map((record) => ({ ...record, ...this.saved.owners[record.transferId] }));
+    return {
+      ...kept,
+      sends: kept.sends.filter(({ agentId, file }) => !begun.some((b) => b.agentId === agentId && b.sourceUri === file.uri)),
+      saves: kept.saves.filter((offer) => !begun.some((b) => b.direction === 'download' && b.agentId === offer.agentId && b.name === offer.name && b.size === offer.size)),
+    };
+  }
+
+  /** The files that waited, or could not be moved, when the app ended. Past WAITING_KEPT_MS they ask before they go. */
+  private takeUp(kept: SavedWaiting): void {
+    const named = <T extends { agentId: string }>(item: T) => ({ ...item, computerName: this.deps.computerName(item.agentId) });
+    const unsent = kept.unsent.map((file): UnsentFile => ({ ...named(file), key: file.direction === 'upload' ? this.newSendId() : file.key }));
+    const starts: QueuedStart[] = [
+      ...kept.saves.map((offer): QueuedStart => ({ kind: 'pull', offer: named(offer) })),
+      ...kept.sends.map(({ agentId, file }): QueuedStart => ({ kind: 'send', send: { ...named({ agentId }), sendId: this.newSendId(), file } })),
+    ];
+    // The computer sends its offers again on sign-in; these are answered already.
+    for (const offer of kept.saves) this.offers.add(offer.offerId);
+    for (const file of kept.unsent) if (file.direction === 'download') this.offers.add(file.key);
+    const waitedLong = this.now() - kept.at > WAITING_KEPT_MS;
+    const asking = waitedLong ? starts.map((start) => unsentFrom(start, { reason: waitedLongReason(directionOf(start)), canRetry: true })) : [];
+    this.update({ unsent: [...unsent, ...asking, ...this.view().unsent] });
+    if (!waitedLong) this.enqueue(starts);
   }
 
   stop(): void {
@@ -339,6 +481,9 @@ export class TransferController {
     this.unsubscribers = [];
     this.systemRetryTimers.forEach((timer) => clearTimeout(timer));
     this.systemRetryTimers.clear();
+    clearTimeout(this.holdTimer);
+    this.holdTimer = undefined;
+    if (this.waitingTimer !== undefined) this.saveWaiting();
     for (const waiters of this.terminalWaiters.values()) waiters.forEach((resolve) => resolve());
     this.terminalWaiters.clear();
     this.goneCancelled.clear();
@@ -348,17 +493,30 @@ export class TransferController {
 
   /**
    * The active computer connected, changed or went away. On a connected computer: send the
-   * cancels it missed, then resume its transfers that wait for it (not the ones the person paused).
+   * cancels it missed, then resume its transfers that wait for it (not the ones the person paused)
+   * and those the network ended, then start what waits.
    */
   async computerChanged(): Promise<void> {
     const computer = this.deps.computer();
     if (!computer) return;
+    this.release(computer.agentId);
     await this.sendMissedCancels(computer);
     const waiting = this.view().rows.filter(
-      (row) => row.agentId === computer.agentId && (row.state === 'waiting-token' || (row.state === 'paused' && !this.saved.pausedByPerson.includes(row.transferId))),
+      (row) => row.agentId === computer.agentId && (row.state === 'waiting-token' || brokeOff(row) || (row.state === 'paused' && !this.saved.pausedByPerson.includes(row.transferId))),
     );
     for (const row of waiting) await this.resumeWithinCap(row, 'resume');
     await this.startQueued();
+  }
+
+  /**
+   * The app is on screen again. What the phone's system held back goes on at once: a phone that
+   * slept stopped the timers here, and Android starts new transfers only for an app in front.
+   */
+  async cameToFront(): Promise<void> {
+    this.refusalsOnScreen = 0;
+    this.systemRetries.clear();
+    await this.takeShared();
+    await this.computerChanged();
   }
 
   // ---- phone to computer -------------------------------------------------------------------
@@ -366,106 +524,282 @@ export class TransferController {
   /** Queues each file for the active computer; each is offered and uploaded once a slot is free. */
   async send(files: readonly OutgoingFile[]): Promise<void> {
     if (files.length === 0) return;
-    // The picker just sent AuthDeck to the background, so the link is often still reconnecting:
-    // the files wait in the queue and start once the computer is back (computerChanged).
-    const computer = this.deps.computer() ?? this.deps.chosenComputer();
+    const computer = this.receiver();
     if (!computer) {
+      // Not dropped: they wait with the files other apps shared, for Send once there is a computer.
+      this.addShared(files.map((file) => ({ ...file, mimeType: null })));
       this.requireComputer();
       return;
     }
-    await this.deps.beforeTransfer();
-    const sends = files.map((file): QueuedSend => ({
-      sendId: `send-${++this.sendCount}`,
-      agentId: computer.agentId,
-      computerName: computer.name,
-      file: { ...file, name: cleanFileName(file.name) },
-    }));
-    this.sendBatches.push({ computer, sendIds: new Set(sends.map((queued) => queued.sendId)), noRoom: [] });
-    sends.forEach((queued) => this.markQueued(queued.sendId));
-    this.update({ queuedSends: [...this.view().queuedSends, ...sends] });
+    this.enqueue(
+      files.map((file) => ({
+        kind: 'send',
+        send: { sendId: this.newSendId(), agentId: computer.agentId, computerName: computer.name, file: { ...file, name: cleanFileName(file.name) } },
+      })),
+    );
+    await this.askFirst();
     await this.startQueued();
+  }
+
+  /**
+   * The computer files are sent to. The picker just sent AuthDeck to the background, so its link is
+   * often still down: the files wait in the queue and start once it is back (computerChanged).
+   */
+  private receiver(): ChosenComputer | null {
+    return this.deps.computer() ?? this.deps.chosenComputer();
+  }
+
+  private newSendId(): string {
+    return `send-${++this.sendCount}`;
+  }
+
+  /** Asks for notifications the first time. A transfer runs with and without them. */
+  private async askFirst(): Promise<void> {
+    await this.deps.beforeTransfer().catch(() => undefined);
   }
 
   /** Cancel on a send waiting in the queue: it leaves without the computer hearing of it. */
   cancelQueuedSend(sendId: string): void {
-    if (!this.view().queuedSends.some((queued) => queued.sendId === sendId)) return;
-    this.update({ queuedSends: this.view().queuedSends.filter((queued) => queued.sendId !== sendId) });
-    this.sendSettled(sendId);
+    if (this.takeOff(sendId)) this.settled(sendId);
   }
 
-  /** Offers one queued file and starts the upload the computer accepts. */
-  private async offerUpload(queued: QueuedSend, computer: TransferComputer): Promise<void> {
-    const { file } = queued;
+  /** Cancel for everything that waits to start, either way. */
+  async cancelWaiting(): Promise<void> {
+    for (const { sendId } of this.view().queuedSends) this.cancelQueuedSend(sendId);
+    await this.declineAll(this.view().queued.map((offer) => offer.offerId));
+  }
+
+  /** Offers one waiting file and starts the upload the computer accepts. */
+  private async offerUpload(next: QueuedStart & { kind: 'send' }, computer: TransferComputer): Promise<void> {
+    const { sendId, file } = next.send;
     const forgetsBefore = this.forgetsOf(computer.agentId);
+    let reply: FileMethods['file.offer']['result'];
     try {
-      const reply = await this.deps.link.request('file.offer', { name: file.name, size: file.size });
-      if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
-      if (isRefusal(reply)) {
-        this.batchOf(queued.sendId)?.noRoom.push({ name: file.name, needed: reply.needed, free: reply.free });
-        return;
-      }
-      const name = cleanFileName(reply.name);
-      // Record owner and row before starting native so fast native events are never dropped.
-      this.own(reply.transferId, { agentId: computer.agentId, sourceUri: file.uri });
-      this.putRow({ transferId: reply.transferId, agentId: computer.agentId, direction: 'upload', name, size: reply.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
-      this.startingNative.add(reply.transferId);
-      try {
-        await this.deps.native.startUpload({
-          host: computer.host,
-          port: reply.port,
-          spkiSha256: reply.spkiSha256,
-          transferId: reply.transferId,
-          token: reply.token,
-          chunkSize: reply.chunkSize,
-          connections: TRANSFER_CONNECTIONS,
-          sourceUri: file.uri,
-          name,
-          size: reply.size,
-        });
-      } catch (err) {
-        await this.dropLocalTransfer(reply.transferId);
-        if (this.forgetsOf(computer.agentId) === forgetsBefore) {
-          await this.cancelOpened(reply.transferId);
-          throw err;
-        }
-        return;
-      } finally {
-        this.startingNative.delete(reply.transferId);
-      }
-      if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId)) return;
+      // It may have changed while it waited, and the computer takes exactly the size it was told.
+      reply = await this.deps.link.request('file.offer', { name: file.name, size: this.deps.sizeOf?.(file.uri) ?? file.size });
     } catch (err) {
-      this.deps.say({ tone: 'fail', title: `Couldn't send ${file.name}`, detail: errorText(err) });
-    } finally {
-      this.sendSettled(queued.sendId);
-    }
-  }
-
-  private batchOf(sendId: string): SendBatch | undefined {
-    return this.sendBatches.find((batch) => batch.sendIds.has(sendId));
-  }
-
-  /** A send was offered or cancelled; after its batch's last one, say which found no room. */
-  private sendSettled(sendId: string): void {
-    this.queuedAt.delete(sendId);
-    const batch = this.batchOf(sendId);
-    if (!batch) return;
-    batch.sendIds.delete(sendId);
-    if (batch.sendIds.size > 0) return;
-    this.sendBatches.splice(this.sendBatches.indexOf(batch), 1);
-    this.sayNoRoom(batch.computer, batch.noRoom);
-  }
-
-  private sayNoRoom(computer: ChosenComputer, noRoom: NoRoom[]): void {
-    if (noRoom.length === 0) return;
-    const first = noRoom[0]!;
-    if (noRoom.length === 1) {
-      this.deps.say({ tone: 'fail', ...noRoomOnComputer(computer.name, first.name, first.needed, first.free) });
+      if (this.forgetsOf(computer.agentId) === forgetsBefore) this.notTaken(next, computer, err);
       return;
     }
+    this.release(computer.agentId);
+    if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+    if (isRefusal(reply)) {
+      this.notMoved(next, { reason: noRoomThereReason(computer.name, reply.needed, reply.free), canRetry: true, noRoom: reply });
+      return;
+    }
+    if (!this.takeOff(sendId)) {
+      await this.cancelOpened(reply.transferId);
+      return;
+    }
+    const name = cleanFileName(reply.name);
+    // Record owner and row before starting native so fast native events are never dropped.
+    this.own(reply.transferId, { agentId: computer.agentId, sourceUri: file.uri });
+    this.putRow({ transferId: reply.transferId, agentId: computer.agentId, direction: 'upload', name, size: reply.size, bytesDone: 0, bytesPerSecond: 0, state: 'running' });
+    this.startingNative.add(reply.transferId);
+    try {
+      await this.deps.native.startUpload({
+        host: computer.host,
+        port: reply.port,
+        spkiSha256: reply.spkiSha256,
+        transferId: reply.transferId,
+        token: reply.token,
+        chunkSize: reply.chunkSize,
+        connections: TRANSFER_CONNECTIONS,
+        sourceUri: file.uri,
+        name,
+        size: reply.size,
+      });
+    } catch (err) {
+      await this.dropLocalTransfer(reply.transferId);
+      if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+      this.putBack(next);
+      if (!this.waitsForFront(computer, err)) this.notMoved(next, { reason: errorText(err), canRetry: true });
+      // An upload that doesn't start ends on the computer after 10 minutes: the file is offered again when it can go.
+      await this.cancelOpened(reply.transferId);
+      return;
+    } finally {
+      this.startingNative.delete(reply.transferId);
+    }
+    this.refusalsOnScreen = 0;
+    if (!(await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId))) this.settled(sendId);
+  }
+
+  // ---- what waits, and what can't be moved ---------------------------------------------------
+
+  /** Adds files to the end of the queue. Those sent together are one batch; saved ones join the computer's open one. */
+  private enqueue(starts: readonly QueuedStart[]): void {
+    const { queued, queuedSends } = this.view();
+    const batches = new Map<string, Batch>();
+    for (const start of starts) {
+      const direction = directionOf(start);
+      const { agentId, computerName } = start.kind === 'pull' ? start.offer : start.send;
+      const batchKey = `${direction} ${agentId}`;
+      let batch = batches.get(batchKey) ?? (direction === 'download' ? this.batches.find((b) => b.direction === direction && b.computer.agentId === agentId) : undefined);
+      if (!batch) this.batches.push((batch = { direction, computer: { agentId, name: computerName }, keys: new Set(), notMoved: [] }));
+      batches.set(batchKey, batch);
+      batch.keys.add(keyOf(start));
+      this.queuedAt.set(keyOf(start), ++this.queueCount);
+    }
+    this.update({
+      queued: [...queued, ...starts.flatMap((start) => (start.kind === 'pull' ? [start.offer] : []))],
+      queuedSends: [...queuedSends, ...starts.flatMap((start) => (start.kind === 'send' ? [start.send] : []))],
+    });
+  }
+
+  /** Takes a file off the queue; false when it is no longer in it, because it was cancelled or its computer forgotten. */
+  private takeOff(key: string): boolean {
+    const { queued, queuedSends } = this.view();
+    const left = { queued: queued.filter((o) => o.offerId !== key), queuedSends: queuedSends.filter((q) => q.sendId !== key) };
+    if (left.queued.length === queued.length && left.queuedSends.length === queuedSends.length) return false;
+    this.update(left);
+    return true;
+  }
+
+  /** Puts a file back where it stood in the queue. */
+  private putBack(start: QueuedStart): void {
+    const { queued, queuedSends } = this.view();
+    const order = (key: string) => this.queuedAt.get(key) ?? 0;
+    if (start.kind === 'pull') this.update({ queued: [...queued, start.offer].sort((a, b) => order(a.offerId) - order(b.offerId)) });
+    else this.update({ queuedSends: [...queuedSends, start.send].sort((a, b) => order(a.sendId) - order(b.sendId)) });
+  }
+
+  /** The computer didn't take a request for a waiting file: the file waits on, or can't be moved. */
+  private notTaken(start: QueuedStart, computer: TransferComputer, err: unknown): void {
+    if (isReasonToWait(err)) {
+      this.hold(computer.agentId, toldWait(err));
+      return;
+    }
+    const gone = start.kind === 'pull' && isGone(err);
+    this.notMoved(start, { reason: gone ? goneWords('download', computer.name).message : errorText(err), canRetry: !gone });
+  }
+
+  /**
+   * Android refused to start a transfer because the app is not on screen: it waits, and goes on when
+   * the app is in front again. False when the reason is another, or it is refused on screen as well.
+   */
+  private waitsForFront(computer: TransferComputer, err: unknown): boolean {
+    if (nativeCode(err) !== 'not_allowed') return false;
+    if (this.deps.onScreen?.() && ++this.refusalsOnScreen >= MAX_REFUSALS_ON_SCREEN) return false;
+    this.hold(computer.agentId, OFF_SCREEN_WAIT_MS);
+    return true;
+  }
+
+  /** The file leaves the queue and stays in the list with the reason; its batch tells it. */
+  private notMoved(start: QueuedStart, why: NotMoved): void {
+    const key = keyOf(start);
+    if (!this.takeOff(key)) return;
+    const file = unsentFrom(start, why);
+    this.update({ unsent: [...this.view().unsent, file] });
+    this.batchOf(key)?.notMoved.push({ ...why, name: file.name, size: file.size });
+    this.settled(key);
+  }
+
+  private batchOf(key: string): Batch | undefined {
+    return this.batches.find((batch) => batch.keys.has(key));
+  }
+
+  /** A waiting file started, was cancelled or can't be moved; after its batch's last one, tell what didn't start. */
+  private settled(key: string): void {
+    this.queuedAt.delete(key);
+    this.opened.delete(key);
+    const batch = this.batchOf(key);
+    if (!batch) return;
+    batch.keys.delete(key);
+    if (batch.keys.size > 0) return;
+    this.batches.splice(this.batches.indexOf(batch), 1);
+    this.tell(batch);
+  }
+
+  private tell({ direction, computer, notMoved }: Batch): void {
+    const noRoom = notMoved.filter((file) => file.noRoom);
+    const others = notMoved.filter((file) => !file.noRoom);
+    if (noRoom.length > 0) this.deps.say({ tone: 'fail', ...(direction === 'upload' ? this.noRoomThere(computer, noRoom) : this.noRoomHere(noRoom)) });
+    if (others.length > 0) this.deps.say({ tone: 'fail', ...((others.length === 1 && others[0]!.notice) || notMovedWords(direction, others)) });
+  }
+
+  private noRoomThere(computer: ChosenComputer, files: Batch['notMoved']): { title: string; detail: string } {
+    const [first] = files;
+    if (files.length === 1) return noRoomOnComputer(computer.name, first!.name, first!.noRoom!.needed, first!.noRoom!.free);
     // Each offer is checked alone, so the room they need together is their sizes plus one reserve.
-    const free = Math.min(...noRoom.map((n) => n.free));
-    const needed = Math.max(...noRoom.map((n) => n.needed));
-    this.deps.say({ tone: 'fail', ...noRoomForSeveral(computer.name, noRoom.length, needed, free) });
+    const free = Math.min(...files.map((file) => file.noRoom!.free));
+    const needed = Math.max(...files.map((file) => file.noRoom!.needed));
+    return noRoomForSeveral(computer.name, files.length, needed, free);
+  }
+
+  private noRoomHere(files: Batch['notMoved']): { title: string; detail: string } {
+    if (files.length === 1) return noRoomOnPhone(files[0]!.name, files[0]!.noRoom!.needed);
+    return noRoomOnPhoneForSeveral(files.length, files.reduce((sum, file) => sum + file.size, 0) + this.owedByOpenDownloads());
+  }
+
+  /** The one button for everything that could not be moved: it joins the queue again, and transfers that stopped on their way go on. */
+  async tryAllAgain(): Promise<void> {
+    const { unsent, rows } = this.view();
+    this.update({ unsent: unsent.filter((file) => !file.canRetry) });
+    this.enqueue(unsent.filter((file) => file.canRetry).map(startFrom));
+    for (const row of rows.filter((r) => r.state === 'failed' && r.failure?.canRetry && !r.queued)) await this.tryRowAgain(row);
+    await this.startQueued();
+  }
+
+  /** Remove on a file that could not be moved. An offer still waits on its computer, which hears that it isn't wanted. */
+  async removeUnsent(key: string): Promise<void> {
+    await this.dropUnsent(this.view().unsent.filter((file) => file.key === key));
+  }
+
+  async clearUnsent(): Promise<void> {
+    await this.dropUnsent(this.view().unsent);
+  }
+
+  private async dropUnsent(files: readonly UnsentFile[]): Promise<void> {
+    this.update({ unsent: this.view().unsent.filter((file) => !files.includes(file)) });
+    await this.cancelOnComputer(files.filter((file) => file.direction === 'download' && file.canRetry).map((file) => ({ agentId: file.agentId, offerId: file.key })));
+  }
+
+  /** This computer is asked about no further file for the time it told, or a while. */
+  private hold(agentId: string, toldMs?: number): void {
+    this.holds.hold(agentId, this.now(), toldMs);
+    this.isHeld(agentId);
+  }
+
+  private release(agentId: string): void {
+    this.holds.release(agentId);
+    clearTimeout(this.holdTimer);
+    this.holdTimer = undefined;
+  }
+
+  /**
+   * The computer's files still wait; whoever finds that out sees to it that they go on. Android
+   * stops timers while the app is in the background, so native's events look here as well.
+   */
+  private isHeld(agentId: string): boolean {
+    const left = this.holds.msLeft(agentId, this.now());
+    if (left === 0) return false;
+    this.holdTimer ??= setTimeout(() => {
+      this.holdTimer = undefined;
+      this.startNextQueued();
+    }, left);
+    return true;
+  }
+
+  /** What waits changed. It is written by the clock where it can be, because timers stand still in the background. */
+  private waitingChanged(): void {
+    if (!this.waitingRead) return;
+    if (Math.abs(this.now() - this.waitingSavedAt) >= SAVE_WAITING_EVERY_MS) this.saveWaiting();
+    else this.waitingTimer ??= setTimeout(() => this.saveWaiting(), SAVE_WAITING_EVERY_MS);
+  }
+
+  private saveWaiting(): void {
+    clearTimeout(this.waitingTimer);
+    this.waitingTimer = undefined;
+    this.waitingSavedAt = this.now();
+    const { queued, queuedSends, unsent } = this.view();
+    const unnamed = <T extends { computerName: string }>({ computerName: _name, ...rest }: T) => rest;
+    const waiting: SavedWaiting = {
+      at: this.now(),
+      sends: queuedSends.map(({ agentId, file }) => ({ agentId, file })),
+      saves: queued.map(unnamed),
+      unsent: unsent.map(unnamed),
+    };
+    this.waitingChain = this.waitingChain.then(() => this.deps.waiting?.save(waiting)).catch(() => undefined);
   }
 
   // ---- files another app shared --------------------------------------------------------------
@@ -478,6 +812,10 @@ export class TransferController {
 
   async sendShared(): Promise<void> {
     const items = this.view().shared;
+    if (!this.receiver()) {
+      this.requireComputer();
+      return;
+    }
     this.update({ shared: [] });
     await this.send(items.map((item) => ({ uri: item.uri, name: item.name, size: item.size })));
   }
@@ -511,15 +849,14 @@ export class TransferController {
     if (!computer || this.offers.has(offer.offerId)) return;
     const incoming: IncomingOffer = { offerId: offer.offerId, name: cleanFileName(offer.name), size: offer.size, agentId: computer.agentId, computerName: computer.name };
     if (!this.autoSaveTakes(incoming)) {
-      if (this.view().incoming.length >= MAX_INCOMING_OFFERS) return;
+      if (this.view().incoming.filter((o) => o.agentId === incoming.agentId).length >= MAX_INCOMING_OFFERS) return;
       this.offers.add(offer.offerId);
       this.update({ incoming: [...this.view().incoming, incoming] });
       return;
     }
     this.offers.add(offer.offerId);
     this.autoSaved.push({ agentId: incoming.agentId, at: this.now(), size: incoming.size });
-    this.markQueued(incoming.offerId);
-    this.update({ queued: [...this.view().queued, incoming] });
+    this.enqueue([{ kind: 'pull', offer: incoming }]);
     await this.startQueued();
   }
 
@@ -534,66 +871,61 @@ export class TransferController {
 
   /** Save on an offer: it joins the queue, and starts when a download slot is free. */
   async save(offerId: string): Promise<void> {
-    const offer = this.view().incoming.find((o) => o.offerId === offerId);
-    if (!offer) return;
-    if (!this.requireComputer(offer.agentId)) return;
-    this.markQueued(offerId);
-    this.update({ incoming: this.view().incoming.filter((o) => o.offerId !== offerId), queued: [...this.view().queued, offer] });
-    await this.startQueued();
+    await this.saveOffers(this.view().incoming.filter((o) => o.offerId === offerId));
   }
 
   async saveAll(): Promise<void> {
-    for (const offer of this.view().incoming) await this.save(offer.offerId);
+    await this.saveOffers(this.view().incoming);
+  }
+
+  private async saveOffers(offers: readonly IncomingOffer[]): Promise<void> {
+    const connected = new Set([...new Set(offers.map((o) => o.agentId))].filter((agentId) => this.requireComputer(agentId)));
+    const saved = new Set(offers.filter((o) => connected.has(o.agentId)));
+    if (saved.size === 0) return;
+    this.update({ incoming: this.view().incoming.filter((o) => !saved.has(o)) });
+    this.enqueue([...saved].map((offer) => ({ kind: 'pull', offer })));
+    await this.startQueued();
   }
 
   /**
    * Starts queued work of the connected computer while fewer than MAX_RUNNING_TRANSFERS run:
    * stopped transfers first (they are older), then saved offers and sends, oldest first. Each slot
-   * is taken before the first await, so starts that run together never pass the cap.
+   * is taken before the first await, so starts that run together never pass the cap. A file stays in
+   * the queue until it has a row of its own, so whatever goes wrong before that costs it nothing.
    */
   private async startQueued(): Promise<void> {
     while (this.runningTransfers() < MAX_RUNNING_TRANSFERS) {
       const computer = this.deps.computer();
-      if (!computer) return;
+      if (!computer || this.isHeld(computer.agentId)) return;
       const resume = this.takeQueuedResume(computer);
       if (resume) {
         await this.resumeQueued(resume);
         continue;
       }
-      const next = this.takeQueuedStart(computer);
+      const next = this.nextToStart(computer);
       if (!next) return;
-      this.opening++;
+      this.opening.add(keyOf(next));
       try {
-        if (next.kind === 'pull') await this.pull(next.offer, computer);
-        else await this.offerUpload(next.send, computer);
+        if (next.kind === 'pull') await this.pull(next, computer);
+        else await this.offerUpload(next, computer);
       } finally {
-        this.opening--;
+        this.opening.delete(keyOf(next));
       }
     }
   }
 
-  private markQueued(key: string): void {
-    this.queuedAt.set(key, ++this.queueCount);
-  }
-
-  /** Takes the connected computer's oldest saved offer or send off its queue. */
-  private takeQueuedStart(computer: TransferComputer): QueuedStart | undefined {
-    const offer = this.view().queued.find((o) => o.agentId === computer.agentId);
-    const send = this.view().queuedSends.find((queued) => queued.agentId === computer.agentId);
+  /** The connected computer's oldest saved offer or send that isn't being opened yet. */
+  private nextToStart(computer: TransferComputer): QueuedStart | undefined {
+    const offer = this.view().queued.find((o) => o.agentId === computer.agentId && !this.opening.has(o.offerId));
+    const send = this.view().queuedSends.find((queued) => queued.agentId === computer.agentId && !this.opening.has(queued.sendId));
     const order = (key: string) => this.queuedAt.get(key) ?? 0;
-    if (offer && (!send || order(offer.offerId) <= order(send.sendId))) {
-      this.queuedAt.delete(offer.offerId);
-      this.update({ queued: this.view().queued.filter((o) => o.offerId !== offer.offerId) });
-      return { kind: 'pull', offer };
-    }
-    if (!send) return undefined;
-    this.update({ queuedSends: this.view().queuedSends.filter((queued) => queued.sendId !== send.sendId) });
-    return { kind: 'send', send };
+    if (offer && (!send || order(offer.offerId) <= order(send.sendId))) return { kind: 'pull', offer };
+    return send && { kind: 'send', send };
   }
 
   /** A queued resume got its slot; a queued Try again on an upload the computer forgot sends it afresh. */
   private async resumeQueued(resume: QueuedResume): Promise<void> {
-    const resumed = await this.refreshAndResume(resume.transferId, resume.how);
+    const resumed = await this.refreshAndResume(resume.transferId, resume.how, resume.retry);
     const row = this.row(resume.transferId);
     if (resumed === 'gone' && resume.retry && row) await this.retryGone(row);
   }
@@ -620,17 +952,19 @@ export class TransferController {
     const moving = this.view().rows.filter(
       (row) => !this.startingNative.has(row.transferId) && (row.state === 'running' || this.resuming.has(row.transferId)),
     );
-    return this.opening + moving.length;
+    return this.opening.size + moving.length;
   }
 
-  /** Resumes a stopped transfer, or queues it (its row shows `queued`) while MAX_RUNNING_TRANSFERS run. */
-  private async resumeWithinCap(row: TransferRow, how: ResumeHow, retry = false): Promise<'ok' | 'gone' | 'later' | 'queued'> {
-    if (this.runningTransfers() >= MAX_RUNNING_TRANSFERS) {
-      if (!this.resumeQueue.some((entry) => entry.transferId === row.transferId)) this.resumeQueue.push({ transferId: row.transferId, how, retry });
-      this.patchRow(row.transferId, { queued: true });
-      return 'queued';
-    }
-    return this.refreshAndResume(row.transferId, how);
+  /** Resumes a stopped transfer, or queues it (its row shows `queued`) while MAX_RUNNING_TRANSFERS run or its computer's files wait. */
+  private async resumeWithinCap(row: TransferRow, how: ResumeHow, retry = false): Promise<Resumed> {
+    if (this.runningTransfers() >= MAX_RUNNING_TRANSFERS || (row.agentId && this.isHeld(row.agentId))) return this.queueResume({ transferId: row.transferId, how, retry });
+    return this.refreshAndResume(row.transferId, how, retry);
+  }
+
+  private queueResume(entry: QueuedResume): 'queued' {
+    if (!this.resumeQueue.some(({ transferId }) => transferId === entry.transferId)) this.resumeQueue.push(entry);
+    this.patchRow(entry.transferId, { queued: true });
+    return 'queued';
   }
 
   /** Starts the next queued transfer after a slot freed; failures there are told to the person. */
@@ -638,20 +972,32 @@ export class TransferController {
     this.startQueued().catch((err: unknown) => this.deps.say({ tone: 'fail', title: "Couldn't start the next file", detail: errorText(err) }));
   }
 
-  private async pull(offer: IncomingOffer, computer: TransferComputer): Promise<void> {
+  private async pull(next: QueuedStart & { kind: 'pull' }, computer: TransferComputer): Promise<void> {
+    const { offer } = next;
     const forgetsBefore = this.forgetsOf(computer.agentId);
-    await this.deps.beforeTransfer();
-    let ticket: FileMethods['file.pull']['result'];
-    try {
-      ticket = await this.deps.link.request('file.pull', { offerId: offer.offerId });
-    } catch (err) {
-      if (isTransientLinkError(err)) this.offers.delete(offer.offerId);
-      this.deps.say({ tone: 'fail', title: `Couldn't save ${offer.name}`, detail: isGone(err) ? goneWords('download', offer.computerName).message : errorText(err) });
+    await this.askFirst();
+    const noRoom = this.noRoomFor(offer);
+    if (noRoom) {
+      this.notMoved(next, { reason: noRoomHereReason(noRoom.needed), canRetry: true, noRoom });
       return;
     }
+    let ticket: FileMethods['file.pull']['result'];
+    try {
+      ticket = await this.ticketFor(offer);
+    } catch (err) {
+      if (this.forgetsOf(computer.agentId) === forgetsBefore) this.notTaken(next, computer, err);
+      return;
+    }
+    this.release(computer.agentId);
     if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
     if (!pullMatchesOffer(ticket, offer)) {
-      await this.refuseSwappedPull(offer, ticket);
+      const notice = swappedPullWords(offer.computerName, offer.name);
+      this.notMoved(next, { reason: notice.detail, canRetry: false, notice });
+      await this.cancelOpened(ticket.transferId);
+      return;
+    }
+    if (!this.takeOff(offer.offerId)) {
+      await this.cancelOpened(ticket.transferId);
       return;
     }
     // Record owner and row before starting native so fast native events are never dropped.
@@ -672,34 +1018,44 @@ export class TransferController {
       });
     } catch (err) {
       await this.dropLocalTransfer(ticket.transferId);
-      if (this.forgetsOf(computer.agentId) === forgetsBefore) await this.downloadDidNotStart(offer, ticket, err);
+      if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+      this.putBack(next);
+      if (this.waitsForFront(computer, err)) {
+        this.opened.set(offer.offerId, ticket);
+        return;
+      }
+      // The offer is used up, and a transfer left open would take one of the few places a device has on the computer.
+      const noRoomNow = nativeCode(err) === 'insufficient_space' ? { needed: offer.size + this.owedByOpenDownloads(), free: 0 } : undefined;
+      this.notMoved(next, { reason: `${noRoomNow ? noRoomHereReason(noRoomNow.needed) : errorText(err)} ${goneWords('download', computer.name).message}`, canRetry: false, noRoom: noRoomNow });
+      await this.cancelOpened(ticket.transferId);
       return;
     } finally {
       this.startingNative.delete(ticket.transferId);
     }
-    if (await this.stoppedAsForgotten(computer.agentId, forgetsBefore, ticket.transferId)) return;
+    this.refusalsOnScreen = 0;
+    if (!(await this.stoppedAsForgotten(computer.agentId, forgetsBefore, ticket.transferId))) this.settled(offer.offerId);
+  }
+
+  /** The way into a saved offer's file: a pull, or a fresh token for one that was pulled and could not start then. */
+  private async ticketFor(offer: IncomingOffer): Promise<FileMethods['file.pull']['result']> {
+    const opened = this.opened.get(offer.offerId);
+    if (!opened) return this.deps.link.request('file.pull', { offerId: offer.offerId });
+    return { ...opened, ...(await this.deps.link.request('file.token', { transferId: opened.transferId })) };
   }
 
   /**
-   * The computer's `file.pull` named another file or size than the offer the person (or auto-save)
-   * approved: nothing is saved, and the computer drops the transfer it opened.
+   * What a saved offer lacks in room on this phone, or null. Seen before the pull, which uses the
+   * offer up: until then the file can still be had once there is room. Native looks again itself.
    */
-  private async refuseSwappedPull(offer: IncomingOffer, ticket: FileMethods['file.pull']['result']): Promise<void> {
-    this.deps.say({ tone: 'fail', ...swappedPullWords(offer.computerName, offer.name) });
-    await this.cancelOpened(ticket.transferId);
+  private noRoomFor(offer: IncomingOffer): { needed: number; free: number } | null {
+    const free = this.deps.roomHere?.() ?? null;
+    const needed = offer.size + this.owedByOpenDownloads();
+    return free !== null && free < needed ? { needed, free } : null;
   }
 
   /** Tells the computer to drop a transfer the phone won't run; it times out there otherwise. */
   private async cancelOpened(transferId: string): Promise<void> {
     await this.deps.link.request('file.cancel', { transferId }).catch(() => undefined);
-  }
-
-  /** Native refused the download: say why, and let the computer drop the transfer it opened. */
-  private async downloadDidNotStart(offer: IncomingOffer, ticket: FileMethods['file.pull']['result'], err: unknown): Promise<void> {
-    const words =
-      nativeCode(err) === 'insufficient_space' ? noRoomOnPhone(offer.name, offer.size + this.owedByOpenDownloads()) : { title: `Couldn't save ${offer.name}`, detail: errorText(err) };
-    this.deps.say({ tone: 'fail', ...words });
-    await this.cancelOpened(ticket.transferId);
   }
 
   private owedByOpenDownloads(exceptId?: string): number {
@@ -710,17 +1066,21 @@ export class TransferController {
 
   /** Decline on an offer waiting for the person, or Cancel on one waiting in the queue. */
   async decline(offerId: string): Promise<void> {
+    await this.declineAll([offerId]);
+  }
+
+  /** Declines offers together; a computer that can't be reached hears of it once it is back. */
+  async declineAll(offerIds: readonly string[]): Promise<void> {
     const { incoming, queued } = this.view();
-    const offer = incoming.find((o) => o.offerId === offerId) ?? queued.find((o) => o.offerId === offerId);
-    if (!offer) return;
-    this.queuedAt.delete(offerId);
-    this.update({ incoming: incoming.filter((o) => o.offerId !== offerId), queued: queued.filter((o) => o.offerId !== offerId) });
-    try {
-      await this.deps.link.request('file.cancel', { offerId });
-    } catch (err) {
-      // The offer ends on the computer by itself after 10 minutes, and is not shown here again.
-      if (!isGone(err)) this.deps.say({ tone: 'info', title: `${offer.computerName} wasn't told`, detail: `${offer.name} stays offered there until it times out.` });
-    }
+    const declined = new Set(offerIds);
+    const offers = [...incoming, ...queued].filter((o) => declined.has(o.offerId));
+    const cancels = offers.map(({ agentId, offerId }): Cancelled => {
+      const opened = this.opened.get(offerId);
+      return opened ? { agentId, transferId: opened.transferId } : { agentId, offerId };
+    });
+    this.update({ incoming: incoming.filter((o) => !declined.has(o.offerId)), queued: queued.filter((o) => !declined.has(o.offerId)) });
+    offers.forEach((o) => this.settled(o.offerId));
+    await this.cancelOnComputer(cancels);
   }
 
   async setAutoSave(agentId: string, on: boolean): Promise<void> {
@@ -756,56 +1116,109 @@ export class TransferController {
       throw err;
     }
     if (!row?.agentId) return;
-    await this.cancelOnComputer(row.agentId, transferId);
+    await this.cancelOnComputer([{ agentId: row.agentId, transferId }]);
   }
 
-  /** Tells the computer to drop a cancelled transfer now, or remembers to tell it on reconnect. */
-  private async cancelOnComputer(agentId: string, transferId: string): Promise<void> {
-    const computer = this.deps.computer();
-    if (computer?.agentId === agentId) {
-      try {
-        await this.deps.link.request('file.cancel', { transferId });
-        return;
-      } catch (err) {
-        if (isGone(err)) return;
+  /** Tells the computer to drop what was cancelled now, or remembers to tell it on reconnect. */
+  private async cancelOnComputer(cancels: readonly Cancelled[]): Promise<void> {
+    const missed = (await this.sendCancels(cancels)).filter((c) => !this.saved.cancels.some((known) => isSameCancel(known, c)));
+    if (missed.length > 0) await this.persist({ ...this.saved, cancels: [...this.saved.cancels, ...missed] });
+  }
+
+  /** Sends cancels one after the other and returns those their computer didn't hear. */
+  private async sendCancels(cancels: readonly Cancelled[]): Promise<Cancelled[]> {
+    const missed: Cancelled[] = [];
+    let isAnswering = true;
+    for (const cancel of cancels) {
+      const { agentId, ...what } = cancel;
+      if (isAnswering && this.deps.computer()?.agentId === agentId) {
+        try {
+          await this.deps.link.request('file.cancel', what);
+          continue;
+        } catch (err) {
+          if (isGone(err)) continue;
+          // One that nobody answers is enough: a thousand of them would take hours to run out of time.
+          if (isReasonToWait(err)) isAnswering = false;
+        }
       }
+      missed.push(cancel);
     }
-    if (this.saved.cancels.some((c) => c.agentId === agentId && c.transferId === transferId)) return;
-    await this.persist({ ...this.saved, cancels: [...this.saved.cancels, { agentId, transferId }] });
+    return missed;
   }
 
   /** Try again on a failed transfer: resume where it stopped, or send an upload afresh if the computer forgot it. */
   async retry(transferId: string): Promise<void> {
     const row = this.row(transferId);
     if (!row?.agentId || !this.requireComputer(row.agentId)) return;
-    const resumed = await this.resumeWithinCap(row, 'resume', true);
+    const resumed = await this.tryRowAgain(row);
     if (resumed === 'later') this.deps.say({ tone: 'fail', title: `Couldn't reach ${this.nameFor(row)}`, detail: 'Try again in a moment.' });
+  }
+
+  private async tryRowAgain(row: TransferRow): Promise<Resumed> {
+    if (row.failedBy === 'source_changed' && row.agentId && this.sourceOf(row)) {
+      // Half of the old file and half of the new one is neither: what the computer has of it goes.
+      await this.cancelOnComputer([{ agentId: row.agentId, transferId: row.transferId }]);
+      await this.retryGone(row);
+      return 'ok';
+    }
+    if (this.deps.computer()?.agentId !== row.agentId) return this.queueResume({ transferId: row.transferId, how: 'resume', retry: true });
+    const resumed = await this.resumeWithinCap(row, 'resume', true);
     if (resumed === 'gone') await this.retryGone(row);
+    return resumed;
+  }
+
+  /** What an upload reads, while the phone knows it. */
+  private sourceOf(row: TransferRow): string | undefined {
+    return row.direction === 'upload' ? this.saved.owners[row.transferId]?.sourceUri : undefined;
   }
 
   /** Try again found the transfer gone on the computer: an upload is sent afresh, a download can't be. */
   private async retryGone(row: TransferRow): Promise<void> {
-    const source = this.saved.owners[row.transferId]?.sourceUri;
-    if (row.direction !== 'upload' || !source || !row.agentId) {
+    const source = this.sourceOf(row);
+    if (!source || !row.agentId) {
       this.patchRow(row.transferId, { state: 'failed', failure: goneWords(row.direction, this.nameFor(row)) });
       return;
     }
+    const send = { sendId: this.newSendId(), agentId: row.agentId, computerName: this.nameFor(row), file: { uri: source, name: row.name, size: row.size } };
+    this.enqueue([{ kind: 'send', send }]);
     await this.remove(row.transferId);
-    await this.send([{ uri: source, name: row.name, size: row.size }]);
+    await this.startQueued();
   }
 
   /** Drops a finished, failed or cancelled transfer from the list. */
   async remove(transferId: string): Promise<void> {
-    this.unqueueResume(transferId);
-    this.clearSystemRetryTimer(transferId);
-    await this.forgetSettled(transferId);
-    this.goneCancelled.delete(transferId);
-    this.locallyCancelled.delete(transferId);
-    await this.dropLocalTransfer(transferId);
+    await this.removeAll([transferId]);
   }
 
   async clearFinished(): Promise<void> {
-    for (const row of this.view().rows.filter(isFinished)) await this.remove(row.transferId);
+    await this.removeAll(this.view().rows.filter(isFinished).map((row) => row.transferId));
+  }
+
+  /** Drops ended transfers from native and from the list, in one write. One that native won't let go stays, and is told. */
+  private async removeAll(transferIds: readonly string[]): Promise<void> {
+    const removed: string[] = [];
+    let kept: unknown;
+    for (const transferId of transferIds) {
+      this.unqueueResume(transferId);
+      this.clearSystemRetryTimer(transferId);
+      try {
+        await this.forgetSettled(transferId);
+        removed.push(transferId);
+      } catch (err) {
+        kept ??= err;
+        continue;
+      }
+      this.goneCancelled.delete(transferId);
+      this.locallyCancelled.delete(transferId);
+    }
+    await this.dropLocalTransfers(removed);
+    if (kept !== undefined) throw kept;
+  }
+
+  /** Keeps the newest KEPT_FINISHED that are done or cancelled. Failed ones stay: they are the person's to try again. */
+  private async forgetOldest(): Promise<void> {
+    const over = this.view().rows.filter((row) => row.state === 'done' || row.state === 'cancelled').slice(KEPT_FINISHED);
+    if (over.length >= FORGET_STEP) await this.removeAll(over.map((row) => row.transferId)).catch(() => undefined);
   }
 
   /**
@@ -848,20 +1261,22 @@ export class TransferController {
     });
     this.autoSaved = this.autoSaved.filter((taken) => taken.agentId !== agentId);
     this.resumeQueue = this.resumeQueue.filter((entry) => !dropped.has(entry.transferId));
-    const { rows, incoming, queued, queuedSends } = this.view();
-    for (const batch of this.sendBatches.filter((b) => b.computer.agentId === agentId)) this.sendBatches.splice(this.sendBatches.indexOf(batch), 1);
-    [...queued, ...incoming]
-      .filter((o) => o.agentId === agentId)
-      .forEach((o) => {
-        this.queuedAt.delete(o.offerId);
-        this.offers.delete(o.offerId);
-      });
-    queuedSends.filter((q) => q.agentId === agentId).forEach((q) => this.queuedAt.delete(q.sendId));
+    this.release(agentId);
+    const { rows, incoming, queued, queuedSends, unsent } = this.view();
+    for (const batch of this.batches.filter((b) => b.computer.agentId === agentId)) this.batches.splice(this.batches.indexOf(batch), 1);
+    const offerIds = [...queued, ...incoming].filter((o) => o.agentId === agentId).map((o) => o.offerId);
+    const keys = [...queuedSends.filter((q) => q.agentId === agentId).map((q) => q.sendId), ...unsent.filter((file) => file.agentId === agentId).map((file) => file.key)];
+    for (const key of [...offerIds, ...keys]) {
+      this.queuedAt.delete(key);
+      this.offers.delete(key);
+      this.opened.delete(key);
+    }
     this.update({
       rows: rows.filter((row) => !dropped.has(row.transferId)),
       incoming: incoming.filter((o) => o.agentId !== agentId),
       queued: queued.filter((o) => o.agentId !== agentId),
       queuedSends: queuedSends.filter((queued) => queued.agentId !== agentId),
+      unsent: unsent.filter((file) => file.agentId !== agentId),
       autoSave: this.saved.autoSave,
     });
   }
@@ -888,6 +1303,8 @@ export class TransferController {
     if (!row || row.state !== 'running') return;
     this.systemRetries.delete(e.transferId);
     this.patchRow(e.transferId, { bytesDone: e.bytesDone, size: e.bytesTotal, bytesPerSecond: e.bytesPerSecond });
+    // In the background this may be the only thing that moves: see isHeld.
+    if (this.holds.any) this.startNextQueued();
   }
 
   private paused(e: PausedEvent): void {
@@ -913,7 +1330,7 @@ export class TransferController {
     const agentId = this.row(transferId)?.agentId ?? this.saved.owners[transferId]?.agentId ?? null;
     // A stop tapped on the Android notification cancels native directly; tell the computer too.
     if (!wasLocal && !wasGone && agentId) {
-      void this.cancelOnComputer(agentId, transferId).catch(() => undefined);
+      void this.cancelOnComputer([{ agentId, transferId }]).catch(() => undefined);
     }
     this.notifyTerminal(transferId);
   }
@@ -962,6 +1379,7 @@ export class TransferController {
     this.locallyCancelled.delete(e.transferId);
     this.patchRow(e.transferId, { state: 'done', bytesDone: e.size, size: e.size, bytesPerSecond: 0, savedUri: e.savedUri, savedName: e.savedName });
     this.notifyTerminal(e.transferId);
+    void this.forgetOldest();
   }
 
   private failed(transferId: string, code: TransferErrorCode): void {
@@ -971,14 +1389,14 @@ export class TransferController {
     const row = this.row(transferId);
     if (row) {
       const failure = this.failureFor(code, row);
-      this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure });
+      this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure, failedBy: code });
       if (isNoRoomHere(code, row)) this.deps.say({ tone: 'fail', ...noRoomOnPhone(row.name, this.roomNeeded(row)) });
     }
     this.notifyTerminal(transferId);
   }
 
   private failureFor(code: TransferErrorCode, row: TransferRow): FailureWords {
-    if (!isNoRoomHere(code, row)) return failureWords(code, row.direction, this.nameFor(row));
+    if (!isNoRoomHere(code, row)) return (this.sourceOf(row) && freshStartWords(code, this.nameFor(row))) || failureWords(code, row.direction, this.nameFor(row));
     const words = noRoomOnPhone(row.name, this.roomNeeded(row));
     return { message: `${words.title}. ${words.detail}`, canRetry: true };
   }
@@ -1000,22 +1418,24 @@ export class TransferController {
   /**
    * Asks the computer for a fresh token and hands it to native: `provide` for a transfer native is
    * running and waiting on, `resume` for one that is paused or was loaded from disk. Returns 'gone'
-   * when the computer no longer has the transfer.
+   * when the computer no longer has the transfer, and 'queued' when it has to wait its turn.
    */
-  private async refreshAndResume(transferId: string, how: ResumeHow): Promise<'ok' | 'gone' | 'later'> {
+  private async refreshAndResume(transferId: string, how: ResumeHow, retry = false): Promise<Resumed> {
     if (this.resuming.has(transferId)) return 'later';
     const computer = this.deps.computer();
     if (!computer) return 'later';
+    this.unqueueResume(transferId);
     this.resuming.add(transferId);
     try {
       const ticket: FileTicket = await this.deps.link.request('file.token', { transferId });
+      this.release(computer.agentId);
       const endpoint: AgentEndpoint = { host: computer.host, port: ticket.port, spkiSha256: ticket.spkiSha256 };
       if (how === 'provide') await this.deps.native.provideToken(transferId, ticket.token, endpoint);
       else await this.deps.native.resume(transferId, ticket.token, endpoint);
       this.goneCancelled.delete(transferId);
       this.locallyCancelled.delete(transferId);
       // Running from here, so the slot stays taken until native says otherwise.
-      this.patchRow(transferId, { state: 'running', failure: undefined });
+      this.patchRow(transferId, { state: 'running', failure: undefined, failedBy: undefined });
       return 'ok';
     } catch (err) {
       if (isGone(err)) {
@@ -1023,10 +1443,14 @@ export class TransferController {
         this.locallyCancelled.add(transferId);
         await this.deps.native.cancel(transferId).catch(() => undefined);
         const row = this.row(transferId);
-        if (row) this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure: goneWords(row.direction, this.nameFor(row)) });
+        if (row) this.patchRow(transferId, { state: 'failed', bytesPerSecond: 0, failure: this.failureFor('transfer_unknown', row), failedBy: 'transfer_unknown' });
         return 'gone';
       }
-      // Offline or busy: the transfer keeps waiting, and the next connection tries again.
+      if (isReasonToWait(err)) {
+        this.hold(computer.agentId, toldWait(err));
+        return this.queueResume({ transferId, how, retry });
+      }
+      // The phone would not start it: it keeps waiting, and the next connection or the app's return tries again.
       return 'later';
     } finally {
       this.resuming.delete(transferId);
@@ -1036,16 +1460,8 @@ export class TransferController {
   private async sendMissedCancels(computer: TransferComputer): Promise<void> {
     const mine = this.saved.cancels.filter((c) => c.agentId === computer.agentId);
     if (mine.length === 0) return;
-    const sent: string[] = [];
-    for (const { transferId } of mine) {
-      try {
-        await this.deps.link.request('file.cancel', { transferId });
-        sent.push(transferId);
-      } catch (err) {
-        if (isGone(err)) sent.push(transferId);
-      }
-    }
-    await this.persist({ ...this.saved, cancels: this.saved.cancels.filter((c) => !sent.includes(c.transferId)) });
+    const missed = await this.sendCancels(mine);
+    await this.persist({ ...this.saved, cancels: this.saved.cancels.filter((c) => !mine.includes(c) || missed.includes(c)) });
   }
 
   // ---- state ---------------------------------------------------------------------------------
@@ -1064,6 +1480,7 @@ export class TransferController {
 
   private update(patch: Partial<TransferView>): void {
     this.store.setState(patch);
+    if (patch.queued ?? patch.queuedSends ?? patch.unsent) this.waitingChanged();
   }
 
   private putRow(row: TransferRow): void {
@@ -1088,7 +1505,10 @@ export class TransferController {
       state: record.state,
       savedUri: record.savedUri,
     };
-    if (record.state === 'failed' && record.error) row.failure = this.failureFor(record.error, row);
+    if (record.state === 'failed' && record.error) {
+      row.failure = this.failureFor(record.error, row);
+      row.failedBy = record.error;
+    }
     return row;
   }
 
@@ -1098,12 +1518,16 @@ export class TransferController {
 
   /** Removes a transfer's local row and saved ownership/pause entries. */
   private async dropLocalTransfer(transferId: string): Promise<void> {
-    const { [transferId]: _dropped, ...owners } = this.saved.owners;
-    const hadSaved = transferId in this.saved.owners || this.saved.pausedByPerson.includes(transferId);
-    if (hadSaved) {
-      await this.persist({ ...this.saved, owners, pausedByPerson: this.saved.pausedByPerson.filter((id) => id !== transferId) });
+    await this.dropLocalTransfers([transferId]);
+  }
+
+  private async dropLocalTransfers(transferIds: readonly string[]): Promise<void> {
+    const dropped = new Set(transferIds);
+    if (transferIds.some((id) => id in this.saved.owners || this.saved.pausedByPerson.includes(id))) {
+      const owners = Object.fromEntries(Object.entries(this.saved.owners).filter(([id]) => !dropped.has(id)));
+      await this.persist({ ...this.saved, owners, pausedByPerson: this.saved.pausedByPerson.filter((id) => !dropped.has(id)) });
     }
-    this.update({ rows: this.view().rows.filter((row) => row.transferId !== transferId) });
+    this.update({ rows: this.view().rows.filter((row) => !dropped.has(row.transferId)) });
   }
 
   private notifyTerminal(transferId: string): void {

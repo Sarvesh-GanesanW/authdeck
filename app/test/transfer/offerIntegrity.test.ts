@@ -73,6 +73,7 @@ describe('file names on the phone', () => {
     const h = harness({ saved: { owners: { [id(5)]: { agentId: MAC.agentId } } } });
     h.native.records = [aRecord({ transferId: id(5), name: 'old\u2028name.txt' })];
     h.native.sharedWaiting = [{ uri: 'content://1', name: 'shared\u202Efdp.exe', size: 1, mimeType: null }];
+    h.link.on('file.token', (p) => ({ transferId: p.transferId, token: token(5), port: 47475, spkiSha256: PIN }));
     h.link.on('file.offer', (p) => ({ transferId: id(6), token: token(6), port: 47475, spkiSha256: PIN, name: `${p.name}\u200F`, size: p.size, chunkSize: MB }));
     await h.controller.start();
     assert.equal(h.controller.view().rows[0]!.name, 'oldname.txt');

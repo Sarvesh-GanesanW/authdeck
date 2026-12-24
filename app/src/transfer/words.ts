@@ -71,6 +71,36 @@ export function noRoomOnPhone(fileName: string, needed: number): { title: string
   };
 }
 
+/** Several of the files saved together didn't fit on this phone. */
+export function noRoomOnPhoneForSeveral(count: number, needed: number): { title: string; detail: string } {
+  return {
+    title: `${count} of the files didn't fit on ${THIS_DEVICE}`,
+    detail: `They need ${sizeWords(needed)} free, counting the other files still arriving. Free up space, then try them again in Transfers.`,
+  };
+}
+
+/** Why a file is not sent, in the list: the computer has no room for it. */
+export function noRoomThereReason(computerName: string, needed: number, free: number): string {
+  return `${computerName} needs ${sizeWords(needed)} free for it and has ${sizeWords(free)}. Free up space there, then try again.`;
+}
+
+/** Why a file is not saved, in the list: it doesn't fit on this phone. */
+export function noRoomHereReason(needed: number): string {
+  return `It needs ${sizeWords(needed)} free on ${THIS_DEVICE}, counting the other files still arriving. Free up space, then try again.`;
+}
+
+/** Files that waited in a closed app for more than a day ask before they go. */
+export function waitedLongReason(direction: TransferDirection): string {
+  return `It waited for more than a day. Try again to ${direction === 'upload' ? 'send' : 'save'} it.`;
+}
+
+/** Files of one Send or Save that could not be moved: the reason of the only one, or how many. */
+export function notMovedWords(direction: TransferDirection, files: readonly { name: string; reason: string }[]): { title: string; detail: string } {
+  const couldnt = direction === 'upload' ? "Couldn't send" : "Couldn't save";
+  if (files.length === 1) return { title: `${couldnt} ${files[0]!.name}`, detail: files[0]!.reason };
+  return { title: `${couldnt} ${files.length} of the files`, detail: 'Each is in Transfers with its reason. You can try them all again there.' };
+}
+
 /** Why a transfer is paused, as native reports it; unknown after a restart. */
 export type PauseReason = PausedEvent['reason'];
 
@@ -137,6 +167,13 @@ export function failureWords(code: TransferErrorCode, direction: TransferDirecti
     case 'internal':
       return { message: 'AuthDeck hit a problem moving this file.', canRetry: true };
   }
+}
+
+/** A stopped upload that can't go on where it stopped, but whose file this phone can send from the start; null for other codes. */
+export function freshStartWords(code: TransferErrorCode, computerName: string): FailureWords | null {
+  if (code === 'source_changed') return { message: `The file changed on ${THIS_DEVICE} while it was being sent. Try again to send it as it is now.`, canRetry: true };
+  if (code === 'transfer_unknown' || code === 'unknown_transfer') return { message: `${computerName} no longer has this transfer. Try again to send the file from the start.`, canRetry: true };
+  return null;
 }
 
 /** A transfer the computer forgot (cancelled there, or ended after a long pause). */

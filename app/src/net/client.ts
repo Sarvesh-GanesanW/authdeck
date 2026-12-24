@@ -60,6 +60,8 @@ export class RequestError extends Error {
    * anyone on the network, so it is only a hint.
    */
   readonly fromComputer: boolean;
+  /** The computer said how long to wait before asking again (`rate_limited`). */
+  retryAfterMs?: number;
   constructor(code: ErrorCode | 'offline', message: string, hint?: string, fromComputer = false) {
     super(message);
     this.code = code;
@@ -72,7 +74,10 @@ export class RequestError extends Error {
    */
   static fromComputer(e: unknown): RequestError {
     if (!isProtocolError(e)) return new RequestError('failed', NOT_UNDERSTOOD.message, NOT_UNDERSTOOD.hint, true);
-    return new RequestError(e.code, e.message, e.hint, true);
+    const error = new RequestError(e.code, e.message, e.hint, true);
+    // A time that makes no sense is as good as none: the error itself is still what it says.
+    if (typeof e.retryAfterMs === 'number' && e.retryAfterMs >= 0) error.retryAfterMs = e.retryAfterMs;
+    return error;
   }
 }
 
