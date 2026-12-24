@@ -80,7 +80,7 @@ describe('no part of Google in the Android app', () => {
     assert.deepEqual(findings(dirs), ['expo-image-picker: android/src/main/AndroidManifest.xml']);
   });
 
-  test('the request in the picker is taken out of the app', async () => {
+  test('the requests to Play services, for a photo picker and an emoji font, are taken out of the app', async () => {
     const appJson = JSON.parse(read(path.join(appDir, 'app.json'))).expo;
     assert.ok(appJson.plugins.includes('./plugins/withoutPlayServices'));
     const picker = withoutComments(read(path.join(appDir, 'node_modules/expo-image-picker/android/src/main/AndroidManifest.xml')));
@@ -90,7 +90,12 @@ describe('no part of Google in the Android app', () => {
     const config = withoutPlayServices({ name: 'AuthDeck', slug: 'authdeck' });
     const before = { manifest: { $: {}, application: [{ $: { 'android:name': '.MainApplication' } }] } };
     const { modResults } = await config.mods.android.manifest({ modRequest: {}, modResults: before, name: '', slug: '' });
-    assert.deepEqual(modResults.manifest.application[0].service, [{ $: { 'android:name': asked[0], 'tools:node': 'remove' } }]);
+    const [application] = modResults.manifest.application;
+    assert.deepEqual(application.service, [{ $: { 'android:name': asked[0], 'tools:node': 'remove' } }]);
+    // AndroidX's emoji library asks Play services for a font at every start of an app that keeps this part.
+    assert.equal(application.provider.length, 1);
+    assert.equal(application.provider[0].$['android:name'], 'androidx.startup.InitializationProvider');
+    assert.deepEqual(application.provider[0]['meta-data'], [{ $: { 'android:name': 'androidx.emoji2.text.EmojiCompatInitializer', 'tools:node': 'remove' } }]);
   });
 
   test('expo-camera, which reads codes with ML Kit, stays out of Android', () => {
