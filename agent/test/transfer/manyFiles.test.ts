@@ -359,6 +359,21 @@ describe('files that wait for a phone while the computer is restarted', () => {
     assert.equal((await refusal(h.ask('file.pull', { offerId }))).code, 'not_found');
   });
 
+  it('a half-received file that was deleted meanwhile ends with a reason, and does not fail for ever', async () => {
+    const root = tempDir('authdeck-many-');
+    let h = await startRig({}, root);
+    const content = Buffer.alloc(MIB + 1, 'x');
+    const offer = await h.ask('file.offer', { name: 'a.bin', size: content.length, chunkSize: MIB });
+    await h.call('PUT', `/ft/v1/transfers/${offer.transferId}/chunks/0`, offer.token, content.subarray(0, MIB));
+    await stop?.();
+    fs.unlinkSync(path.join(h.receiveDir, '.authdeck-partial', `${offer.transferId}.part`));
+    h = await restarted(root);
+    const { token } = await h.ask('file.token', { transferId: offer.transferId });
+    const reply = await h.call('PUT', `/ft/v1/transfers/${offer.transferId}/chunks/1`, token, content.subarray(MIB));
+    assert.deepEqual([reply.status, reply.body.error], [409, 'part_replaced']);
+    assert.equal((await refusal(h.ask('file.token', { transferId: offer.transferId }))).code, 'not_found', 'so the phone sends it from the start');
+  });
+
   it('a damaged or foreign record of one is dropped', async () => {
     const root = tempDir('authdeck-many-');
     let h = await startRig({}, root);

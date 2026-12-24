@@ -417,7 +417,9 @@ export class TransferRoutes {
       opened = await handle;
     } catch (err) {
       if (this.openFiles.get(record.id) === handle) this.openFiles.delete(record.id);
-      const isTampered = err instanceof UnsafePartialDirError || (err as NodeJS.ErrnoException).code === 'ELOOP';
+      const { code } = err as NodeJS.ErrnoException;
+      // Gone altogether counts too: no later try would find it.
+      const isTampered = err instanceof UnsafePartialDirError || code === 'ELOOP' || code === 'ENOENT';
       if (isTampered) throw new PartTamperedError();
       throw err;
     }
@@ -435,7 +437,7 @@ export class TransferRoutes {
       this.ctx.log(`File transfer: the unfinished file for "${record.name}" was replaced by something else on the computer; the transfer was stopped.`);
       await this.ctx.failed(record);
     }
-    return new HttpError(409, 'part_replaced', 'The unfinished file on the computer was replaced by another program; send the file again.');
+    return new HttpError(409, 'part_replaced', 'The unfinished file on the computer was deleted or replaced by another program; send the file again.');
   }
 
   /**
