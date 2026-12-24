@@ -9,6 +9,8 @@ private const val BLOCK = 8
 private const val AROUND = 2
 /** A part of the picture with less difference than this between dark and light holds no code. */
 private const val LEAST_CONTRAST = 20
+/** Pixels from one look to the next on the way to an edge, at the least. */
+private const val EDGE_STEP = 0.25
 
 /** A grey picture: one byte for each pixel, 0 is black. The bytes may be used again for the next picture. */
 internal class Grey(val data: ByteArray, val stride: Int, val width: Int, val height: Int) {
@@ -72,6 +74,26 @@ internal class Grey(val data: ByteArray, val stride: Int, val width: Int, val he
   /** Halfway between dark and light at this place. */
   fun middle(x: Double, y: Double): Int =
     middles()[(y.toInt() / BLOCK).coerceIn(0, down - 1) * across + (x.toInt() / BLOCK).coerceIn(0, across - 1)]
+
+  /**
+   * How far the outer edge of a corner mark lies from its middle in one direction: ink, paper, ink, and there it
+   * ends. -1 when that is farther than `most`.
+   */
+  fun edge(x: Double, y: Double, dx: Double, dy: Double, most: Double, middle: Int, lightInk: Boolean): Double {
+    var changes = 0; var ink = true
+    var way = 0.0
+    val step = maxOf(EDGE_STEP, most / 60)
+    while (way < most) {
+      way += step
+      val v = at(x + way * dx, y + way * dy)
+      val here = if (lightInk) v > middle else v < middle
+      if (here != ink) {
+        ink = here
+        if (++changes == 3) return way - step / 2
+      }
+    }
+    return -1.0
+  }
 
   /** The ink of the picture: its dark parts, or with `lightInk` its light ones. */
   fun ink(lightInk: Boolean): BitMatrix {

@@ -28,9 +28,11 @@ class QrReaderTest {
     for (kind in KINDS) for ((group, codes) in groups) {
       var read = 0; var all = 0
       val here = ArrayList<Double>()
-      for ((c, code) in codes.withIndex()) for (run in 0 until runs) {
-        val seed = 100_000L * (c + 1) + run
-        val picture = photograph(code, kind.shot(Random(seed), code), seed)
+      val seeds = codes.flatMapIndexed { c, code -> List(runs) { run -> code to 100_000L * (c + 1) + run } }
+      // Drawing the pictures takes far longer than reading them.
+      val pictures = seeds.parallelStream().map { (code, seed) -> photograph(code, kind.shot(Random(seed), code), seed) }.toArray()
+      for ((i, taken) in pictures.withIndex()) {
+        val code = seeds[i].first; val picture = taken as Picture
         val start = System.nanoTime()
         val text = reader.read(picture.grey, picture.width, picture.width, picture.height)
         here.add((System.nanoTime() - start) / 1e6)
@@ -65,8 +67,17 @@ class QrReaderTest {
   }
 
   @Test
+  fun keepsLettersOfEveryLanguage() {
+    val text = "otpauth://totp/Bücher 工作:zoë?secret=JBSWY3DPEHPK3PXP"
+    // Most sites write UTF-8 without saying so.
+    val bytes = String(text.toByteArray(), Charsets.ISO_8859_1)
+    val picture = photograph(drawn("Letters", bytes, ErrorCorrectionLevel.M), Shot(square = 12.0), 1)
+    assertEquals(text, QrReader().read(picture.grey, picture.width, picture.width, picture.height))
+  }
+
+  @Test
   fun takesPicturesOfAnySizeAndWithPaddedRows() {
-    val code = drawn("Letters", "otpauth://totp/Bücher 工作:ada?secret=JBSWY3DPEHPK3PXP", ErrorCorrectionLevel.M)
+    val code = drawn("Letters", "otpauth://totp/Example:ada?secret=JBSWY3DPEHPK3PXP", ErrorCorrectionLevel.M)
     val picture = photograph(code, Shot(square = 9.0), 1, 640, 480)
     val stride = 704
     // As a camera hands it over: rows padded to the stride, the last one without its padding.

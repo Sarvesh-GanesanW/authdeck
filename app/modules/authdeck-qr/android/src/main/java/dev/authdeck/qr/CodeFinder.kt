@@ -13,7 +13,7 @@ import kotlin.math.sqrt
 /** Marks looked at in one picture, the surest first. */
 private const val MOST_MARKS = 12
 /** Sets of three marks that are followed up in one picture. */
-private const val MOST_SETS = 5
+private const val MOST_SETS = 8
 /** How well the row of alternating squares has to match, 1 is perfectly. */
 private const val LEAST_TIMING = 0.35
 
@@ -86,16 +86,39 @@ private class Marks(private val picture: Grey, private val lightInk: Boolean) {
       val clear = clearness(x, y, wide / turned)
       if (clear > (best?.clear ?: 0.0)) best = Spot(x, y, wide / turned, clear)
     }
-    return best
+    return best ?: slanted(x, y, wide)
+  }
+
+  /**
+   * The same for a mark seen from the side, which is no square any more: along every line from its middle the
+   * edges still lie at one and a half, two and a half and three and a half squares.
+   */
+  private fun slanted(x: Double, y: Double, wide: Double): Spot? {
+    val middle = picture.middle(x, y)
+    if (middle < 0) return null
+    val reach = DoubleArray(CIRCLE.size)
+    for (i in reach.indices) {
+      reach[i] = picture.edge(x, y, CIRCLE[i].first, CIRCLE[i].second, 6 * wide, middle, lightInk)
+      // The middle square and the ring are wider than this in every direction, so most false marks end here.
+      if (reach[i] < 1.7 * wide * 0.5) return null
+    }
+    val square = reach.average() / 3.5
+    if (square !in 0.4 * wide..1.6 * wide) return null
+    val clear = clearness(x, y) { reach[it] / 3.5 }
+    return if (clear > 0) Spot(x, y, square, clear) else null
   }
 
   /**
    * How much a mark stands out, in grey steps; 0 or less is no mark. Whichever way it is turned, everything
    * within one square of its middle is ink, and a circle at a little more than two squares runs through paper.
    */
-  private fun clearness(x: Double, y: Double, square: Double): Double {
+  private fun clearness(x: Double, y: Double, square: Double) = clearness(x, y) { square }
+
+  private inline fun clearness(x: Double, y: Double, squareTowards: (Int) -> Double): Double {
     var inside = 0.0; var around = 0.0; var insideSquares = 0.0; var aroundSquares = 0.0
-    for ((dx, dy) in CIRCLE) {
+    for (i in CIRCLE.indices) {
+      val (dx, dy) = CIRCLE[i]
+      val square = squareTowards(i)
       val a = picture.at(x + dx * square * 0.9, y + dy * square * 0.9); val b = picture.at(x + dx * square * 2.15, y + dy * square * 2.15)
       inside += a; around += b; insideSquares += a * a; aroundSquares += b * b
     }
@@ -123,13 +146,14 @@ private class Marks(private val picture: Grey, private val lightInk: Boolean) {
           if (state < 0 || state > 4) break
         }
         n[state]++; i++
-        if (n[state] > expected) return null
+        if (n[state] > 1.3 * expected) return null
       }
       if (side < 0) middle = n[2]
     }
     if (!like(n)) return null
     val total = n.sum()
-    if (5 * abs(total - expected) > 3 * expected) return null
+    // A code seen from the side is up to twice as long one way as the other.
+    if (total > 2.4 * expected || expected > 2.4 * total) return null
     // The ink in the middle runs from `middle - 1` pixels before this one to the end of the run.
     val start = (if (dx == 1) x0 else y0) - middle + 1
     return start + n[2] / 2.0 to total
@@ -150,29 +174,26 @@ internal object CodeFinder {
     val marks = Marks(picture, lightInk).all().take(MOST_MARKS)
     val sets = ArrayList<Corners>()
     for (i in marks.indices) for (j in i + 1 until marks.size) for (k in j + 1 until marks.size) {
+      // Seen from the side, any of the three may be the one between the other two.
       corners(marks[i], marks[j], marks[k])?.let(sets::add)
+      corners(marks[j], marks[i], marks[k])?.let(sets::add)
+      corners(marks[k], marks[i], marks[j])?.let(sets::add)
     }
     sets.sortBy { it.doubt }
     return sets.take(MOST_SETS)
   }
 
-  private fun corners(a: Spot, b: Spot, c: Spot): Corners? {
-    val small = minOf(a.square, b.square, c.square); val large = maxOf(a.square, b.square, c.square)
+  /** The set with `first` as the mark at the top left, or null when no code lies like that. */
+  private fun corners(first: Spot, one: Spot, two: Spot): Corners? {
+    val small = minOf(first.square, one.square, two.square); val large = maxOf(first.square, one.square, two.square)
     if (large > 1.9 * small) return null
-    val ab = hypot(a.x - b.x, a.y - b.y); val bc = hypot(b.x - c.x, b.y - c.y); val ca = hypot(c.x - a.x, c.y - a.y)
-    // The mark across from the longest side is the one at the top left.
-    val (first, one, two) = when {
-      bc >= ab && bc >= ca -> Triple(a, b, c)
-      ca >= ab && ca >= bc -> Triple(b, a, c)
-      else -> Triple(c, a, b)
-    }
     val x1 = one.x - first.x; val y1 = one.y - first.y; val x2 = two.x - first.x; val y2 = two.y - first.y
     val l1 = hypot(x1, y1); val l2 = hypot(x2, y2)
-    val square = (a.square + b.square + c.square) / 3
+    val square = (first.square + one.square + two.square) / 3
     if (minOf(l1, l2) < 10 * small || maxOf(l1, l2) > 190 * large || maxOf(l1, l2) > 2.2 * minOf(l1, l2)) return null
     val slope = abs(x1 * x2 + y1 * y2) / (l1 * l2)
-    if (slope > 0.55) return null
-    val doubt = (large - small) / square + abs(l1 - l2) / maxOf(l1, l2) + slope + 1 - minOf(a.clear, b.clear, c.clear) / maxOf(a.clear, b.clear, c.clear)
+    if (slope > 0.75) return null
+    val doubt = (large - small) / square + abs(l1 - l2) / maxOf(l1, l2) + slope + 1 - minOf(first.clear, one.clear, two.clear) / maxOf(first.clear, one.clear, two.clear)
     return if (x1 * y2 - y1 * x2 > 0) Corners(first, one, two, doubt) else Corners(first, two, one, doubt)
   }
 
@@ -210,17 +231,7 @@ internal object CodeFinder {
 
   private fun edge(picture: Grey, mark: Spot, dx: Double, dy: Double, lightInk: Boolean): Double {
     val middle = picture.middle(mark.x, mark.y)
-    if (middle < 0) return -1.0
-    val step = 0.25
-    var changes = 0; var ink = true
-    var at = 0.0
-    while (at < mark.square * 6) {
-      at += step
-      val v = picture.at(mark.x + at * dx, mark.y + at * dy)
-      val here = if (lightInk) v > middle else v < middle
-      if (here != ink) { ink = here; if (++changes == 3) return at - step / 2 }
-    }
-    return -1.0
+    return if (middle < 0) -1.0 else picture.edge(mark.x, mark.y, dx, dy, mark.square * 6, middle, lightInk)
   }
 
   /** Squares with a middle mark of their own, in larger codes: the places of the middles. */

@@ -14,12 +14,11 @@ class QrReader {
   private val decoder = Decoder()
   /** Room for the smaller copies of a picture, used again for the next one. */
   private val smaller = arrayOfNulls<ByteArray>(SMALLER)
-  private var pictures = 0
 
   /**
-   * The text of a code in this picture, or null. Codes are looked for in copies of a half, a quarter and an
-   * eighth of the size, where noise and the pixels of a screen are gone. Codes with squares of two or three
-   * pixels only show in the full size, which takes longest, so that is done for every second picture.
+   * The text of a code in this picture, or null. Codes are looked for in copies of a quarter, a half and an
+   * eighth of the size first, where noise and the pixels of a screen are gone. Codes with squares of two or
+   * three pixels only show in the full size, which takes longest and comes last.
    */
   @Synchronized
   fun read(grey: ByteArray, stride: Int, width: Int, height: Int): String? {
@@ -27,7 +26,7 @@ class QrReader {
     sizes.add(Grey(grey, stride, width, height))
     for (i in 0 until SMALLER) sizes.add(sizes[i].half(smaller[i]).also { smaller[i] = it.data })
     for (i in ORDER) read(sizes[i], sizes[i - 1])?.let { return it }
-    return if (pictures++ % 2 == 0) read(sizes[0], null) else null
+    return read(sizes[0], null)
   }
 
   /** `finer` is the same picture with twice the width. */
