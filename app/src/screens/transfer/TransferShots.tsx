@@ -11,7 +11,7 @@ import { useStore } from '../../state/store';
 import { starterDeck } from '../../state/templates';
 import type { ColorwayId } from '../../theme/colorways';
 import { transfers } from '../../transfer/app';
-import { MANY_FILES, SAMPLE_RECORDS, type SampleDrive } from '../../transfer/samples';
+import { MANY_FILES, SAMPLE_RECORDS, type SampleDrive, type SampleRecord } from '../../transfer/samples';
 import { failureWords, noRoomOnPhone } from '../../transfer/words';
 import { ComputerSheet } from '../settings/ComputerSheet';
 import { useTransferUi } from './parts';
@@ -22,6 +22,7 @@ export type TransferShot =
   | 'transfers'
   | 'transfers-offers'
   | 'transfers-many'
+  | 'transfers-stopped'
   | 'transfers-empty'
   | 'incoming-one'
   | 'incoming-many'
@@ -91,7 +92,9 @@ async function apply(shot: TransferShot): Promise<void> {
   await controller.start();
   controller.stop();
   drive.busy = shot === 'transfers';
-  drive.records = shot === 'transfers' || shot === 'deck' ? [...SAMPLE_RECORDS] : shot === 'transfers-offers' ? SAMPLE_RECORDS.slice(0, 1) : [];
+  const stopped = SAMPLE_RECORDS.filter((record) => record.state === 'failed' && record.error !== 'unreachable');
+  const records: Partial<Record<TransferShot, SampleRecord[]>> = { transfers: SAMPLE_RECORDS, deck: SAMPLE_RECORDS, 'transfers-offers': SAMPLE_RECORDS.slice(0, 1), 'transfers-stopped': stopped };
+  drive.records = [...(records[shot] ?? [])];
   await controller.start();
   dressRows();
 
@@ -108,7 +111,12 @@ async function apply(shot: TransferShot): Promise<void> {
     useTransferUi.getState().openList();
     for (const one of OFFERS.slice(0, 2)) await offer(one);
   }
-  if (shot === 'transfers-many') await controller.send(MANY_FILES.map((file, i) => ({ ...file, uri: `content://many/${i}` })));
+  const many = MANY_FILES.map((file, i) => ({ ...file, uri: `content://many/${i}` }));
+  if (shot === 'transfers-many') await controller.send(many);
+  if (shot === 'transfers-stopped') {
+    drive.full = true;
+    await controller.send(many.slice(0, 3));
+  }
   if (shot.startsWith('share')) {
     drive.shared.push(...SHARED);
     await controller.takeShared();

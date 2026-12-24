@@ -72,7 +72,7 @@ export function harness(
     now?: () => number;
     /** Bytes downloads may still take on this phone; unknown unless given. */
     roomHere?: () => number;
-    sizeOf?: (uri: string) => number | null;
+    sizeOf?: (uri: string, isWrong: boolean) => number | null;
     onScreen?: () => boolean;
     beforeTransfer?: () => Promise<void>;
   } = {},

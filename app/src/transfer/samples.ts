@@ -46,8 +46,8 @@ export const SAMPLE_RECORDS: SampleRecord[] = [
   }),
 ];
 
-/** Many files at once: more than fit on a screen, most of them waiting for their turn. */
-export const MANY_FILES = Array.from({ length: 24 }, (_, i) => ({ name: `PXL_202611${String(i + 1).padStart(2, '0')}_0815${String(i).padStart(2, '0')}.jpg`, size: (3 + (i % 5)) * MB }));
+/** Many files at once: more than the list draws, most of them waiting for their turn. */
+export const MANY_FILES = Array.from({ length: 60 }, (_, i) => ({ name: `PXL_20261124_0815${String(i).padStart(2, '0')}.jpg`, size: (3 + (i % 5)) * MB }));
 
 type Listener = (event: never) => void;
 

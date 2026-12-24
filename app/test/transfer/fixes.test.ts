@@ -211,6 +211,8 @@ describe('row and owner registration before native start + rollback on failure',
     assert.equal(h.controller.view().rows.length, 0);
     assert.deepEqual(h.saved().owners, {});
     assert.match(h.notices.at(-1)!.detail!, /needs 2 GB free/);
+    assert.deepEqual(h.link.sentOf('file.cancel'), [], 'it can be tried again');
+    await h.controller.removeStopped();
     assert.deepEqual(h.link.sentOf('file.cancel'), [{ transferId: id(10) }]);
   });
 

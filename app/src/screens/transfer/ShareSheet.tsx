@@ -12,8 +12,11 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Group, ROW_PAD } from '../settings/rows';
-import { FileLine } from './parts';
-import { sharedSummary } from './view';
+import { FileLine, MoreRow } from './parts';
+import { firstOf, sharedSummary } from './view';
+
+/** Files drawn; the line under the title counts them all. */
+const FILES_SHOWN = 20;
 
 const report = (err: unknown) => {
   haptics.error();
@@ -34,6 +37,7 @@ export function ShareSheet() {
         ? `${computer.name} isn't connected. AuthDeck keeps trying; Send works once it is.`
         : null;
   const cancel = () => transfers?.dismissShared();
+  const { first, more } = firstOf(items, FILES_SHOWN);
   return (
     <Sheet
       visible={items.length > 0}
@@ -63,11 +67,12 @@ export function ShareSheet() {
         </Text>
       ) : null}
       <Group>
-        {items.map((item) => (
+        {first.map((item) => (
           <View key={item.uri} style={{ paddingHorizontal: ROW_PAD, paddingVertical: 12 }}>
             <FileLine name={item.name} size={item.size} />
           </View>
         ))}
+        {more > 0 ? <MoreRow count={more} /> : null}
       </Group>
     </Sheet>
   );

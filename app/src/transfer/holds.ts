@@ -36,6 +36,11 @@ export class Holds {
     return left > 0 && left <= LONGEST_WAIT_MS ? left : 0;
   }
 
+  /** How often in a row this computer was held without taking anything in between. */
+  refusals(agentId: string): number {
+    return this.held.get(agentId)?.refusals ?? 0;
+  }
+
   /** A computer was held and has taken nothing since. */
   get any(): boolean {
     return this.held.size > 0;

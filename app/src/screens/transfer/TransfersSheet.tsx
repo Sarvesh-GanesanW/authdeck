@@ -1,15 +1,18 @@
 /**
  * Every transfer this phone knows, one row each: what it is, where it goes, how far it is and why it
- * waits, with Pause, Resume, Try again or Open in words and a cross that cancels or removes it.
+ * waits, with Pause, Resume, Try again or Open in words and a cross that cancels or removes it. Above
+ * them what waits for the person: offers, and files that did not get through, with the reason.
  */
+import { memo, type ReactNode, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
 import { haptics } from '../../lib/haptics';
-import { useStore } from '../../state/store';
+import { useActiveComputer, useStore } from '../../state/store';
 import { transfers, useTransfers } from '../../transfer/app';
-import { isFinished, MAX_RUNNING_TRANSFERS, type TransferRow } from '../../transfer/controller';
+import type { IncomingOffer, QueuedSend, TransferRow, UnsentFile } from '../../transfer/controller';
 import { openReceivedFile } from '../../transfer/open';
+import { directionWords, sizeWords } from '../../transfer/words';
 import { useLive } from '../../state/live';
 import { Art, Pictured } from '../../ui/art';
 import { GhostButton, IconButton } from '../../ui/controls';
@@ -18,9 +21,9 @@ import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { Group, ROW_PAD, Section } from '../settings/rows';
-import { OfferRow, SAVED_WHERE } from './IncomingSheet';
-import { FileLine, FileName, ProgressTrack } from './parts';
-import { ACTION_LABELS, type RowAction, rowView } from './view';
+import { AnswerAll, OfferRow, SAVED_WHERE } from './IncomingSheet';
+import { FileLine, FileName, MoreRow, ProgressTrack } from './parts';
+import { ACTION_LABELS, firstOf, type RowAction, rowGroups, rowView, stoppedTitle, triesAgain, waitingWords } from './view';
 
 const ACTION_ICONS: Record<RowAction, GlyphName> = {
   pause: 'pause',
@@ -35,6 +38,12 @@ const report = (title: string) => (err: unknown) => {
   haptics.error();
   useLive.getState().showToast({ tone: 'fail', title, detail: err instanceof Error ? err.message : String(err) });
 };
+
+/** A button's work, with what to say when it fails. */
+function press(work: () => Promise<void> | undefined, title: string): void {
+  haptics.tick();
+  work()?.catch(report(title));
+}
 
 function runAction(row: TransferRow, action: RowAction): void {
   const controller = transfers;
@@ -52,14 +61,12 @@ function runAction(row: TransferRow, action: RowAction): void {
   actions[action]().catch(report(action === 'open' ? `Couldn't open ${row.savedName ?? row.name}` : `Couldn't ${ACTION_LABELS[action].toLowerCase()} ${row.name}`));
 }
 
+/** Rows drawn of the files that wait, and of the finished ones to begin with: a thousand rows would take seconds to draw. */
+const WAITING_SHOWN = 20;
+const FINISHED_SHOWN = 30;
+
 export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const rows = useTransfers((view) => view.rows);
-  const offers = useTransfers((view) => view.incoming);
-  const queued = useTransfers((view) => view.queued);
-  const queuedSends = useTransfers((view) => view.queuedSends);
-  const waiting = queued.length + queuedSends.length;
-  const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
-  const anyFinished = rows.some(isFinished);
+  const anyOver = useTransfers((view) => rowGroups(view.rows).over.length > 0);
   return (
     <Sheet
       visible={visible}
@@ -68,71 +75,154 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
       subtitle="Files moving between this phone and your computers."
       maxWidth={640}
       tall
-      footer={anyFinished ? <GhostButton label="Clear finished" onPress={() => void transfers?.clearFinished().catch(report("Couldn't clear the list"))} /> : undefined}
+      footer={anyOver ? <GhostButton label="Clear finished" onPress={() => void transfers?.clearFinished().catch(report("Couldn't clear the list"))} /> : undefined}
     >
-      {offers.length > 0 ? (
-        <Section title="Waiting for you" footer={SAVED_WHERE}>
-          <Group>
-            {offers.map((offer) => (
-              <OfferRow key={offer.offerId} offer={offer} />
-            ))}
-          </Group>
-        </Section>
-      ) : null}
-      {waiting > 0 ? (
-        <Section title="Waiting to start" footer={`${MAX_RUNNING_TRANSFERS} files move at a time; these start as others finish.`}>
-          <Group>
-            {queued.map((offer) => (
-              <QueuedRow key={offer.offerId} name={offer.name} size={offer.size} onCancel={async () => transfers?.decline(offer.offerId)} />
-            ))}
-            {queuedSends.map((queuedSend) => (
-              <QueuedRow key={queuedSend.sendId} name={queuedSend.file.name} size={queuedSend.file.size} onCancel={async () => transfers?.cancelQueuedSend(queuedSend.sendId)} />
-            ))}
-          </Group>
-        </Section>
-      ) : null}
-      {rows.length === 0 && offers.length === 0 && waiting === 0 ? (
-        <View style={{ paddingVertical: 12 }}>
-          <Pictured art={<Art name="empty" size={188} />}>
-            <Text variant="heading" style={{ textAlign: 'center' }}>
-              Nothing sent or received yet
-            </Text>
-            <Text tone="dim" style={{ textAlign: 'center' }}>
-              Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.
-            </Text>
-          </Pictured>
-        </View>
-      ) : rows.length === 0 ? null : (
-        <Group>
-          {rows.map((row) => (
-            <TransferRowView key={row.transferId} row={row} computerName={(row.agentId && names[row.agentId]) || 'Computer'} />
-          ))}
-        </Group>
-      )}
+      <TransferList />
     </Sheet>
   );
 }
 
-/** A saved offer or a send waiting for a free slot, with Cancel. */
-function QueuedRow({ name, size, onCancel }: { name: string; size: number; onCancel: () => Promise<void> }) {
-  const cancel = () => {
-    haptics.tick();
-    onCancel().catch(report(`Couldn't cancel ${name}`));
-  };
+/** Drawn only while the sheet is open, so the sheets that are closed don't follow every step of a transfer. */
+function TransferList() {
+  const { rows, incoming, queued, queuedSends, unsent } = useTransfers(
+    useShallow((view) => ({ rows: view.rows, incoming: view.incoming, queued: view.queued, queuedSends: view.queuedSends, unsent: view.unsent })),
+  );
+  const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
+  const [overShown, setOverShown] = useState(FINISHED_SHOWN);
+  const { underWay, stopped, over } = rowGroups(rows);
+  const rowOf = (row: TransferRow) => <TransferRowView key={row.transferId} row={row} computerName={(row.agentId && names[row.agentId]) || 'Computer'} />;
+
+  if (rows.length + incoming.length + queued.length + queuedSends.length + unsent.length === 0) return <NothingYet />;
+  const finished = firstOf(over, overShown);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 6 }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <FileLine name={name} size={size} />
-      </View>
-      <IconButton icon={ACTION_ICONS.cancel} onPress={cancel} label={`${ACTION_LABELS.cancel} ${name}`} />
+    <>
+      {incoming.length > 0 ? <WaitingForYou offers={incoming} /> : null}
+      {stopped.length + unsent.length > 0 ? (
+        <Stopped rows={stopped} unsent={unsent}>
+          {stopped.map(rowOf)}
+        </Stopped>
+      ) : null}
+      {underWay.length > 0 ? <Group>{underWay.map(rowOf)}</Group> : null}
+      {queued.length + queuedSends.length > 0 ? <WaitingToStart queued={queued} queuedSends={queuedSends} /> : null}
+      {over.length > 0 ? (
+        <Section title="Finished">
+          <Group>{finished.first.map(rowOf)}</Group>
+          {finished.more > 0 ? <GhostButton small label={`Show older ones (${finished.more})`} onPress={() => setOverShown(overShown + 2 * FINISHED_SHOWN)} /> : null}
+        </Section>
+      ) : null}
+    </>
+  );
+}
+
+function NothingYet() {
+  return (
+    <View style={{ paddingVertical: 12 }}>
+      <Pictured art={<Art name="empty" size={188} />}>
+        <Text variant="heading" style={{ textAlign: 'center' }}>
+          Nothing sent or received yet
+        </Text>
+        <Text tone="dim" style={{ textAlign: 'center' }}>
+          Send files from your computer&apos;s sheet here, or drop files on the AuthDeck Agent window on your computer.
+        </Text>
+      </Pictured>
     </View>
+  );
+}
+
+/** Offers the person has not answered. */
+function WaitingForYou({ offers }: { offers: readonly IncomingOffer[] }) {
+  const { first, more } = firstOf(offers, WAITING_SHOWN);
+  return (
+    <Section title="Waiting for you" footer={SAVED_WHERE}>
+      <Group>
+        {first.map((offer) => (
+          <OfferRow key={offer.offerId} offer={offer} />
+        ))}
+        {more > 0 ? <MoreRow count={more} /> : null}
+      </Group>
+      {offers.length > 1 ? <AnswerAll offers={offers} /> : null}
+    </Section>
+  );
+}
+
+/** What did not get through, each with its reason, and one button that tries all of it again. */
+function Stopped({ rows, unsent, children }: { rows: readonly TransferRow[]; unsent: readonly UnsentFile[]; children: ReactNode }) {
+  const { first, more } = firstOf(unsent, WAITING_SHOWN);
+  const again = triesAgain(rows, unsent);
+  // A transfer that stopped has a button of its own.
+  const needsButton = again > 1 || unsent.some((file) => file.canRetry);
+  return (
+    <Section title={stoppedTitle(rows, unsent)}>
+      <Group>
+        {children}
+        {first.map((file) => (
+          <UnsentRow key={file.key} file={file} />
+        ))}
+        {more > 0 ? <MoreRow count={more} /> : null}
+      </Group>
+      {rows.length + unsent.length > 1 || needsButton ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          {rows.length + unsent.length > 1 ? <GhostButton grow label="Remove all" onPress={() => press(() => transfers?.removeStopped(), "Couldn't remove them")} /> : null}
+          {needsButton ? (
+            <GhostButton grow icon={ACTION_ICONS.retry} label={again > 1 ? 'Try all again' : ACTION_LABELS.retry} onPress={() => press(() => transfers?.tryAllAgain(), "Couldn't try again")} />
+          ) : null}
+        </View>
+      ) : null}
+    </Section>
+  );
+}
+
+/** A file that could not be sent or saved: which, where it was to go, and why it didn't. */
+const UnsentRow = memo(function UnsentRow({ file }: { file: UnsentFile }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 8 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 1, paddingTop: 4 }}>
+        <FileName name={file.name} />
+        <Text variant="caption" tone="dim">
+          {`${directionWords(file.direction, file.computerName)}, ${sizeWords(file.size)}`}
+        </Text>
+        <Text variant="caption" tone="danger">
+          {file.reason}
+        </Text>
+      </View>
+      <IconButton icon={ACTION_ICONS.remove} onPress={() => press(() => transfers?.removeUnsent(file.key), `Couldn't remove ${file.name}`)} label={`${ACTION_LABELS.remove} ${file.name}`} />
+    </View>
+  );
+});
+
+/** Files that start by themselves, and why they wait. */
+function WaitingToStart({ queued, queuedSends }: { queued: readonly IncomingOffer[]; queuedSends: readonly QueuedSend[] }) {
+  const held = useTransfers((view) => view.held);
+  const isOnline = useLive((s) => s.status === 'online');
+  const computer = useActiveComputer();
+  const waiting = [
+    ...queued.map(({ offerId, agentId, computerName, name, size }) => ({ key: offerId, agentId, computerName, name, size, cancel: () => transfers?.decline(offerId) })),
+    ...queuedSends.map(({ sendId, agentId, computerName, file }) => ({ key: sendId, agentId, computerName, name: file.name, size: file.size, cancel: async () => transfers?.cancelQueuedSend(sendId) })),
+  ];
+  const { first, more } = firstOf(waiting, WAITING_SHOWN);
+  return (
+    <Section title="Waiting to start" footer={waitingWords(waiting, isOnline ? computer : null, held)}>
+      <Group>
+        {first.map(({ key, name, size, cancel }) => (
+          <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 6 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <FileLine name={name} size={size} />
+            </View>
+            <IconButton icon={ACTION_ICONS.cancel} onPress={() => press(cancel, `Couldn't cancel ${name}`)} label={`${ACTION_LABELS.cancel} ${name}`} />
+          </View>
+        ))}
+        {more > 0 ? <MoreRow count={more} /> : null}
+      </Group>
+      {waiting.length > 1 ? <GhostButton small label="Cancel all that wait" onPress={() => press(() => transfers?.cancelWaiting(), "Couldn't cancel them")} /> : null}
+    </Section>
   );
 }
 
 /** Cancelling and removing are the cross at the end of the row; everything else says what it does. */
 const inWords = (action: RowAction) => action !== 'cancel' && action !== 'remove';
 
-function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
+/** Drawn again only when its own transfer changed. */
+const TransferRowView = memo(function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
   const cw = useColorway();
   const view = rowView(row, computerName, Platform.OS);
   const act = (action: RowAction) => () => runAction(row, action);
@@ -183,4 +273,4 @@ function TransferRowView({ row, computerName }: { row: TransferRow; computerName
       ) : null}
     </View>
   );
-}
+});

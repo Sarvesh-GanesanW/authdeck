@@ -275,7 +275,7 @@ describe('the phone runs out of room', () => {
     });
   });
 
-  it('a download native refuses at start for room is told the same way, and the computer drops it', async () => {
+  it('a download native refuses at start for room is told the same way, and the computer drops it once it is taken off the list', async () => {
     const h = harness();
     pullsAnswer(h);
     h.native.startDownload = async () => {
@@ -287,6 +287,8 @@ describe('the phone runs out of room', () => {
     assert.equal(h.controller.view().rows.length, 0);
     assert.match(h.notices.at(-1)!.title, /didn't fit on this phone/);
     assert.match(h.notices.at(-1)!.detail!, /needs 2 GB free/);
+    assert.deepEqual(h.link.sentOf('file.cancel'), []);
+    await h.controller.removeStopped();
     assert.deepEqual(h.link.sentOf('file.cancel'), [{ transferId: id(101) }]);
   });
 });

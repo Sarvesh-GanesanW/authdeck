@@ -1,7 +1,7 @@
 /**
  * A computer wants to send this phone files: Save or Decline each, or Save all. Offers that arrive
  * while the sheet is open join the list. Closing the sheet answers nothing: the offers wait in the
- * Transfers sheet, and the computer drops them after 10 minutes.
+ * Transfers sheet until the computer takes them back (docs/file-transfer.md).
  */
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -14,16 +14,19 @@ import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Group, ROW_PAD } from '../settings/rows';
-import { FileLine } from './parts';
-import { incomingSentence } from './view';
+import { FileLine, MoreRow } from './parts';
+import { firstOf, incomingSentence } from './view';
+
+/** Offers drawn; the sheet names how many there are and answers them all. */
+const OFFERS_SHOWN = 20;
 
 const report = (err: unknown) => {
   haptics.error();
   useLive.getState().showToast({ tone: 'fail', title: "Couldn't answer the computer", detail: err instanceof Error ? err.message : String(err) });
 };
 
-const save = (offerId: string) => void transfers?.save(offerId).catch(report);
-const decline = (offerId: string) => void transfers?.decline(offerId).catch(report);
+const save = (offers: readonly IncomingOffer[]) => void transfers?.saveAll(offers.map((offer) => offer.offerId)).catch(report);
+const decline = (offers: readonly IncomingOffer[]) => void transfers?.declineAll(offers.map((offer) => offer.offerId)).catch(report);
 
 /** Where saved files land, in the words of each phone's own file app. */
 export const SAVED_WHERE =
@@ -35,7 +38,7 @@ export function IncomingSheet() {
   const [setAside, setSetAside] = useState<ReadonlySet<string>>(new Set());
   const offers = allOffers.filter((offer) => !setAside.has(offer.offerId));
   const only = offers.length === 1 ? offers[0]! : null;
-  const declineAll = () => offers.forEach((offer) => decline(offer.offerId));
+  const { first, more } = firstOf(offers, OFFERS_SHOWN);
   const close = () => setSetAside(new Set(allOffers.map((offer) => offer.offerId)));
   return (
     <Sheet
@@ -45,14 +48,14 @@ export function IncomingSheet() {
       maxWidth={600}
       footer={
         <View style={{ flexDirection: 'row', gap: 12 }}>
-          <GhostButton grow label={only ? 'Decline' : 'Decline all'} onPress={declineAll} />
+          <GhostButton grow label={only ? 'Decline' : 'Decline all'} onPress={() => decline(offers)} />
           <PrimaryButton
             grow
             label={only ? 'Save' : 'Save all'}
             icon="download"
             onPress={() => {
               haptics.tick();
-              offers.forEach((offer) => save(offer.offerId));
+              save(offers);
             }}
           />
         </View>
@@ -66,12 +69,23 @@ export function IncomingSheet() {
       </View>
       {only ? null : (
         <Group>
-          {offers.map((offer) => (
+          {first.map((offer) => (
             <OfferRow key={offer.offerId} offer={offer} />
           ))}
+          {more > 0 ? <MoreRow count={more} /> : null}
         </Group>
       )}
     </Sheet>
+  );
+}
+
+/** One answer for several offers. */
+export function AnswerAll({ offers }: { offers: readonly IncomingOffer[] }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 12 }}>
+      <GhostButton grow label="Decline all" onPress={() => decline(offers)} />
+      <GhostButton grow label="Save all" icon="download" onPress={() => save(offers)} />
+    </View>
   );
 }
 
@@ -80,8 +94,8 @@ export function OfferRow({ offer }: { offer: IncomingOffer }) {
     <View style={{ gap: 8, paddingHorizontal: ROW_PAD, paddingVertical: 10 }}>
       <FileLine name={offer.name} size={offer.size} />
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
-        <GhostButton small label="Decline" accessibilityLabel={`Decline ${offer.name}`} onPress={() => decline(offer.offerId)} />
-        <GhostButton small label="Save" accessibilityLabel={`Save ${offer.name}`} icon="download" onPress={() => save(offer.offerId)} />
+        <GhostButton small label="Decline" accessibilityLabel={`Decline ${offer.name}`} onPress={() => decline([offer])} />
+        <GhostButton small label="Save" accessibilityLabel={`Save ${offer.name}`} icon="download" onPress={() => save([offer])} />
       </View>
     </View>
   );

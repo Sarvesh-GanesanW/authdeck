@@ -111,6 +111,35 @@ describe('the computer says "too many"', () => {
     assert.deepEqual(h.notices, []);
   });
 
+  it('one that keeps saying no is quoted while the files wait, and no longer once it takes one', async () => {
+    for (const told of [5_000, undefined]) {
+      const h = harness();
+      let isFull = true;
+      const words = 'This device already has 16 transfers open. Finish or cancel some first.';
+      computer(h, (method) => (isFull && method === 'file.offer' ? Object.assign(new LinkError('rate_limited', words), told ? { retryAfterMs: told } : {}) : null));
+      await h.controller.start();
+      await h.controller.send(files(1));
+      assert.equal(h.controller.view().held, null, 'a short wait needs no word');
+      for (let i = 0; i < 4; i++) await pass(5_000);
+      assert.deepEqual(h.controller.view().held, { agentId: MAC.agentId, words });
+      assert.deepEqual(h.notices, []);
+      isFull = false;
+      for (let i = 0; i < 6; i++) await pass(5_000);
+      assert.equal(uploads(h).length, 1);
+      assert.equal(h.controller.view().held, null);
+      h.controller.stop();
+    }
+  });
+
+  it('a connection that breaks off is not quoted: the screen shows it anyway', async () => {
+    const h = harness();
+    computer(h, () => new LinkError('offline', 'The connection to the computer dropped.'));
+    await h.controller.start();
+    await h.controller.send(files(1));
+    for (let i = 0; i < 8; i++) await pass(30_000);
+    assert.equal(h.controller.view().held, null);
+  });
+
   it('a file coming in waits the same way', async () => {
     const h = harness();
     let left = 3;
@@ -506,10 +535,52 @@ describe('what can not be moved', () => {
     const { unsent } = h.controller.view();
     await h.controller.removeUnsent(unsent[1]!.key);
     assert.deepEqual(h.controller.view().unsent.map((f) => f.name), ['u1', 'u3']);
-    await h.controller.clearUnsent();
+    await h.controller.removeStopped();
     assert.deepEqual(h.controller.view().unsent, []);
     await mac.offers(1);
     assert.equal(h.controller.view().incoming.length, 1, 'the computer goes on as before');
+  });
+
+  it('a transfer that stopped leaves its place on the computer when it is taken off the list', async () => {
+    const h = harness();
+    computer(h);
+    await h.controller.start();
+    await h.controller.send(files(4));
+    const [first, second, third, fourth] = [...uploads(h), ...(await finishAll(h), uploads(h).slice(3))].map((u) => u.transferId);
+    h.native.emit('onFailed', { transferId: fourth, code: 'too_many_retries', message: 'x' });
+    await settle();
+    await h.controller.remove(first!);
+    assert.deepEqual(h.link.sentOf('file.cancel'), [], 'one that arrived has no place any more');
+    await h.controller.remove(fourth!);
+    assert.deepEqual(h.link.sentOf('file.cancel'), [{ transferId: fourth }], 'or 16 of them would keep every other file waiting');
+    assert.deepEqual(h.controller.view().rows.map((r) => r.transferId).sort(), [second, third].sort());
+  });
+
+  it('is not cleared away with the finished ones, and goes in one step of its own', async () => {
+    const h = harness();
+    const mac = computer(h);
+    let refuse = false;
+    h.link.on('file.offer', (p) => {
+      if (refuse) throw new LinkError('failed', 'No.');
+      return { transferId: id(700 + h.link.sent.length), token: token(1), port: 47475, spkiSha256: PIN, name: p.name, size: p.size, chunkSize: CHUNK };
+    });
+    await h.controller.start();
+    await h.controller.send(files(3));
+    const [done, failed, forgotten] = uploads(h).map((u) => u.transferId);
+    h.native.emit('onDone', { transferId: done, size: MB });
+    h.native.emit('onFailed', { transferId: failed, code: 'disk_full', message: 'x' });
+    h.native.emit('onFailed', { transferId: forgotten, code: 'transfer_unknown', message: 'x' });
+    refuse = true;
+    await h.controller.send(files(5).slice(3));
+    await h.controller.clearFinished();
+    assert.deepEqual(h.controller.view().rows.map((r) => r.state), ['failed', 'failed']);
+    assert.equal(h.controller.view().unsent.length, 2);
+
+    await mac.offers(1);
+    await h.controller.removeStopped();
+    assert.deepEqual([h.controller.view().rows, h.controller.view().unsent], [[], []]);
+    assert.deepEqual(h.link.sentOf('file.cancel'), [{ transferId: failed }], 'the computer forgot the other one itself');
+    assert.equal(h.controller.view().incoming.length, 1);
   });
 
   it('a full phone is seen before the file is asked for, so it can still be had later', async () => {
@@ -534,6 +605,62 @@ describe('what can not be moved', () => {
     room = 100 * MB;
     await h.controller.tryAllAgain();
     assert.deepEqual(downloads(h).map((d) => d.name), ['d1', 'd2', 'd3']);
+  });
+
+  it('where only the phone itself knows its room, one file finds out for the others, and it can be tried again too', async () => {
+    const h = harness();
+    const mac = computer(h);
+    const { startDownload } = h.native;
+    let isFull = true;
+    h.native.startDownload = async (start) => {
+      if (isFull && start.size > MB) throw nativeRefusal('insufficient_space', 'The phone needs more room.');
+      return startDownload.call(h.native, start);
+    };
+    await h.controller.start();
+    await mac.offers(3, 4 * MB);
+    await mac.offers(1, MB, 4);
+    await h.controller.saveAll();
+    assert.deepEqual(downloads(h).map((d) => d.name), ['d4'], 'a small one still fits');
+    assert.deepEqual(h.controller.view().unsent.map((f) => [f.name, f.canRetry]), [['d1', true], ['d2', true], ['d3', true]]);
+    assert.match(h.controller.view().unsent[0]!.reason, /needs 4 MB free on this phone/);
+    assert.deepEqual(h.link.sentOf('file.pull'), [{ offerId: id(1) }, { offerId: id(4) }], 'the others stay as they are on the computer');
+    assert.deepEqual(h.link.sentOf('file.cancel'), []);
+
+    isFull = false;
+    await h.controller.tryAllAgain();
+    await finishAll(h, 2);
+    assert.deepEqual(downloads(h).map((d) => d.name), ['d4', 'd1', 'd2', 'd3']);
+    assert.deepEqual(h.controller.view().unsent, []);
+  });
+
+  it('few of them keep their place on the computer, or no other file could start', async () => {
+    const h = harness();
+    const mac = computer(h);
+    h.native.startDownload = async () => {
+      throw nativeRefusal('insufficient_space');
+    };
+    await h.controller.start();
+    // Each is smaller than the last, so each may fit.
+    for (let i = 1; i <= 8; i++) await mac.offers(1, (20 - i) * MB, i);
+    await h.controller.saveAll();
+    assert.deepEqual(h.controller.view().unsent.map((f) => f.canRetry), [true, true, true, true, false, false, false, false]);
+    assert.match(h.controller.view().unsent[7]!.reason, /needs 12 MB free.*Send it again from there/);
+    assert.equal(h.link.sentOf('file.cancel').length, 4);
+  });
+
+  it('and one that is taken off the list instead is dropped on the computer', async () => {
+    const h = harness();
+    const mac = computer(h);
+    h.native.startDownload = async () => {
+      throw nativeRefusal('insufficient_space');
+    };
+    await h.controller.start();
+    await mac.offers(2);
+    await h.controller.saveAll();
+    await h.controller.removeStopped();
+    const [first, second] = h.link.sentOf('file.cancel') as { transferId?: string; offerId?: string }[];
+    assert.ok(first!.transferId, 'the one the computer has opened, by its transfer');
+    assert.deepEqual(second, { offerId: id(2) });
   });
 
   it('a file the computer no longer has is said so, and is not asked for in vain', async () => {
@@ -581,6 +708,33 @@ describe('a file that changes', () => {
     h.setComputer(MAC);
     await h.controller.computerChanged();
     assert.deepEqual(uploads(h).map((u) => [u.name, u.size]), [['log.txt', 4_000], ['x', 20]], 'one that can not be measured keeps its size');
+  });
+
+  it('and whose size only shows when it is opened is offered once more, as it is then', async () => {
+    let size = 4_000;
+    const h = harness({ sizeOf: (_uri, isWrong) => (isWrong ? size : null) });
+    computer(h);
+    const { startUpload } = h.native;
+    h.native.startUpload = async (start) => {
+      if (start.size !== size) throw nativeRefusal('bad_input', `The file is ${size} bytes, not the ${start.size} offered.`);
+      return startUpload.call(h.native, start);
+    };
+    await h.controller.start();
+    await h.controller.send([{ uri: 'content://1', name: 'log.txt', size: 10 }]);
+    assert.deepEqual(uploads(h).map((u) => u.size), [4_000]);
+    assert.equal(h.link.sentOf('file.cancel').length, 1, 'the computer drops what it opened for the old size');
+    assert.deepEqual(h.notices, []);
+
+    // One that is another size each time is not offered for ever.
+    h.native.startUpload = async (start) => {
+      size += 1;
+      throw nativeRefusal('bad_input', `The file is ${size} bytes, not the ${start.size} offered.`);
+    };
+    await h.controller.send([{ uri: 'content://2', name: 'busy.log', size: 10 }]);
+    const [file] = h.controller.view().unsent;
+    assert.match(file!.reason, /changed on this phone while it was being sent/);
+    assert.equal(file!.canRetry, true);
+    assert.equal(h.link.sentOf('file.offer').length, 4);
   });
 
   it('while it is sent is told, and Try again sends it as it is now', async () => {
@@ -682,6 +836,26 @@ describe('after a restart of the app', () => {
     for (const written of writes) assert.deepEqual([written.sends.length, written.saves.length, written.unsent.length], [1, 1, 1]);
   });
 
+  it('closed and opened again without ending, it has everything once, and knows what went on meanwhile', async () => {
+    const h = harness({ now: () => LATER });
+    computer(h);
+    await h.controller.start();
+    await h.controller.send(files(6));
+    h.native.emit('onFailed', { transferId: uploads(h)[0]!.transferId, code: 'pin_mismatch', message: 'x' });
+    await settle();
+    // The back button closes the screens; the transfers go on in the background, and nobody listens.
+    h.controller.stop();
+    const started = uploads(h);
+    h.native.records = started.map((u, i) =>
+      aRecord({ transferId: u.transferId, name: u.name, size: u.size, bytesDone: u.size, state: i === 0 ? 'failed' : 'done', error: i === 0 ? 'pin_mismatch' : undefined, updatedAt: LATER + i }),
+    );
+    await h.controller.start();
+    await settle();
+    assert.deepEqual(h.controller.view().rows.filter((r) => started.some((u) => u.transferId === r.transferId)).map((r) => [r.name, r.state]), [['u4', 'done'], ['u3', 'done'], ['u2', 'done'], ['u1', 'failed']]);
+    assert.deepEqual(uploads(h).map((u) => u.name), ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'], 'each once, and the last ones started');
+    assert.deepEqual(waitingNames(h), []);
+  });
+
   it('files that waited for more than a day ask first', async () => {
     const kept = { at: LATER, sends: files(2).map((file) => ({ agentId: MAC.agentId, file })), saves: [], unsent: [] };
     const h = harness({ waiting: kept, now: () => LATER + 25 * 60 * 60 * 1000 });
@@ -771,6 +945,16 @@ describe('many files from the computer', () => {
     h.setComputer({ ...MAC, agentId: OTHER, name: 'Desktop' });
     await mac.offers(1, MB, 2000);
     assert.equal(h.controller.view().incoming.length, 1001);
+  });
+
+  it('Save all saves the ones it is pressed for, not one that was set aside', async () => {
+    const h = harness();
+    const mac = computer(h);
+    await h.controller.start();
+    await mac.offers(3);
+    await h.controller.saveAll([id(1), id(3)]);
+    assert.deepEqual(downloads(h).map((d) => d.name), ['d1', 'd3']);
+    assert.deepEqual(h.controller.view().incoming.map((o) => o.name), ['d2']);
   });
 
   it('Decline all tells the computer of each, now or when it is back', async () => {

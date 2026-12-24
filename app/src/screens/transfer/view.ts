@@ -1,5 +1,5 @@
 /** What the transfer screens show for each transfer, offer and share. Pure. */
-import type { IncomingOffer, TransferRow } from '../../transfer/controller';
+import { type ChosenComputer, type IncomingOffer, isFinished, MAX_RUNNING_TRANSFERS, type TransferRow, type TransferView, type UnsentFile } from '../../transfer/controller';
 import { directionWords, pauseWords, sizeWords, speedWords, timeLeftWords } from '../../transfer/words';
 
 export type RowAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'open' | 'remove';
@@ -90,6 +90,60 @@ export function activeRows(rows: readonly TransferRow[]): TransferRow[] {
 export function overallProgress(rows: readonly TransferRow[]): number {
   const size = rows.reduce((n, row) => n + row.size, 0);
   return size > 0 ? rows.reduce((n, row) => n + row.bytesDone, 0) / size : 0;
+}
+
+/** The first of a long list and how many are left out. Never just one: its own row takes no more room than the line that counts it. */
+export function firstOf<T>(items: readonly T[], shown: number): { first: readonly T[]; more: number } {
+  return items.length <= shown + 1 ? { first: items, more: 0 } : { first: items.slice(0, shown), more: items.length - shown };
+}
+
+/** The rows as the list draws them: on their way (or about to be), stopped with a reason, and over. */
+export function rowGroups(rows: readonly TransferRow[]): { underWay: TransferRow[]; stopped: TransferRow[]; over: TransferRow[] } {
+  const isStopped = (row: TransferRow) => row.state === 'failed' && !row.queued;
+  const isOver = (row: TransferRow) => isFinished(row) && row.state !== 'failed';
+  return { underWay: rows.filter((row) => !isStopped(row) && !isOver(row)), stopped: rows.filter(isStopped), over: rows.filter(isOver) };
+}
+
+/** The heading over files that did not get through. */
+export function stoppedTitle(rows: readonly TransferRow[], unsent: readonly UnsentFile[]): string {
+  const ways = new Set([...rows, ...unsent].map((file) => file.direction));
+  if (ways.size > 1) return 'Not sent or saved';
+  return ways.has('download') ? 'Not saved' : 'Not sent';
+}
+
+/** How many of them the one button tries again. */
+export function triesAgain(rows: readonly TransferRow[], unsent: readonly UnsentFile[]): number {
+  return rows.filter((row) => row.failure?.canRetry).length + unsent.filter((file) => file.canRetry).length;
+}
+
+/** Under the files that wait: why they do, and what makes them go on. */
+export function waitingWords(waiting: readonly { agentId: string; computerName: string }[], connected: ChosenComputer | null, held: TransferView['held']): string {
+  const others = [...new Set(waiting.filter((file) => file.agentId !== connected?.agentId).map((file) => file.computerName))];
+  if (!connected || waiting.every((file) => file.agentId !== connected.agentId)) return `They start when ${others.join(' or ')} is connected again.`;
+  const why = held?.agentId === connected.agentId ? `${connected.name} says: ${held.words}` : `${MAX_RUNNING_TRANSFERS} files move at a time. The next ones start while AuthDeck is open.`;
+  return others.length > 0 ? `${why} The ones for ${others.join(' and ')} start when it is connected again.` : why;
+}
+
+type Counted = Pick<TransferView, 'rows' | 'queued' | 'queuedSends' | 'unsent'>;
+
+/** The button that opens the list, with what there is to see in it. */
+export function transfersLabel({ rows, queued, queuedSends, unsent }: Counted): string {
+  const counts = (words: [number, string][]) => words.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`).join(', ');
+  const going = counts([[activeRows(rows).length, 'moving'], [queued.length + queuedSends.length, 'waiting']]);
+  const shown = going || counts([[rowGroups(rows).stopped.length + unsent.length, 'stopped']]);
+  return shown ? `Transfers (${shown})` : 'Transfers';
+}
+
+/** The sign in the header while files move or wait: its arrow, how far the moving ones are together, and both in words. Null when there are none. */
+export function signOf({ rows, queued, queuedSends }: Counted): { glyph: 'upload' | 'download'; percent: number; words: string } | null {
+  const moving = activeRows(rows);
+  const waiting = queued.length + queuedSends.length;
+  if (moving.length + waiting === 0) return null;
+  const isSending = queuedSends.length > 0 || moving.some((row) => row.direction === 'upload');
+  const percent = Math.round(overallProgress(moving) * 100);
+  const files = (n: number) => (n === 1 ? '1 file' : `${n} files`);
+  const words = moving.length === 0 ? `${files(waiting)} waiting` : `${files(moving.length)} moving, ${percent} percent${waiting > 0 ? `, ${waiting} waiting` : ''}`;
+  return { glyph: isSending ? 'upload' : 'download', percent, words };
 }
 
 /** What the incoming sheet says: one offer names the file, several count them. */

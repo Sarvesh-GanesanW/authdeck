@@ -78,10 +78,39 @@ export function filesParts(h) {
 
       await shot(t, 'transfers-many');
       await t.reads('Waiting to start');
+      await t.reads(/^3 files move at a time/);
+      await t.reads('and 37 more');
       await t.look('Transfers, many at once', quiet);
       t.expect((await t.page.getByRole('progressbar').count()) === 3, `${await t.page.getByRole('progressbar').count()} files run at a time`);
-      await t.press(/^Cancel PXL_20261124/, 'button', false);
-      await t.page.getByRole('button', { name: /^Cancel PXL_20261124/ }).waitFor({ state: 'detached', timeout: PATIENCE });
+      const cross = (file) => t.page.getByRole('button', { name: `Cancel ${file}` });
+      t.expect((await cross('PXL_20261124_081522.jpg').count()) === 1 && (await cross('PXL_20261124_081523.jpg').count()) === 0, 'not the next 20 files are listed');
+      await t.press('Cancel PXL_20261124_081510.jpg', 'button', false);
+      await cross('PXL_20261124_081510.jpg').waitFor({ state: 'detached', timeout: PATIENCE });
+      await cross('PXL_20261124_081523.jpg').waitFor({ timeout: PATIENCE });
+      await t.reads('and 36 more');
+      await t.press('Cancel all that wait', 'button', false);
+      await t.gone('Waiting to start');
+      t.expect((await t.page.getByRole('progressbar').count()) === 3, 'the files on their way were cancelled with those that waited');
+    },
+
+    /** Files that did not get through: each with its reason, and one button for all of them. */
+    async 'files stopped'(t) {
+      await shot(t, 'transfers-stopped');
+      await t.reads('Not sent or saved');
+      await t.reads(/^Workbench needs .* free for it and has 740 MB/);
+      await t.reads(/turned this transfer down/);
+      await t.look('Files that did not get through', quiet);
+      await t.press('Remove PXL_20261124_081502.jpg');
+      await t.page.getByRole('button', { name: 'Remove PXL_20261124_081502.jpg' }).waitFor({ state: 'detached', timeout: PATIENCE });
+      await drive(t, () => (window.lookTransfers.full = false));
+      await t.press('Try all again');
+      await t.gone(/^Workbench needs/);
+      t.expect((await asked(t)).filter((line) => line.startsWith('upload ')).length === 2, 'Try all again did not send both files');
+      // One that can't be tried again stays, with its reason.
+      await t.reads(/turned this transfer down/);
+      await t.reads('Not sent');
+      t.expect((await t.page.getByRole('button', { name: /^Try/ }).count()) === 0, 'there is a button that can do nothing');
+      await t.look('One file that can not be sent', quiet);
     },
 
     async 'files incoming'(t) {

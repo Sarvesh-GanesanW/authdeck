@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { sizeWords } from '../../transfer/words';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
+import { ROW_PAD } from '../settings/rows';
 import { nameParts, type RowView } from './view';
 
 /** Which transfer sheets are open; the header's indicator and the computer sheet open the list. */
@@ -48,6 +49,17 @@ export function FileName({ name }: { name: string }) {
       </Text>
       <Text variant="subhead" numberOfLines={1} style={{ flexShrink: 0 }}>
         {end}
+      </Text>
+    </View>
+  );
+}
+
+/** The last row of a long list: how many more there are. */
+export function MoreRow({ count }: { count: number }) {
+  return (
+    <View style={{ paddingHorizontal: ROW_PAD, paddingVertical: 12 }}>
+      <Text variant="label" tone="dim">
+        {`and ${count.toLocaleString('en-US')} more`}
       </Text>
     </View>
   );

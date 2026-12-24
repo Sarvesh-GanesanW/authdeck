@@ -14,7 +14,7 @@ import { type PickedFiles, pickFiles, pickPhotosAndVideos } from '../../transfer
 import { GhostButton } from '../../ui/controls';
 import { Group, Section, SwitchRow } from '../settings/rows';
 import { TransfersSheet } from './TransfersSheet';
-import { activeRows } from './view';
+import { transfersLabel } from './view';
 
 function tellUnreadable(unreadable: string[]): void {
   if (unreadable.length === 0) return;
@@ -32,7 +32,7 @@ export function FilesSection() {
   const offered = useFileTransferOffered();
   const computer = useActiveComputer();
   const autoSave = useTransfers((view) => (computer ? view.autoSave.includes(computer.agentId) : false));
-  const moving = useTransfers((view) => activeRows(view.rows).length);
+  const listLabel = useTransfers(transfersLabel);
   const [listOpen, setListOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   if (!offered || !computer) return null;
@@ -54,7 +54,7 @@ export function FilesSection() {
         <GhostButton grow label="Photos and videos" icon="image" disabled={picking} onPress={() => send(pickPhotosAndVideos)} />
         <GhostButton grow label="Files" icon="files" disabled={picking} onPress={() => send(pickFiles)} />
       </View>
-      <GhostButton label={moving > 0 ? `Transfers (${moving} moving)` : 'Transfers'} icon="list" onPress={() => setListOpen(true)} />
+      <GhostButton label={listLabel} icon="list" onPress={() => setListOpen(true)} />
       <Group>
         <SwitchRow
           label={`Save files from ${computer.name} without asking`}
