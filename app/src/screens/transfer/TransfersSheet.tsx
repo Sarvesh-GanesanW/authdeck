@@ -23,7 +23,7 @@ import { useColorway } from '../../ui/theme';
 import { Group, ROW_PAD, Section } from '../settings/rows';
 import { AnswerAll, OfferRow, SAVED_WHERE } from './IncomingSheet';
 import { FileLine, FileName, MoreRow, ProgressTrack } from './parts';
-import { ACTION_LABELS, firstOf, type RowAction, rowGroups, rowView, stoppedTitle, triesAgain, waitingWords } from './view';
+import { ACTION_LABELS, firstOf, firstStopped, type RowAction, rowGroups, rowView, stoppedTitle, triesAgain, waitingWords } from './view';
 
 const ACTION_ICONS: Record<RowAction, GlyphName> = {
   pause: 'pause',
@@ -94,15 +94,19 @@ function TransferList() {
 
   if (rows.length + incoming.length + queued.length + queuedSends.length + unsent.length === 0) return <NothingYet />;
   const finished = firstOf(over, overShown);
+  const moving = firstOf(underWay, WAITING_SHOWN);
   return (
     <>
       {incoming.length > 0 ? <WaitingForYou offers={incoming} /> : null}
       {stopped.length + unsent.length > 0 ? (
-        <Stopped rows={stopped} unsent={unsent}>
-          {stopped.map(rowOf)}
-        </Stopped>
+        <Stopped rows={stopped} unsent={unsent} rowOf={rowOf} />
       ) : null}
-      {underWay.length > 0 ? <Group>{underWay.map(rowOf)}</Group> : null}
+      {underWay.length > 0 ? (
+        <Group>
+          {moving.first.map(rowOf)}
+          {moving.more > 0 ? <MoreRow count={moving.more} /> : null}
+        </Group>
+      ) : null}
       {queued.length + queuedSends.length > 0 ? <WaitingToStart queued={queued} queuedSends={queuedSends} /> : null}
       {over.length > 0 ? (
         <Section title="Finished">
@@ -146,19 +150,19 @@ function WaitingForYou({ offers }: { offers: readonly IncomingOffer[] }) {
 }
 
 /** What did not get through, each with its reason, and one button that tries all of it again. */
-function Stopped({ rows, unsent, children }: { rows: readonly TransferRow[]; unsent: readonly UnsentFile[]; children: ReactNode }) {
-  const { first, more } = firstOf(unsent, WAITING_SHOWN);
+function Stopped({ rows, unsent, rowOf }: { rows: readonly TransferRow[]; unsent: readonly UnsentFile[]; rowOf: (row: TransferRow) => ReactNode }) {
+  const shown = firstStopped(rows, unsent, WAITING_SHOWN);
   const again = triesAgain(rows, unsent);
   // A transfer that stopped has a button of its own.
   const needsButton = again > 1 || unsent.some((file) => file.canRetry);
   return (
     <Section title={stoppedTitle(rows, unsent)}>
       <Group>
-        {children}
-        {first.map((file) => (
+        {shown.rows.map(rowOf)}
+        {shown.unsent.map((file) => (
           <UnsentRow key={file.key} file={file} />
         ))}
-        {more > 0 ? <MoreRow count={more} /> : null}
+        {shown.more > 0 ? <MoreRow count={shown.more} /> : null}
       </Group>
       {rows.length + unsent.length > 1 || needsButton ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>

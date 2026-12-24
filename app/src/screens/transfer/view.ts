@@ -97,11 +97,19 @@ export function firstOf<T>(items: readonly T[], shown: number): { first: readonl
   return items.length <= shown + 1 ? { first: items, more: 0 } : { first: items.slice(0, shown), more: items.length - shown };
 }
 
-/** The rows as the list draws them: on their way (or about to be), stopped with a reason, and over. */
+/** The same for what did not get through: transfers that stopped, then files that never started, counted together. */
+export function firstStopped(rows: readonly TransferRow[], unsent: readonly UnsentFile[], shown: number): { rows: readonly TransferRow[]; unsent: readonly UnsentFile[]; more: number } {
+  const { first, more } = firstOf([...rows, ...unsent], shown);
+  const ofRows = Math.min(rows.length, first.length);
+  return { rows: rows.slice(0, ofRows), unsent: unsent.slice(0, first.length - ofRows), more };
+}
+
+/** The rows as the list draws them: on their way (those about to be come last), stopped with a reason, and over. */
 export function rowGroups(rows: readonly TransferRow[]): { underWay: TransferRow[]; stopped: TransferRow[]; over: TransferRow[] } {
   const isStopped = (row: TransferRow) => row.state === 'failed' && !row.queued;
   const isOver = (row: TransferRow) => isFinished(row) && row.state !== 'failed';
-  return { underWay: rows.filter((row) => !isStopped(row) && !isOver(row)), stopped: rows.filter(isStopped), over: rows.filter(isOver) };
+  const underWay = rows.filter((row) => !isStopped(row) && !isOver(row));
+  return { underWay: [...underWay.filter((row) => !row.queued), ...underWay.filter((row) => row.queued)], stopped: rows.filter(isStopped), over: rows.filter(isOver) };
 }
 
 /** The heading over files that did not get through. */

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { firstOf, rowGroups, signOf, stoppedTitle, transfersLabel, triesAgain, waitingWords } from '../../src/screens/transfer/view';
+import { firstOf, firstStopped, rowGroups, signOf, stoppedTitle, transfersLabel, triesAgain, waitingWords } from '../../src/screens/transfer/view';
 import type { QueuedSend, TransferRow, UnsentFile } from '../../src/transfer/controller';
 import { id } from './harness';
 
@@ -18,6 +18,19 @@ describe('a long list', () => {
     assert.deepEqual(firstOf(items.slice(0, 21), 20), { first: items.slice(0, 21), more: 0 });
     assert.deepEqual(firstOf(items.slice(0, 22), 20).more, 2);
     assert.deepEqual(firstOf([], 20), { first: [], more: 0 });
+  });
+
+  it('is cut short where a thousand transfers stopped as well, and says how many are left out', () => {
+    const rows = Array.from({ length: 1000 }, () => row({ state: 'failed' }));
+    const waiting = Array.from({ length: 5 }, () => unsent({}));
+    assert.deepEqual(firstStopped(rows, waiting, 20), { rows: rows.slice(0, 20), unsent: [], more: 985 });
+    assert.deepEqual(firstStopped(rows.slice(0, 18), waiting, 20), { rows: rows.slice(0, 18), unsent: waiting.slice(0, 2), more: 3 });
+    assert.deepEqual(firstStopped(rows.slice(0, 1), waiting, 20), { rows: rows.slice(0, 1), unsent: waiting, more: 0 });
+  });
+
+  it('shows what moves before what waits for its next try', () => {
+    const rows = [...Array.from({ length: 30 }, () => row({ state: 'failed', queued: true })), row({}), row({ state: 'paused' })];
+    assert.deepEqual(rowGroups(rows).underWay.slice(0, 3), [rows[30], rows[31], rows[0]]);
   });
 
   it('puts what stopped apart from what is on its way and what is over, each in its order', () => {
