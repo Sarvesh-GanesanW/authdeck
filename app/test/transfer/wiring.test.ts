@@ -121,6 +121,21 @@ describe('file transfer in the app', () => {
     assert.equal(uploads().at(-1)!.name, 'left.jpg');
   });
 
+  it('deletes the copy of a photo once the computer has it, and no other file', async () => {
+    stop = startTransfers();
+    await settle();
+    const copies = path.join(Paths.cache.path, 'ImagePicker');
+    fs.mkdirSync(copies, { recursive: true });
+    const files = [path.join(copies, 'photo.jpg'), path.join(Paths.cache.path, 'notes.txt')];
+    for (const file of files) fs.writeFileSync(file, 'twelve bytes');
+    await controller.send(files.map((file) => ({ uri: `file://${file.replaceAll('\\', '/')}`, name: path.basename(file), size: 12 })));
+    const sent = uploads().slice(-2);
+    assert.deepEqual(sent.map((upload) => upload.name), ['photo.jpg', 'notes.txt']);
+    assert.deepEqual(files.map((file) => fs.existsSync(file)), [true, true]);
+    for (const { transferId } of sent) native.emit('onDone', { transferId, size: 12, savedName: 'x' });
+    assert.deepEqual(files.map((file) => fs.existsSync(file)), [false, true]);
+  });
+
   it('knows whether it is on the screen', () => {
     show('background');
     assert.equal(controller['deps'].onScreen!(), false);

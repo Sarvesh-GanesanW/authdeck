@@ -83,6 +83,7 @@ export const transfers: TransferController | null =
         roomHere: samples ? undefined : roomForDownloads,
         sizeOf: samples ? undefined : sizeNow,
         onScreen: () => AppState.currentState === 'active',
+        letGo: dropCopies,
         beforeTransfer: askForNotificationsOnce,
         say: (notice) => useLive.getState().showToast(notice),
       })

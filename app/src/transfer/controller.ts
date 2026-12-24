@@ -168,6 +168,8 @@ export interface TransferDeps {
   sizeOf?(uri: string, isWrong: boolean): number | null;
   /** The app is on screen. */
   onScreen?(): boolean;
+  /** These files have arrived, or the person gave up on them: a copy that was only made to be sent can go. */
+  letGo?(files: readonly { uri: string }[]): void;
   /** Runs before every transfer starts; asks for notifications the first time on Android 13+. */
   beforeTransfer(): Promise<void>;
   say(notice: TransferNotice): void;
@@ -261,6 +263,9 @@ export const EMPTY_VIEW: TransferView = { rows: [], incoming: [], queued: [], qu
 const FINISHED: ReadonlySet<TransferState> = new Set(['done', 'failed', 'cancelled']);
 
 export const isFinished = (row: TransferRow): boolean => FINISHED.has(row.state);
+
+/** Nothing more comes of it. One that failed can still be tried again. */
+const isOver = (row: TransferRow): boolean => row.state === 'done' || row.state === 'cancelled';
 
 /** [row] with [patch] applied; a pause reason only lasts while the row stays paused. */
 function patched(row: TransferRow, patch: Partial<TransferRow>): TransferRow {
@@ -461,6 +466,7 @@ export class TransferController {
       .map((record) => ({ ...this.rowFrom(record), savedName: this.unheard.get(record.transferId)?.savedName }));
     this.unheard.clear();
     this.update({ rows: [...existing, ...loaded] });
+    this.letGo(loaded.filter(isOver).map((row) => this.sourceOf(row)));
     if (!this.waitingRead) {
       if (kept) this.takeUp(this.withoutBegun(kept, records));
       this.waitingRead = true;
@@ -587,7 +593,10 @@ export class TransferController {
 
   /** Cancel on a send waiting in the queue: it leaves without the computer hearing of it. */
   cancelQueuedSend(sendId: string): void {
-    if (this.takeOff(sendId)) this.settled(sendId);
+    const send = this.view().queuedSends.find((queued) => queued.sendId === sendId);
+    if (!this.takeOff(sendId)) return;
+    this.settled(sendId);
+    this.letGo([send?.file.uri]);
   }
 
   /** Cancel for everything that waits to start, either way. */
@@ -795,6 +804,7 @@ export class TransferController {
 
   private async dropUnsent(files: readonly UnsentFile[]): Promise<void> {
     this.update({ unsent: this.view().unsent.filter((file) => !files.includes(file)) });
+    this.letGo(files.map((file) => file.uri));
     const offers = files.filter((file) => file.direction === 'download' && file.canRetry);
     const cancels = offers.map((file) => this.cancelOf(file.agentId, file.key));
     offers.forEach((file) => this.opened.delete(file.key));
@@ -1259,13 +1269,15 @@ export class TransferController {
 
   /** Clear finished: what arrived and what was cancelled. A file that stopped on its way is the person's to try again or remove. */
   async clearFinished(): Promise<void> {
-    await this.removeRows(this.view().rows.filter((row) => row.state === 'done' || row.state === 'cancelled'));
+    await this.removeRows(this.view().rows.filter(isOver));
   }
 
   /** The computer keeps a transfer that stopped open, for a phone that comes back to it: it hears that none will. */
   private async removeRows(rows: readonly TransferRow[]): Promise<void> {
     const open = rows.flatMap(({ state, failedBy, agentId, transferId }) => (state === 'failed' && failedBy !== 'transfer_unknown' && agentId ? [{ agentId, transferId }] : []));
+    const sources = rows.map((row) => this.sourceOf(row));
     await this.removeAll(rows.map((row) => row.transferId));
+    this.letGo(sources);
     await this.cancelOnComputer(open);
   }
 
@@ -1292,7 +1304,7 @@ export class TransferController {
 
   /** Keeps the newest KEPT_FINISHED that are done or cancelled. Failed ones stay: they are the person's to try again. */
   private async forgetOldest(): Promise<void> {
-    const over = this.view().rows.filter((row) => row.state === 'done' || row.state === 'cancelled').slice(KEPT_FINISHED);
+    const over = this.view().rows.filter(isOver).slice(KEPT_FINISHED);
     if (over.length >= FORGET_STEP) await this.removeAll(over.map((row) => row.transferId)).catch(() => undefined);
   }
 
@@ -1327,6 +1339,7 @@ export class TransferController {
   private async dropComputer(agentId: string, keep: readonly string[]): Promise<void> {
     const dropped = new Set(this.view().rows.filter((r) => r.agentId === agentId && !keep.includes(r.transferId)).map((r) => r.transferId));
     for (const transferId of dropped) this.goneCancelled.delete(transferId);
+    const sources = [...dropped].map((transferId) => this.saved.owners[transferId]?.sourceUri);
     const owners = Object.fromEntries(Object.entries(this.saved.owners).filter(([transferId]) => !dropped.has(transferId)));
     await this.persist({
       owners,
@@ -1354,6 +1367,7 @@ export class TransferController {
       unsent: unsent.filter((file) => file.agentId !== agentId),
       autoSave: this.saved.autoSave,
     });
+    this.letGo([...sources, ...queuedSends.filter((queued) => queued.agentId === agentId).map((queued) => queued.file.uri), ...unsent.filter((file) => file.agentId === agentId).map((file) => file.uri)]);
   }
 
   // ---- native events -------------------------------------------------------------------------
@@ -1401,7 +1415,10 @@ export class TransferController {
     const wasLocal = this.locallyCancelled.delete(transferId);
     this.unqueueResume(transferId);
     this.clearSystemRetryTimer(transferId);
-    if (!wasGone) this.patchRow(transferId, { state: 'cancelled', bytesPerSecond: 0 });
+    if (!wasGone) {
+      this.patchRow(transferId, { state: 'cancelled', bytesPerSecond: 0 });
+      this.letGo([this.saved.owners[transferId]?.sourceUri]);
+    }
     const agentId = this.row(transferId)?.agentId ?? this.saved.owners[transferId]?.agentId ?? null;
     // A stop tapped on the Android notification cancels native directly; tell the computer too.
     if (!wasLocal && !wasGone && agentId) {
@@ -1453,8 +1470,18 @@ export class TransferController {
     this.goneCancelled.delete(e.transferId);
     this.locallyCancelled.delete(e.transferId);
     this.patchRow(e.transferId, { state: 'done', bytesDone: e.size, size: e.size, bytesPerSecond: 0, savedUri: e.savedUri, savedName: e.savedName });
+    this.letGo([this.saved.owners[e.transferId]?.sourceUri]);
     this.notifyTerminal(e.transferId);
     void this.forgetOldest();
+  }
+
+  /** Files that arrived, or that the person gave up on. One that is still sent some other way stays. */
+  private letGo(uris: readonly (string | undefined)[]): void {
+    const { queuedSends, unsent, rows } = this.view();
+    const isNeeded = (uri: string) =>
+      queuedSends.some(({ file }) => file.uri === uri) || unsent.some((file) => file.uri === uri) || rows.some((row) => !isOver(row) && this.sourceOf(row) === uri);
+    const files = uris.flatMap((uri) => (uri === undefined || isNeeded(uri) ? [] : [{ uri }]));
+    if (files.length > 0) this.deps.letGo?.(files);
   }
 
   private failed(transferId: string, code: TransferErrorCode): void {

@@ -74,6 +74,7 @@ export function harness(
     roomHere?: () => number;
     sizeOf?: (uri: string, isWrong: boolean) => number | null;
     onScreen?: () => boolean;
+    letGo?: (files: readonly { uri: string }[]) => void;
     beforeTransfer?: () => Promise<void>;
   } = {},
 ): Harness {
@@ -106,6 +107,7 @@ export function harness(
     roomHere: options.roomHere,
     sizeOf: options.sizeOf,
     onScreen: options.onScreen,
+    letGo: options.letGo,
     beforeTransfer: async () => {
       asked++;
       await options.beforeTransfer?.();

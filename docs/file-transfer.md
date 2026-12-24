@@ -166,7 +166,8 @@ tokens and the pin.
   may still read it; it is released when the transfer is done, cancelled or forgotten. On iOS, the
   record keeps a security-scoped bookmark made when the file was picked, and each resume reopens
   the file through it. Files shared into AuthDeck on iOS are AuthDeck's own copies and are deleted
-  when their upload ends.
+  when their upload ends. So are the copies the photo library's picker makes in AuthDeck's cache, on
+  both: each goes once its file has arrived, or the person cancels or removes it.
 - **A file that changes on the phone while it is sent.** Half of the old file and half of the new
   one is neither, so it never arrives. When the modification time is another one than at the first
   chunk, before a resume goes on or before the finish, the phone hashes again what it has sent. The
