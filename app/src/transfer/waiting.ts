@@ -8,14 +8,21 @@ import { isAgentId, isFields, isTransferId, isUri } from './saved';
 
 type Unnamed<T> = Omit<T, 'computerName'>;
 
+/** The file was being handed to the phone's own transfers as this one: it waits only if they don't know it. */
+interface HandedOver {
+  transferId?: string;
+}
+
 export interface SavedWaiting {
   /** When this was written, ms since the epoch: files that waited past WAITING_KEPT_MS ask before they go. */
   at: number;
   /** Files the person sent, in their order. */
-  sends: { agentId: string; file: OutgoingFile }[];
+  sends: ({ agentId: string; file: OutgoingFile } & HandedOver)[];
   /** Offers the person said yes to, in their order. */
-  saves: Unnamed<IncomingOffer>[];
+  saves: (Unnamed<IncomingOffer> & HandedOver)[];
   unsent: Unnamed<UnsentFile>[];
+  /** Transfers that were on their way already: none of them is one of the files that wait here. */
+  underWay?: string[];
 }
 
 /** As long as a computer keeps an offer waiting (docs/file-transfer.md). */
@@ -41,15 +48,17 @@ export function waitingText(waiting: SavedWaiting): string {
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const isSize = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
+const handedOver = ({ transferId }: { transferId?: unknown }): HandedOver => (isTransferId(transferId) ? { transferId } : {});
+
 function sendFrom(v: unknown): SavedWaiting['sends'][number] | null {
   if (!isFields(v) || !isAgentId(v.agentId) || !isFields(v.file)) return null;
   const { uri, name, size } = v.file;
-  return isUri(uri) && isText(name, MAX_NAME) && isSize(size) ? { agentId: v.agentId, file: { uri, name, size } } : null;
+  return isUri(uri) && isText(name, MAX_NAME) && isSize(size) ? { agentId: v.agentId, file: { uri, name, size }, ...handedOver(v) } : null;
 }
 
 function saveFrom(v: unknown): SavedWaiting['saves'][number] | null {
   if (!isFields(v) || !isAgentId(v.agentId) || !isTransferId(v.offerId) || !isText(v.name, MAX_NAME) || !isSize(v.size)) return null;
-  return { offerId: v.offerId, agentId: v.agentId, name: v.name, size: v.size };
+  return { offerId: v.offerId, agentId: v.agentId, name: v.name, size: v.size, ...handedOver(v) };
 }
 
 function unsentFrom(v: unknown): SavedWaiting['unsent'][number] | null {
@@ -70,7 +79,8 @@ export function readWaiting(text: string | null): SavedWaiting | null {
   try {
     const parsed: unknown = JSON.parse(text);
     if (!isFields(parsed) || !isSize(parsed.at)) return null;
-    return { at: parsed.at, sends: listOf(parsed.sends, sendFrom), saves: listOf(parsed.saves, saveFrom), unsent: listOf(parsed.unsent, unsentFrom) };
+    const underWay = parsed.underWay === undefined ? {} : { underWay: listOf(parsed.underWay, (id) => (isTransferId(id) ? id : null)) };
+    return { at: parsed.at, sends: listOf(parsed.sends, sendFrom), saves: listOf(parsed.saves, saveFrom), unsent: listOf(parsed.unsent, unsentFrom), ...underWay };
   } catch {
     return null;
   }

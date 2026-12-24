@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it, mock, type TestContext } from 'node:test';
 
 import { MAX_RUNNING_TRANSFERS } from '../../src/transfer/controller';
-import type { SavedWaiting } from '../../src/transfer/waiting';
+import { readWaiting, type SavedWaiting, waitingText } from '../../src/transfer/waiting';
 import { aRecord, FakeTransferModule } from './fakeNative';
 import { type Harness, LinkError, MAC, PIN, harness, id, settle, token } from './harness';
 
@@ -821,6 +821,68 @@ describe('after a restart of the app', () => {
     h.setComputer(MAC);
     await mac.offers(1);
     assert.deepEqual(h.controller.view().incoming.map((o) => o.name), ['d1']);
+  });
+
+  it('files are on disk the moment they are sent, however lately the list was written', async () => {
+    const h = harness({ computer: null, now: () => LATER });
+    h.setChosen(MAC);
+    await h.controller.start();
+    await h.controller.send(files(1));
+    await h.controller.send(files(3).slice(1));
+    await settle();
+    assert.deepEqual(h.waiting()!.sends.map((s) => s.file.name), ['u1', 'u2', 'u3']);
+  });
+
+  it('a file the app was ended with while the phone began to move it still waits, once', async () => {
+    let now = LATER;
+    const h = harness({ now: () => now });
+    const mac = computer(h);
+    await h.controller.start();
+    now += 2_000;
+    // Android has not taken them yet when it ends the app.
+    h.native.startUpload = () => new Promise(() => {});
+    h.native.startDownload = () => new Promise(() => {});
+    void h.controller.send(files(1));
+    void mac.offers(1).then(() => h.controller.save(id(1)));
+    for (let i = 0; i < 5; i++) await settle();
+    now += 2_000;
+    void h.controller.send(files(2).slice(1));
+    for (let i = 0; i < 5; i++) await settle();
+    const kept = readWaiting(waitingText(h.waiting()!))!;
+    assert.deepEqual([kept.sends.map((s) => s.file.name), kept.saves.map((o) => o.name)], [['u1', 'u2'], ['d1']]);
+
+    const again = harness({ waiting: kept, now: () => now, computer: null });
+    await again.controller.start();
+    assert.deepEqual(waitingNames(again), ['d1', 'u1', 'u2']);
+
+    // Had Android taken the first one after all, it goes on there and waits here no longer.
+    const native = new FakeTransferModule();
+    native.records = [aRecord({ transferId: kept.sends[0]!.transferId!, name: 'another name', size: MB, updatedAt: LATER })];
+    const taken = harness({ native, waiting: kept, now: () => now, computer: null });
+    await taken.controller.start();
+    assert.deepEqual(waitingNames(taken), ['d1', 'u2']);
+  });
+
+  it('of files that are alike only as many are taken off the list as did start', async () => {
+    const [file] = files(1);
+    const kept = {
+      at: LATER,
+      sends: [file!, file!, file!].map((f) => ({ agentId: MAC.agentId, file: f })),
+      saves: [1, 2, 3].map((n) => ({ agentId: MAC.agentId, offerId: id(n), name: 'image.png', size: MB })),
+      unsent: [],
+      underWay: [id(60)],
+    };
+    const native = new FakeTransferModule();
+    native.records = [
+      aRecord({ transferId: id(50), name: 'u1', size: MB, state: 'done', updatedAt: LATER + 300 }),
+      aRecord({ transferId: id(51), direction: 'download', name: 'image.png', size: MB, state: 'done', updatedAt: LATER + 300 }),
+      // It moved already when the list was written, so it is not one of those that waited.
+      aRecord({ transferId: id(60), direction: 'download', name: 'image.png', size: MB, state: 'done', updatedAt: LATER + 300 }),
+    ];
+    const owners = { [id(50)]: { agentId: MAC.agentId, sourceUri: file!.uri }, [id(51)]: { agentId: MAC.agentId }, [id(60)]: { agentId: MAC.agentId } };
+    const h = harness({ native, waiting: kept, saved: { owners }, computer: null, now: () => LATER + 60_000 });
+    await h.controller.start();
+    assert.deepEqual(waitingNames(h), ['image.png', 'image.png', 'u1', 'u1']);
   });
 
   it('is written whole at once when it is taken up: the app may be ended again right then', async () => {

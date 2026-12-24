@@ -403,6 +403,8 @@ export class TransferController {
   /** Computers whose files wait before they are asked about again. */
   private readonly holds = new Holds();
   private holdTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Files being handed to native, by key: until it has them, a restart of the app would find them nowhere else. */
+  private readonly handing = new Map<string, { start: QueuedStart; transferId: string }>();
   /** Downloads the computer opened and Android would not start yet, by offer: they need a fresh token, not a second pull. */
   private readonly opened = new Map<string, FileMethods['file.pull']['result']>();
   /** Sends measured anew, because native found another size than the one offered: once is enough. */
@@ -483,14 +485,25 @@ export class TransferController {
 
   /**
    * What waits is written a moment after it changed, so a file that started right before the app was
-   * ended may still be in it. Native has that file already, changed after the list was written.
+   * ended may still be in it. Native has that file already, changed after the list was written: each
+   * such transfer stands for one file, however many are alike.
    */
   private withoutBegun(kept: SavedWaiting, records: readonly TransferRecord[]): SavedWaiting {
-    const begun = records.filter((record) => record.updatedAt >= kept.at).map((record) => ({ ...record, ...this.saved.owners[record.transferId] }));
+    const known = new Set(records.map((record) => record.transferId));
+    const earlier = new Set(kept.underWay);
+    const begun = records
+      .filter((record) => record.updatedAt >= kept.at && !earlier.has(record.transferId))
+      .map((record) => ({ ...record, ...this.saved.owners[record.transferId] }));
+    const hasBegun = (transferId: string | undefined, isIt: (record: (typeof begun)[number]) => boolean): boolean => {
+      if (transferId !== undefined) return known.has(transferId);
+      const at = begun.findIndex(isIt);
+      if (at >= 0) begun.splice(at, 1);
+      return at >= 0;
+    };
     return {
       ...kept,
-      sends: kept.sends.filter(({ agentId, file }) => !begun.some((b) => b.agentId === agentId && b.sourceUri === file.uri)),
-      saves: kept.saves.filter((offer) => !begun.some((b) => b.direction === 'download' && b.agentId === offer.agentId && b.name === offer.name && b.size === offer.size)),
+      sends: kept.sends.filter(({ agentId, file, transferId }) => !hasBegun(transferId, (b) => b.agentId === agentId && b.sourceUri === file.uri)),
+      saves: kept.saves.filter((offer) => !hasBegun(offer.transferId, (b) => b.direction === 'download' && b.agentId === offer.agentId && b.name === offer.name && b.size === offer.size)),
     };
   }
 
@@ -499,7 +512,7 @@ export class TransferController {
     const named = <T extends { agentId: string }>(item: T) => ({ ...item, computerName: this.deps.computerName(item.agentId) });
     const unsent = kept.unsent.map((file): UnsentFile => ({ ...named(file), key: file.direction === 'upload' ? this.newSendId() : file.key }));
     const starts: QueuedStart[] = [
-      ...kept.saves.map((offer): QueuedStart => ({ kind: 'pull', offer: named(offer) })),
+      ...kept.saves.map(({ transferId: _handedOver, ...offer }): QueuedStart => ({ kind: 'pull', offer: named(offer) })),
       ...kept.sends.map(({ agentId, file }): QueuedStart => ({ kind: 'send', send: { ...named({ agentId }), sendId: this.newSendId(), file } })),
     ];
     // The computer sends its offers again on sign-in; these are answered already.
@@ -574,6 +587,8 @@ export class TransferController {
         send: { sendId: this.newSendId(), agentId: computer.agentId, computerName: computer.name, file: { ...file, name: cleanFileName(file.name) } },
       })),
     );
+    // The app may be ended right now, and nobody else knows of these files.
+    if (this.waitingRead) this.saveWaiting();
     await this.askFirst();
     await this.startQueued();
   }
@@ -627,7 +642,7 @@ export class TransferController {
       this.notMoved(next, { reason: noRoomThereReason(computer.name, reply.needed, reply.free), canRetry: true, noRoom: reply });
       return;
     }
-    if (!this.takeOff(sendId)) {
+    if (!this.handOver(next, reply.transferId)) {
       await this.cancelOpened(reply.transferId);
       return;
     }
@@ -655,6 +670,7 @@ export class TransferController {
       const isOtherSize = isNotAsOffered(err);
       const keepsChanging = isOtherSize && this.measured.has(sendId);
       const anew = isOtherSize && !keepsChanging ? this.measuredAnew(next, reply.size) : null;
+      this.handing.delete(sendId);
       this.putBack(anew ?? next);
       if (!anew && !this.waitsForFront(computer, err)) {
         this.notMoved(next, { reason: (keepsChanging && freshStartWords('source_changed', computer.name)?.message) || errorText(err), canRetry: true });
@@ -664,6 +680,7 @@ export class TransferController {
       return;
     } finally {
       this.startingNative.delete(reply.transferId);
+      this.handedOver(sendId);
     }
     this.refusalsOnScreen = 0;
     if (!(await this.stoppedAsForgotten(computer.agentId, forgetsBefore, reply.transferId))) this.settled(sendId);
@@ -706,6 +723,18 @@ export class TransferController {
     if (left.queued.length === queued.length && left.queuedSends.length === queuedSends.length) return false;
     this.update(left);
     return true;
+  }
+
+  /** Takes a file off the queue to give it to native as [transferId]; false when it is no longer in the queue. */
+  private handOver(start: QueuedStart, transferId: string): boolean {
+    this.handing.set(keyOf(start), { start, transferId });
+    if (this.takeOff(keyOf(start))) return true;
+    this.handing.delete(keyOf(start));
+    return false;
+  }
+
+  private handedOver(key: string): void {
+    if (this.handing.delete(key)) this.waitingChanged();
   }
 
   /** Puts a file back where it stood in the queue. */
@@ -865,13 +894,18 @@ export class TransferController {
     clearTimeout(this.waitingTimer);
     this.waitingTimer = undefined;
     this.waitingSavedAt = this.now();
-    const { queued, queuedSends, unsent } = this.view();
+    const { rows, queued, queuedSends, unsent } = this.view();
     const unnamed = <T extends { computerName: string }>({ computerName: _name, ...rest }: T) => rest;
+    const handing = [...this.handing.values()];
     const waiting: SavedWaiting = {
       at: this.now(),
-      sends: queuedSends.map(({ agentId, file }) => ({ agentId, file })),
-      saves: queued.map(unnamed),
+      sends: [
+        ...handing.flatMap(({ start, transferId }) => (start.kind === 'send' ? [{ agentId: start.send.agentId, file: start.send.file, transferId }] : [])),
+        ...queuedSends.map(({ agentId, file }) => ({ agentId, file })),
+      ],
+      saves: [...handing.flatMap(({ start, transferId }) => (start.kind === 'pull' ? [{ ...unnamed(start.offer), transferId }] : [])), ...queued.map(unnamed)],
       unsent: unsent.map(unnamed),
+      underWay: rows.filter((row) => !isFinished(row)).map((row) => row.transferId),
     };
     this.waitingChain = this.waitingChain.then(() => this.deps.waiting?.save(waiting)).catch(() => undefined);
   }
@@ -1072,7 +1106,7 @@ export class TransferController {
       await this.cancelOpened(ticket.transferId);
       return;
     }
-    if (!this.takeOff(offer.offerId)) {
+    if (!this.handOver(next, ticket.transferId)) {
       await this.cancelOpened(ticket.transferId);
       return;
     }
@@ -1095,6 +1129,7 @@ export class TransferController {
     } catch (err) {
       await this.dropLocalTransfer(ticket.transferId);
       if (this.forgetsOf(computer.agentId) !== forgetsBefore) return;
+      this.handing.delete(offer.offerId);
       this.putBack(next);
       if (this.waitsForFront(computer, err)) {
         this.opened.set(offer.offerId, ticket);
@@ -1114,6 +1149,7 @@ export class TransferController {
       return;
     } finally {
       this.startingNative.delete(ticket.transferId);
+      this.handedOver(offer.offerId);
     }
     this.refusalsOnScreen = 0;
     if (!(await this.stoppedAsForgotten(computer.agentId, forgetsBefore, ticket.transferId))) this.settled(offer.offerId);
@@ -1360,6 +1396,7 @@ export class TransferController {
     this.release(agentId);
     const { rows, incoming, queued, queuedSends, unsent } = this.view();
     for (const batch of this.batches.filter((b) => b.computer.agentId === agentId)) this.batches.splice(this.batches.indexOf(batch), 1);
+    for (const [key, { start }] of this.handing) if ((start.kind === 'pull' ? start.offer : start.send).agentId === agentId) this.handing.delete(key);
     const offerIds = [...queued, ...incoming].filter((o) => o.agentId === agentId).map((o) => o.offerId);
     const keys = [...queuedSends.filter((q) => q.agentId === agentId).map((q) => q.sendId), ...unsent.filter((file) => file.agentId === agentId).map((file) => file.key)];
     for (const key of [...offerIds, ...keys]) {
