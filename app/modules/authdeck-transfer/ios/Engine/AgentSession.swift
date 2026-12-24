@@ -4,6 +4,8 @@ import Foundation
 let ioBufferBytes = 1024 * 1024
 private let requestTimeout: TimeInterval = 30
 private let streamPairBufferBytes = 1024 * 1024
+/// How long the pump rests while its buffer is full: a moment at first, longer on a slow network.
+private let fullBufferRest: (first: TimeInterval, longest: TimeInterval) = (0.001, 0.008)
 private let httpPartialContent = 206
 private let httpSuccess = 200..<300
 /// An error or chunk-upload reply is a small JSON object; past this it is read no further and the request fails.
@@ -164,7 +166,7 @@ final class ChunkPump {
       hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[0..<read]))
       var written = 0
       while written < read {
-        guard !stopLock.withLock({ isStopped }) else { return }
+        guard waitForSpace() else { return }
         let wrote = output.write(buffer.baseAddress!.assumingMemoryBound(to: UInt8.self) + written, maxLength: read - written)
         // The reader went away (the request failed or was cancelled); the caller retries with a new pump.
         guard wrote > 0 else {
@@ -179,21 +181,25 @@ final class ChunkPump {
     digest = lowercaseHex(hasher.finalize())
   }
 
-  /// Stops the pump, closes the reader end to unblock any full-buffer write, and joins the pump
-  /// thread so `fd` and progress callbacks are never touched after this returns. Safe to call
-  /// repeatedly or after `sha256()`.
+  /// Waits until the buffer takes more; false once the pump was stopped or its reader is gone. A
+  /// write into a full buffer would wait too, but only the reader's end could wake it (see `stop`).
+  private func waitForSpace() -> Bool {
+    var rest = fullBufferRest.first
+    while !stopLock.withLock({ isStopped }) {
+      if output.hasSpaceAvailable { return true }
+      guard [.opening, .open, .writing].contains(output.streamStatus) else { return false }
+      Thread.sleep(forTimeInterval: rest)
+      rest = min(rest * 2, fullBufferRest.longest)
+    }
+    return false
+  }
+
+  /// Stops the pump and joins its thread, so `fd` and progress callbacks are never touched after this
+  /// returns. The reader's end is left alone: it is URLSession's, which gets to it on a queue of its
+  /// own, even after the request was cancelled, and ends the whole app when it finds it opened or
+  /// closed by somebody else. Safe to call repeatedly or after `sha256()`.
   func stop() {
-    let firstStop = stopLock.withLock { () -> Bool in
-      if isStopped { return false }
-      isStopped = true
-      return true
-    }
-    if firstStop {
-      // If URLSession never opened `input` (e.g. request aborted before streaming), open it first
-      // so CoreFoundation transitions the bound pair to closed and wakes a blocked `output.write`.
-      if input.streamStatus == .notOpen { input.open() }
-      input.close()
-    }
+    stopLock.withLock { isStopped = true }
     finished.wait()
   }
 

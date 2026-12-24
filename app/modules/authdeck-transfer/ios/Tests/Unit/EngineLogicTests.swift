@@ -189,7 +189,7 @@ final class ChunkPumpTests: XCTestCase {
         if stopped { callbacksAfterStop += 1 }
       }
     }
-    // Let the pump fill the 1 MiB bound stream buffer and block on `output.write`.
+    // Let the pump fill the 1 MiB bound stream buffer and wait for its reader.
     Thread.sleep(forTimeInterval: 0.05)
 
     let started = Date()
@@ -201,6 +201,8 @@ final class ChunkPumpTests: XCTestCase {
     XCTAssertLessThan(Date().timeIntervalSince(started), 2)
     Thread.sleep(forTimeInterval: 0.05)
     XCTAssertEqual(lock.withLock { callbacksAfterStop }, 0)
+    // URLSession may still be on its way to it, and ends the app when somebody else was there first.
+    XCTAssertEqual(pump.input.streamStatus, .notOpen)
   }
 
   func testNormalCompletionThenStopDoesNotDeadlock() throws {
