@@ -427,6 +427,8 @@ export class TransferController {
   private unheard = new Map<string, TransferRow>();
   /** What waited when the app ended has been read, so the list may be written. */
   private waitingRead = false;
+  /** The files that joined the queue up to this one (see `queuedAt`) have been in the list on disk. */
+  private savedUpTo = 0;
   private waitingSavedAt = 0;
   private waitingTimer: ReturnType<typeof setTimeout> | undefined;
   private waitingChain: Promise<void> = Promise.resolve();
@@ -913,6 +915,7 @@ export class TransferController {
     clearTimeout(this.waitingTimer);
     this.waitingTimer = undefined;
     this.waitingSavedAt = this.now();
+    this.savedUpTo = this.queueCount;
     const { rows, queued, queuedSends, unsent } = this.view();
     const unnamed = <T extends { computerName: string }>({ computerName: _name, ...rest }: T) => rest;
     const handing = [...this.handing.values()];
@@ -1105,6 +1108,9 @@ export class TransferController {
     const { offer } = next;
     const forgetsBefore = this.forgetsOf(computer.agentId);
     await this.askFirst();
+    // The computer counts a pulled file as taken: if the app ended now, nobody else would remember it.
+    if (this.waitingRead && (this.queuedAt.get(offer.offerId) ?? 0) > this.savedUpTo) this.saveWaiting();
+    await this.waitingChain;
     const noRoom = this.noRoomFor(offer);
     if (noRoom) {
       this.notMoved(next, { reason: noRoomHereReason(noRoom.needed), canRetry: true, noRoom });

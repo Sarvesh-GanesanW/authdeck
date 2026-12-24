@@ -488,6 +488,35 @@ describe('a file that waits for the way in', () => {
   });
 });
 
+describe('a file from the computer', () => {
+  beforeEach((t) => clock(t as TestContext));
+
+  it('is on the phone\'s list on disk before the computer hears that it is wanted, in few writes', async () => {
+    const h = harness();
+    const mac = computer(h);
+    let writes = 0;
+    const save = h.controller['deps'].waiting!.save;
+    h.controller['deps'].waiting!.save = async (list) => {
+      writes++;
+      await settle();
+      await save(list);
+    };
+    const unknown: string[] = [];
+    const link = h.link.request.bind(h.link);
+    h.link.request = (async (method: 'file.pull', params: { offerId: string }) => {
+      if (method === 'file.pull' && !h.waiting()?.saves.some((o) => o.offerId === params.offerId)) unknown.push(params.offerId);
+      return link(method, params);
+    }) as typeof h.link.request;
+    await h.controller.start();
+    await h.controller.setAutoSave(MAC.agentId, true);
+    await mac.offers(40);
+    for (let i = 0; i < 60; i++) await settle();
+    assert.ok(h.link.sentOf('file.pull').length >= MAX_RUNNING_TRANSFERS);
+    assert.deepEqual(unknown, []);
+    assert.ok(writes <= 8, `${writes} writes`);
+  });
+});
+
 describe('a file cancelled in the moment the computer opens it', () => {
   it('is dropped there too, at the next connection when the Wi-Fi goes in that moment', async () => {
     const h = harness();
