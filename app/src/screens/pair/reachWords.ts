@@ -76,6 +76,11 @@ export function noAgentWords(why: NoAgent, address: string): { title: string; de
   switch (why) {
     case 'refused':
       return { title: `AuthDeck Agent doesn't seem to be open at ${address}.`, detail: 'A computer seems to be on there. Open AuthDeck Agent on it, or check the address.' };
+    case 'mute':
+      return {
+        title: `AuthDeck Agent didn't answer at ${address}.`,
+        detail: 'Try again. If it keeps happening, check the address, or quit AuthDeck Agent on the computer and open it again.',
+      };
     case 'other':
       return { title: `AuthDeck Agent wasn't found at ${address}.`, detail: 'Something else answered there. Check the address.' };
     case 'silent':

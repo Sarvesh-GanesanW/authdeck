@@ -153,19 +153,20 @@ export function fetchHello(host: string, port: number, timeoutMs: number): Promi
 }
 
 /**
- * Why no AuthDeck Agent was found at an address: ConnectFailure (net/tcp.ts), or `other` when
- * something took the connection and did not answer as AuthDeck Agent does. A browser hides why a
- * request failed, so there it is `silent` unless an answer came.
+ * Why no AuthDeck Agent was found at an address: ConnectFailure (net/tcp.ts), `mute` when something
+ * took the connection and sent nothing in time (AuthDeck Agent does that too when it hangs), or
+ * `other` when what came is not AuthDeck Agent's answer. A browser hides why a request failed, so
+ * there it is `silent` unless an answer came.
  */
-export type NoAgent = ConnectFailure | 'other';
+export type NoAgent = ConnectFailure | 'mute' | 'other';
 
 /** fetchHello, saying what happened when there is no AuthDeck Agent to return. */
 export async function askHello(host: string, port: number, timeoutMs: number): Promise<HelloResponse | NoAgent> {
-  let how: ConnectFailure | 'connected' = 'silent';
+  let why: NoAgent = 'silent';
   const hello = await readHello(host, port, timeoutMs, 'marked', (reach) => {
-    how = reach;
+    why = reach === 'connected' ? 'mute' : reach === 'answered' ? 'other' : reach;
   });
-  return hello ?? (how === ('connected' as typeof how) ? 'other' : (how as ConnectFailure));
+  return hello ?? why;
 }
 
 /** A sweep's /hello read: a held address is skipped quietly, and the address is never marked. */
@@ -174,7 +175,7 @@ function probeHello(host: string, port: number): Promise<HelloResponse | null> {
 }
 
 type HelloRead = 'marked' | 'swept';
-type OnReach = (how: ConnectFailure | 'connected') => void;
+type OnReach = (how: ConnectFailure | 'connected' | 'answered') => void;
 
 async function readHello(host: string, port: number, timeoutMs: number, read: HelloRead, onReach?: OnReach): Promise<HelloResponse | null> {
   try {
@@ -192,7 +193,7 @@ async function fetchHelloText(host: string, port: number, timeoutMs: number, onR
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`http://${host}:${port}${HELLO_PATH}`, { signal: ctrl.signal });
-    onReach?.('connected');
+    onReach?.('answered');
     return res.ok ? await readCappedText(res, MAX_HELLO_BYTES) : null;
   } finally {
     clearTimeout(timer);

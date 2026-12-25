@@ -106,7 +106,8 @@ function bodyReader(framing: BodyFraming): (body: Uint8Array) => BodyRead {
 /**
  * The body of `GET path` as text, or null for anything else: no answer within `timeoutMs`, a
  * response past `maxBytes` in all or past MAX_HELLO_READS reads, another status, an encoding, or a
- * body that isn't UTF-8. `onReach` hears how the connection went, unless the time ran out first.
+ * body that isn't UTF-8. `onReach` hears how the connection went, unless the time ran out first,
+ * and then `answered` when the first bytes come.
  */
 export function getTextOverTcp(
   transport: TcpTransport,
@@ -115,7 +116,7 @@ export function getTextOverTcp(
   path: string,
   timeoutMs: number,
   maxBytes: number,
-  onReach?: (how: ConnectFailure | 'connected') => void,
+  onReach?: (how: ConnectFailure | 'connected' | 'answered') => void,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let stream: ByteStream | null = null;
@@ -150,6 +151,7 @@ export function getTextOverTcp(
     };
 
     const onData = (bytes: Uint8Array) => {
+      if (fill === 0) onReach?.('answered');
       if (fill + bytes.length > maxBytes || ++reads > MAX_HELLO_READS) return settle(null);
       received.set(bytes, fill);
       fill += bytes.length;

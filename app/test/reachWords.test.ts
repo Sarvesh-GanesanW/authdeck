@@ -157,13 +157,13 @@ describe('a computer that took the connection', () => {
 describe('a typed address', () => {
   const at = '192.168.1.5:47474';
 
-  it('tells a closed program, another program and silence apart, on real sockets', async () => {
+  it('tells a closed program, one that hangs, another program and silence apart, on real sockets', async () => {
     assert.equal(await askHello(LOOPBACK, await closedPort(), 4000), 'refused');
     const web = await rawServer(({ socket }) => socket.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n'));
     const mute = await rawServer(() => undefined);
     servers.push(web, mute);
     assert.equal(await askHello(LOOPBACK, web.port, 1400), 'other');
-    assert.equal(await askHello(LOOPBACK, mute.port, 200), 'other');
+    assert.equal(await askHello(LOOPBACK, mute.port, 200), 'mute', 'it sent nothing, so nothing answered');
     setTcpTransport({ connect: () => new Promise(() => undefined) });
     assert.equal(await askHello('192.168.1.5', 47474, 50), 'silent');
   });
@@ -172,6 +172,10 @@ describe('a typed address', () => {
     assert.deepEqual(noAgentWords('refused', at), {
       title: `AuthDeck Agent doesn't seem to be open at ${at}.`,
       detail: 'A computer seems to be on there. Open AuthDeck Agent on it, or check the address.',
+    });
+    assert.deepEqual(noAgentWords('mute', at), {
+      title: `AuthDeck Agent didn't answer at ${at}.`,
+      detail: 'Try again. If it keeps happening, check the address, or quit AuthDeck Agent on the computer and open it again.',
     });
     assert.deepEqual(noAgentWords('other', at), {
       title: `AuthDeck Agent wasn't found at ${at}.`,
