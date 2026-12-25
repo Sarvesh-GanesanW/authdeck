@@ -31,7 +31,7 @@ import { BrowserSocket } from './browserSocket';
 import { linkRandom } from './linkIdentity';
 import { type FrameSocket, LinkSocket, SOCKET_STATE, type SocketErrorEvent } from './linkSocket';
 import { agentFeatures, isAgentInfo, isMethodResult, isProtocolError, readSessionMessage } from './messages';
-import { NO_TCP_HINT, NO_TCP_MESSAGE, tcpTransport } from './tcp';
+import { type ConnectFailure, NO_TCP_HINT, NO_TCP_MESSAGE, tcpTransport } from './tcp';
 import { cleanName } from './trust';
 import { CLOSE_CODE } from './wsFrames';
 
@@ -51,9 +51,21 @@ export function failureHint(error: unknown): string | undefined {
   return error instanceof RequestError ? error.hint : undefined;
 }
 
+/**
+ * How far an attempt got that ended as `offline` or `timeout`, as far as the platform tells.
+ * `refused` and `silent` are ConnectFailure (net/tcp.ts), `broke` means the computer took the
+ * connection and it ended before the handshake did, `held` that AuthDeck didn't try the address
+ * (state/connectCanary.ts), `unknown` that a browser gave no reason.
+ */
+export type Reach = ConnectFailure | 'broke' | 'held' | 'unknown';
+
+/** Of several addresses that failed, the one that says most about the computer is reported. */
+const REACH_ORDER: Reach[] = ['unknown', 'silent', 'held', 'refused', 'broke'];
+
 export class RequestError extends Error {
   code: ErrorCode | 'offline';
   hint?: string;
+  reach: Reach = 'unknown';
   /**
    * True only for what the computer said inside the encrypted link, which its key proves. Anything
    * before the handshake finishes (plain-text refusals, junk, closed sockets) could come from
@@ -67,6 +79,12 @@ export class RequestError extends Error {
     this.code = code;
     this.hint = hint;
     this.fromComputer = fromComputer;
+  }
+  /** An attempt that ended before the computer said anything AuthDeck could use. */
+  static unreached(reach: Reach, message: string, hint?: string, code: 'offline' | 'timeout' = 'offline'): RequestError {
+    const error = new RequestError(code, message, hint);
+    error.reach = reach;
+    return error;
   }
   /**
    * An error the computer sent inside the encrypted link: its own words may be shown. Anything
@@ -96,7 +114,7 @@ const PLAIN_REFUSALS: Partial<Record<ErrorCode, { message: string; hint: string 
   },
   locked: {
     message: "The computer isn't taking a PIN right now.",
-    hint: 'Open the pairing screen in AuthDeck Agent (or run "authdeck-agent pair"). If it says pairing is paused, wait, then type the new PIN.',
+    hint: 'Open pairing in AuthDeck Agent. If it says pairing is paused, wait, then type the new PIN.',
   },
   version: {
     message: 'This computer runs a different version of AuthDeck Agent.',
@@ -113,8 +131,8 @@ export function plainRefusalWords(code: ErrorCode | 'offline'): { message: strin
   return code === 'offline' ? undefined : PLAIN_REFUSALS[code];
 }
 
-const NOT_UNDERSTOOD = { message: 'The computer sent something AuthDeck does not understand.', hint: 'Update the AuthDeck app and agent.' };
-const OLDER_AGENT = { message: 'This computer runs an older AuthDeck agent.', hint: 'Update the AuthDeck agent on the computer, then try again.' };
+const NOT_UNDERSTOOD = { message: 'The computer sent something AuthDeck does not understand.', hint: 'Update this app and AuthDeck Agent on the computer.' };
+const OLDER_AGENT = { message: 'This computer runs an older version of AuthDeck Agent.', hint: 'Update AuthDeck Agent on the computer, then try again.' };
 
 /** Names a computer gives that hold nothing visible are shown as this. */
 export const UNNAMED_COMPUTER = 'Computer';
@@ -203,14 +221,14 @@ async function underCanary<T>(host: string, connect: () => Promise<T>): Promise<
   try {
     return await connectCanary.guard(host, connect);
   } catch (err) {
-    if (err instanceof HeldHostError) throw new RequestError('offline', err.message, 'Choose Connect on the notice to try this address again.');
+    if (err instanceof HeldHostError) throw RequestError.unreached('held', err.message, 'Choose Connect on the notice to try this address again.');
     throw err;
   }
 }
 
 /** A socket that failed before or while opening, in words. */
 function openFailure(host: string, ev: SocketErrorEvent): RequestError {
-  if (ev.code === CLOSE_CODE.abnormal) return new RequestError('offline', `Could not reach ${host}.`);
+  if (ev.code === CLOSE_CODE.abnormal) return RequestError.unreached(ev.unreached ?? (usesOwnSocket() ? 'broke' : 'unknown'), `Could not reach ${host}.`);
   return new RequestError('failed', `${host} did not answer like AuthDeck Agent.`, NOT_UNDERSTOOD.hint);
 }
 
@@ -233,7 +251,7 @@ function openSocket(host: string, port: number): Promise<FrameSocket> {
       } catch {
         // Closing a socket that never opened can throw; it is being dropped either way.
       }
-      reject(new RequestError('offline', `No answer from ${host}.`));
+      reject(RequestError.unreached(usesOwnSocket() ? 'silent' : 'unknown', `No answer from ${host}.`));
     }, OPEN_TIMEOUT_MS);
     ws.onopen = () => {
       if (settled) return;
@@ -270,7 +288,7 @@ class HandshakeReader {
     ws.onmessage = (ev) => this.receive(ev.data);
     ws.onclose = () => {
       this.ended = true;
-      this.push(new RequestError('offline', `${host} closed the connection.`));
+      this.push(RequestError.unreached('broke', `${host} closed the connection.`));
     };
     ws.onerror = (ev) => {
       this.ended = true;
@@ -311,7 +329,7 @@ class HandshakeReader {
         return item;
       }
       const left = deadline - Date.now();
-      if (left <= 0) throw new RequestError('timeout', `${this.host} took too long to answer.`);
+      if (left <= 0) throw RequestError.unreached('broke', `${this.host} took too long to answer.`, undefined, 'timeout');
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, left);
         this.waiter = () => {
@@ -349,7 +367,7 @@ class HandshakeReader {
   /** The socket ended itself: the network, a size limit, or a broken WebSocket protocol. */
   private socketFailure(ev: SocketErrorEvent): RequestError {
     if (ev.code === CLOSE_CODE.tooBig) return this.tooLarge();
-    if (ev.code === CLOSE_CODE.abnormal) return new RequestError('offline', `The connection to ${this.host} dropped.`);
+    if (ev.code === CLOSE_CODE.abnormal) return RequestError.unreached('broke', `The connection to ${this.host} dropped.`);
     return new RequestError('failed', `${this.host} sent something AuthDeck Agent never sends.`, NOT_UNDERSTOOD.hint);
   }
 
@@ -656,7 +674,7 @@ function stopIfCancelled(signal: AbortSignal | undefined): void {
 /**
  * Tries each address until one answers. A failure that `isFinal` accepts stops the search; anything
  * else at one address may be another machine there. When every address fails, the most telling
- * failure is reported (a refusal over "no answer"). `signal` stops the search between addresses.
+ * failure is reported (a refusal over "no answer", and see REACH_ORDER). `signal` stops the search between addresses.
  */
 async function onFirstHost<T>(
   hosts: string[],
@@ -671,7 +689,7 @@ async function onFirstHost<T>(
       return { ...(await attempt(host)), host };
     } catch (e) {
       if (!(e instanceof RequestError) || isFinal(e)) throw e;
-      if (e.code !== 'offline' || reported.code === 'offline') reported = e;
+      if (e.code !== 'offline' || (reported.code === 'offline' && REACH_ORDER.indexOf(e.reach) >= REACH_ORDER.indexOf(reported.reach))) reported = e;
     }
   }
   throw reported;

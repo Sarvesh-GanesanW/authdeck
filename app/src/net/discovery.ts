@@ -11,7 +11,7 @@ import { defaultPort, testOverrides } from './testOverrides';
 import { isLocalNetworkHost } from './addresses';
 import { getTextOverTcp } from './helloTcp';
 import { isHelloResponse } from './messages';
-import { tcpTransport } from './tcp';
+import { type ConnectFailure, tcpTransport } from './tcp';
 import { cleanName } from './trust';
 
 export interface PairLink {
@@ -152,16 +152,33 @@ export function fetchHello(host: string, port: number, timeoutMs: number): Promi
   return readHello(host, port, timeoutMs, 'marked');
 }
 
+/**
+ * Why no AuthDeck Agent was found at an address: ConnectFailure (net/tcp.ts), or `other` when
+ * something took the connection and did not answer as AuthDeck Agent does. A browser hides why a
+ * request failed, so there it is `silent` unless an answer came.
+ */
+export type NoAgent = ConnectFailure | 'other';
+
+/** fetchHello, saying what happened when there is no AuthDeck Agent to return. */
+export async function askHello(host: string, port: number, timeoutMs: number): Promise<HelloResponse | NoAgent> {
+  let how: ConnectFailure | 'connected' = 'silent';
+  const hello = await readHello(host, port, timeoutMs, 'marked', (reach) => {
+    how = reach;
+  });
+  return hello ?? (how === ('connected' as typeof how) ? 'other' : (how as ConnectFailure));
+}
+
 /** A sweep's /hello read: a held address is skipped quietly, and the address is never marked. */
 function probeHello(host: string, port: number): Promise<HelloResponse | null> {
   return readHello(host, port, SWEEP_PROBE_TIMEOUT_MS, 'swept');
 }
 
 type HelloRead = 'marked' | 'swept';
+type OnReach = (how: ConnectFailure | 'connected') => void;
 
-async function readHello(host: string, port: number, timeoutMs: number, read: HelloRead): Promise<HelloResponse | null> {
+async function readHello(host: string, port: number, timeoutMs: number, read: HelloRead, onReach?: OnReach): Promise<HelloResponse | null> {
   try {
-    const text = Platform.OS === 'web' ? await fetchHelloText(host, port, timeoutMs) : await helloTextOverTcp(host, port, timeoutMs, read);
+    const text = Platform.OS === 'web' ? await fetchHelloText(host, port, timeoutMs, onReach) : await helloTextOverTcp(host, port, timeoutMs, read, onReach);
     if (text === null) return null;
     const body: unknown = JSON.parse(text);
     return isHelloResponse(body) ? { ...body, name: cleanName(body.name) || host } : null;
@@ -170,11 +187,12 @@ async function readHello(host: string, port: number, timeoutMs: number, read: He
   }
 }
 
-async function fetchHelloText(host: string, port: number, timeoutMs: number): Promise<string | null> {
+async function fetchHelloText(host: string, port: number, timeoutMs: number, onReach?: OnReach): Promise<string | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`http://${host}:${port}${HELLO_PATH}`, { signal: ctrl.signal });
+    onReach?.('connected');
     return res.ok ? await readCappedText(res, MAX_HELLO_BYTES) : null;
   } finally {
     clearTimeout(timer);
@@ -185,13 +203,13 @@ async function fetchHelloText(host: string, port: number, timeoutMs: number): Pr
  * On a phone, /hello is read over AuthDeck's own TCP (React Native's fetch inflates bodies natively
  * with no limit). A held address is skipped; a marked read goes under the canary's mark.
  */
-async function helloTextOverTcp(host: string, port: number, timeoutMs: number, read: HelloRead): Promise<string | null> {
+async function helloTextOverTcp(host: string, port: number, timeoutMs: number, read: HelloRead, onReach?: OnReach): Promise<string | null> {
   const transport = tcpTransport();
   if (!transport) return null;
   const deadline = Date.now() + timeoutMs;
   const readText = async () => {
     const left = deadline - Date.now();
-    return left > 0 ? getTextOverTcp(transport, host, port, HELLO_PATH, left, MAX_HELLO_BYTES) : null;
+    return left > 0 ? getTextOverTcp(transport, host, port, HELLO_PATH, left, MAX_HELLO_BYTES, onReach) : null;
   };
   // A held address is skipped quietly: a /hello read is no reason to show the notice again.
   await connectCanary.check();

@@ -4,12 +4,13 @@ import { View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
 import { outsideNetworkMessage } from '../../net/addresses';
-import { fetchHello, isAllowedHost, parseAddress } from '../../net/discovery';
+import { askHello, isAllowedHost, parseAddress } from '../../net/discovery';
 import { defaultPort } from '../../net/testOverrides';
 import { Field, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import type { PairTarget } from './pairing';
+import { noAgentWords } from './reachWords';
 
 /** Long enough for a slow Wi-Fi hop, short enough that a typo fails quickly. */
 const CHECK_TIMEOUT_MS = 4000;
@@ -25,30 +26,27 @@ export function AddressSheet({
 }) {
   const [text, setText] = useState('');
   const [checking, setChecking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ title: string; detail?: string } | null>(null);
 
   const check = async () => {
     const address = parseAddress(text);
     if (!address) {
       haptics.error();
-      setProblem('Type an address like 192.168.1.24, or 192.168.1.24:47474 if the agent uses another port.');
+      setProblem({ title: 'Type an address like 192.168.1.24, or 192.168.1.24:47474 if AuthDeck Agent uses another port.' });
       return;
     }
     if (!isAllowedHost(address.host)) {
       haptics.error();
-      setProblem(outsideNetworkMessage(address.host));
+      setProblem({ title: outsideNetworkMessage(address.host) });
       return;
     }
     setChecking(true);
     setProblem(null);
-    const hello = await fetchHello(address.host, address.port, CHECK_TIMEOUT_MS);
+    const hello = await askHello(address.host, address.port, CHECK_TIMEOUT_MS);
     setChecking(false);
-    if (!hello) {
+    if (typeof hello === 'string') {
       haptics.error();
-      setProblem(
-        `Nothing answered at ${address.host}:${address.port}. Check that the agent is running there and that ` +
-          'the address and port match what it printed. On Windows, allow Node.js through the firewall on private networks.',
-      );
+      setProblem(noAgentWords(hello, `${address.host}:${address.port}`));
       return;
     }
     haptics.success();
@@ -67,7 +65,7 @@ export function AddressSheet({
       visible={visible}
       onClose={onClose}
       title="Enter the address"
-      subtitle="The agent prints its addresses when it starts."
+      subtitle="AuthDeck Agent shows it on your computer, below the PIN."
       maxWidth={560}
       footer={<PrimaryButton label={checking ? 'Checking' : 'Find computer'} busy={checking} icon="search" onPress={() => void check()} />}
     >
@@ -87,11 +85,12 @@ export function AddressSheet({
           onSubmitEditing={() => void check()}
         />
         {problem ? (
-          <Text tone="danger" accessibilityLiveRegion="polite">
-            {problem}
-          </Text>
+          <View style={{ gap: 4 }} accessibilityLiveRegion="polite">
+            <Text tone="danger">{problem.title}</Text>
+            {problem.detail ? <Text tone="dim">{problem.detail}</Text> : null}
+          </View>
         ) : (
-          <Text tone="dim">{`Leave out the port if it is ${defaultPort()}, the agent's default.`}</Text>
+          <Text tone="dim">{`You can leave out :${defaultPort()} at the end.`}</Text>
         )}
       </View>
     </Sheet>

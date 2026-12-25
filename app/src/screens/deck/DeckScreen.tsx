@@ -754,7 +754,7 @@ function SettingUp({ name }: { name: string }) {
         </Text>
         <Text tone="dim" center>
           {waiting
-            ? `Your starter pages are built from the apps on ${name}. Make sure the AuthDeck agent is running there.`
+            ? `Your starter pages are built from the apps on ${name}. Open AuthDeck Agent there.`
             : `Building starter pages from the apps on ${name}.`}
         </Text>
       </Pictured>

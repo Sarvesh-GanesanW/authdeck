@@ -33,7 +33,7 @@ export function ScanSheet({
       visible={visible}
       onClose={onClose}
       title="Scan the QR code"
-      subtitle="Point the camera at the code in the AuthDeck agent window."
+      subtitle="Point the camera at the code in the AuthDeck Agent window."
       maxWidth={560}
     >
       {visible ? <Scanner onLink={onLink} /> : null}
@@ -117,9 +117,9 @@ function Scanner({ onLink }: { onLink: (link: PairLink) => void }) {
       </View>
       <Text tone={wrongCode ? 'danger' : 'dim'} center accessibilityLiveRegion="polite">
         {wrongCode === 'older'
-          ? 'That QR code is from an older AuthDeck agent. Update the agent on the computer, then scan its new code.'
+          ? 'That QR code is from an older version of AuthDeck Agent. Update it on the computer, then scan its new code.'
           : wrongCode === 'other'
-            ? "That QR code isn't an AuthDeck pairing code. Scan the one the agent prints when it starts."
+            ? "That QR code isn't an AuthDeck pairing code. Scan the one AuthDeck Agent shows on your computer."
             : 'AuthDeck shows the computer the code names before anything is paired.'}
       </Text>
     </View>

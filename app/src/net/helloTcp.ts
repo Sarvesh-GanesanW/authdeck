@@ -6,7 +6,7 @@
  */
 import { utf8Decode, utf8Encode } from '../vault/bytes';
 import { readResponseHead, type ResponseHead } from './httpHead';
-import type { ByteStream, TcpTransport } from './tcp';
+import { type ByteStream, type ConnectFailure, type TcpTransport, connectFailure } from './tcp';
 
 const DECIMAL = /^\d{1,7}$/;
 const CHUNK_SIZE_LINE = /^([0-9a-fA-F]{1,4})\r\n/;
@@ -106,9 +106,17 @@ function bodyReader(framing: BodyFraming): (body: Uint8Array) => BodyRead {
 /**
  * The body of `GET path` as text, or null for anything else: no answer within `timeoutMs`, a
  * response past `maxBytes` in all or past MAX_HELLO_READS reads, another status, an encoding, or a
- * body that isn't UTF-8.
+ * body that isn't UTF-8. `onReach` hears how the connection went, unless the time ran out first.
  */
-export function getTextOverTcp(transport: TcpTransport, host: string, port: number, path: string, timeoutMs: number, maxBytes: number): Promise<string | null> {
+export function getTextOverTcp(
+  transport: TcpTransport,
+  host: string,
+  port: number,
+  path: string,
+  timeoutMs: number,
+  maxBytes: number,
+  onReach?: (how: ConnectFailure | 'connected') => void,
+): Promise<string | null> {
   return new Promise((resolve) => {
     let stream: ByteStream | null = null;
     let settled = false;
@@ -165,12 +173,16 @@ export function getTextOverTcp(transport: TcpTransport, host: string, port: numb
           return;
         }
         stream = connected;
+        onReach?.('connected');
         connected.onData = onData;
         connected.onError = () => settle(null);
         connected.onClose = () => settle(null);
         connected.write(utf8Encode(helloRequest(host, port, path)));
       },
-      () => settle(null),
+      (err: unknown) => {
+        if (!settled) onReach?.(connectFailure(err));
+        settle(null);
+      },
     );
   });
 }

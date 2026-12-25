@@ -30,6 +30,25 @@ export interface TcpTransport {
   connect(host: string, port: number, timeoutMs: number): Promise<ByteStream>;
 }
 
+/**
+ * How a connection failed before anything was said. `refused`: the machine at the address turned it
+ * away at once, so something is there and nothing listens on the port. `silent`: no answer in time,
+ * or no way there. A computer whose firewall drops what it doesn't expect (Windows does) is silent
+ * too when the program is closed, so `silent` never proves that the computer can't be reached.
+ */
+export type ConnectFailure = 'refused' | 'silent';
+
+/**
+ * Both platforms put the system's error in the message: Android "... ECONNREFUSED (Connection
+ * refused)", iOS "POSIXErrorCode(rawValue: 61): Connection refused", older versions of it
+ * "POSIXErrorCode: Connection refused".
+ */
+const REFUSED = /\bECONNREFUSED\b|\bPOSIXErrorCode(\(rawValue: 61\)|: Connection refused)/;
+
+export function connectFailure(err: unknown): ConnectFailure {
+  return err instanceof Error && REFUSED.test(err.message) ? 'refused' : 'silent';
+}
+
 /** How long a close waits for bytes already written (a close or pong reply) to go out. */
 const CLOSE_FLUSH_MS = 1000;
 /**

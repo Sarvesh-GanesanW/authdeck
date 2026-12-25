@@ -21,7 +21,7 @@ export interface NetworkScan {
 }
 
 const NO_NETWORK =
-  'This device is not on a Wi-Fi network. Join the same network as your computer, then scan again.';
+  "This device isn't on a Wi-Fi network. Join the same one as your computer, then scan again. If your computer uses this device's hotspot, scan its QR code instead.";
 
 export function useNetworkScan(): NetworkScan {
   const [status, setStatus] = useState<ScanStatus>(canScanNetwork ? 'scanning' : 'unsupported');

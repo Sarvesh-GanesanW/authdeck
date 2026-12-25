@@ -22,6 +22,7 @@ import { useColorway, useScreen } from '../../ui/theme';
 import { Dot, Plate } from '../../ui/paper';
 import { computerDetail, OsTile } from './ComputerTile';
 import type { PairTarget } from './pairing';
+import { notListedWords } from './reachWords';
 import { InlinePinCard } from './PinStep';
 import type { PairFlow } from './usePairFlow';
 import type { NetworkScan } from './useNetworkScan';
@@ -102,7 +103,7 @@ export function NetworkPanel({
       )}
       {scan.status !== 'unsupported' ? (
         <Text tone="dim" style={{ paddingHorizontal: compact ? 8 : 10, paddingBottom: compact ? 6 : 0 }}>
-          Not listed? Check that the agent is running and both devices are on the same Wi-Fi, then use Enter address.
+          {notListedWords(scan.status === 'done' && rows.length === 0 && !picked)}
         </Text>
       ) : null}
     </View>
@@ -190,7 +191,7 @@ function EmptyState({ scan, hasRows, onEnterAddress }: { scan: NetworkScan; hasR
   if (scan.status === 'unsupported') {
     return (
       <View style={pad}>
-        <Text tone="dim">Browsers can't search the network. Type the address the agent printed when it started.</Text>
+        <Text tone="dim">Browsers can't search the network. Type the address AuthDeck Agent shows on your computer, below the PIN.</Text>
         <GhostButton small label="Enter address" icon="keyboard" onPress={onEnterAddress} />
       </View>
     );
@@ -207,8 +208,8 @@ function EmptyState({ scan, hasRows, onEnterAddress }: { scan: NetworkScan; hasR
     <View style={pad}>
       <Text tone="dim">
         {scan.status === 'scanning'
-          ? 'Looking for computers running the AuthDeck agent. This takes a few seconds.'
-          : 'No computers found yet. Start the agent, then scan again.'}
+          ? 'Looking for computers with AuthDeck Agent open. This takes a few seconds.'
+          : 'No computers found yet. Open AuthDeck Agent on your computer, check that both devices are on the same Wi-Fi, then scan again.'}
       </Text>
     </View>
   );

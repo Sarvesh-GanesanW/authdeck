@@ -560,7 +560,7 @@ export class ConnectionManager {
       live.showToast({
         tone: 'info',
         title: `${this.computer?.name ?? 'The computer'} is offline`,
-        detail: 'AuthDeck keeps trying to reconnect. Check that the agent is running.',
+        detail: 'AuthDeck keeps trying to reconnect. Check that AuthDeck Agent is open on the computer.',
       });
       this.wake();
       return;

@@ -57,7 +57,7 @@ function usePaste(pastePin: PairFlow['pastePin'], setNote: (n: string | null) =>
     const text = await Clipboard.getStringAsync().catch(() => '');
     if (!pastePin(text)) {
       haptics.warning();
-      setNote('The clipboard has no 6-digit PIN. Copy it from the agent window, or type it.');
+      setNote('The clipboard has no 6-digit PIN. Copy it from the AuthDeck Agent window, or type it.');
     }
   }, [pastePin, setNote]);
 }

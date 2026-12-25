@@ -143,7 +143,7 @@ function ComputerSection({ onManage }: { onManage: () => void }) {
           <OsTile platform={computer.platform} size={40} />
         </Row>
         <ValueRow label="System" value={platformName(computer.platform)} />
-        <ValueRow label="Agent version" value={agent ? agent.version : 'Shown when connected'} />
+        <ValueRow label="AuthDeck Agent" value={agent ? agent.version : 'Shown when connected'} />
         <ValueRow label="Address" value={`${host ?? computer.hosts[0] ?? 'Unknown'}:${computer.port}`} mono />
         <Row label="Installed apps" detail={appsNote}>
           <GhostButton small label="Rescan" icon="refresh-cw" disabled={!online || rescanning} onPress={() => void rescan()} />

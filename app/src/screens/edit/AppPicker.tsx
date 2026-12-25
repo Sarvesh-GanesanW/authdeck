@@ -134,7 +134,7 @@ function AppListState({
       <Notice
         tone="warn"
         title={`Connect to ${computerName} to see its apps`}
-        detail="AuthDeck keeps trying to reconnect. Check that the AuthDeck agent is running on the computer and that both are on the same network."
+        detail="AuthDeck keeps trying to reconnect. Check that AuthDeck Agent is open on the computer and that both devices are on the same Wi-Fi."
       />
     );
   }

@@ -22,7 +22,7 @@ import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Dot, Plate } from '../../ui/paper';
 import { computerDetail, OsTile } from '../pair/ComputerTile';
-import { AGENT_COMMAND } from '../pair/pairing';
+import { stopTrustingWords } from '../pair/reachWords';
 import { deckBridge } from '../../platform/device';
 import { FilesSection } from '../transfer/FilesSection';
 import { type ConfirmRequest, ConfirmSheet } from './ConfirmSheet';
@@ -55,7 +55,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
         'Export it from Settings first if you want to keep it. ' +
         (deckBridge
           ? 'To stop AuthDeck Agent trusting this deck as well, unpair the deck in its device list.'
-          : `To stop ${c.name} trusting this device as well, run "${AGENT_COMMAND} devices --revoke-all" on it.`) +
+          : stopTrustingWords(c.name)) +
         (last ? ' This is your only computer, so AuthDeck goes back to pairing.' : ''),
       confirmLabel: 'Forget',
       danger: true,

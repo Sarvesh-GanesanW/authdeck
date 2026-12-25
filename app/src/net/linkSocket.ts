@@ -9,7 +9,7 @@ import { sha1 } from '@noble/hashes/legacy.js';
 import type { RandomBytes } from '../vault/bytes';
 import { bytesEqual, toBase64, utf8Encode } from '../vault/bytes';
 import { headerTokens, readResponseHead, singleHeader } from './httpHead';
-import type { ByteStream, TcpTransport } from './tcp';
+import { type ByteStream, type ConnectFailure, type TcpTransport, connectFailure } from './tcp';
 import { CLOSE_CODE, FrameParser, OPCODE, type FrameEvent, type Opcode, closePayload, encodeClientFrame } from './wsFrames';
 
 export const SOCKET_STATE = { connecting: 0, open: 1, closing: 2, closed: 3 } as const;
@@ -59,6 +59,8 @@ export interface SocketCloseEvent {
 export interface SocketErrorEvent {
   code: number;
   message: string;
+  /** Set when TCP never connected. A browser doesn't say, so it is never set there. */
+  unreached?: ConnectFailure;
 }
 
 /**
@@ -225,7 +227,10 @@ export class LinkSocket implements FrameSocket {
     this.random = options.random;
     this.key = toBase64(options.random(KEY_BYTES));
     this.parser = new FrameParser(options.maxMessageBytes);
-    this.upgradeTimer = setTimeout(() => this.fail(CLOSE_CODE.abnormal, 'The computer did not finish the WebSocket upgrade in time.'), options.connectTimeoutMs);
+    this.upgradeTimer = setTimeout(
+      () => this.fail(CLOSE_CODE.abnormal, 'The computer did not finish the WebSocket upgrade in time.', this.stream ? undefined : 'silent'),
+      options.connectTimeoutMs,
+    );
     void this.start();
   }
 
@@ -258,7 +263,7 @@ export class LinkSocket implements FrameSocket {
     try {
       stream = await transport.connect(host, port, connectTimeoutMs);
     } catch (err) {
-      this.fail(CLOSE_CODE.abnormal, `Could not connect: ${err instanceof Error ? err.message : String(err)}`);
+      this.fail(CLOSE_CODE.abnormal, `Could not connect: ${err instanceof Error ? err.message : String(err)}`, connectFailure(err));
       return;
     }
     if (this.readyState === SOCKET_STATE.closed) {
@@ -430,10 +435,10 @@ export class LinkSocket implements FrameSocket {
   }
 
   /** Ends the socket for a broken protocol, a limit or the network: a close frame first when open. */
-  private fail(code: number, message: string): void {
+  private fail(code: number, message: string, unreached?: ConnectFailure): void {
     if (this.readyState === SOCKET_STATE.closed) return;
     if (this.upgraded && code !== CLOSE_CODE.abnormal) this.writeFrame(OPCODE.close, closePayload(code));
-    this.end({ code, reason: message, wasClean: false }, { code, message });
+    this.end({ code, reason: message, wasClean: false }, { code, message, ...(unreached ? { unreached } : {}) });
   }
 
   private end(close: SocketCloseEvent, error: SocketErrorEvent | null): void {

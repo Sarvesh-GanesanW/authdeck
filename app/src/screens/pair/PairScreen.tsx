@@ -14,7 +14,6 @@ import type { Computer } from '../../state/model';
 import { needsRepair, useStore } from '../../state/store';
 import { useUi } from '../../state/ui';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
-import { Well } from '../../ui/Panel';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
@@ -24,8 +23,9 @@ import { BrandMark } from './ComputerTile';
 import { LinkConfirmSheet } from './LinkConfirmSheet';
 import { NetworkPanel } from './NetworkPanel';
 import type { KeyChange } from './pairFlow';
-import { AGENT_COMMAND, type PairTarget, targetFromComputer, unpairedNotice } from './pairing';
+import { type PairTarget, targetFromComputer, unpairedNotice } from './pairing';
 import { PhonePinStep } from './PinStep';
+import { GET_AGENT } from './reachWords';
 import { ScanSheet } from './ScanSheet';
 import { usePairFlow } from './usePairFlow';
 import { useNetworkScan } from './useNetworkScan';
@@ -103,6 +103,7 @@ export function PairScreen() {
     <Intro
       title={copy.title}
       lead={copy.lead}
+      whereToGet={!repairing}
       large={!screen.compact}
       canCancel={canCancel}
       onCancel={() => useUi.getState().finishPairing()}
@@ -209,20 +210,23 @@ function pairingCopy(repairing: Computer | null, unpaired: boolean) {
   return {
     title: 'Pair with the computer you code on',
     lead: canScanQr
-      ? 'Scan the QR code the agent shows, or pick the computer and type its PIN.'
-      : 'Type the address the agent shows, then its PIN.',
+      ? 'Scan the QR code it shows, or pick the computer and type its PIN.'
+      : 'Type the address it shows, then its PIN.',
   };
 }
 
 function Intro({
   title,
   lead,
+  whereToGet,
   large,
   canCancel,
   onCancel,
 }: {
   title: string;
   lead: string;
+  /** Says where AuthDeck Agent comes from; a computer paired before has it. */
+  whereToGet: boolean;
   large: boolean;
   canCancel: boolean;
   onCancel: () => void;
@@ -243,13 +247,13 @@ function Intro({
       <View style={{ gap: large ? 24 : 16 }}>
         <Step number={1} large={large}>
           <Text variant={large ? 'lead' : 'body'} style={{ color: cw.text }}>
-            Start the AuthDeck agent on your Mac, Windows or Linux computer.
+            Open AuthDeck Agent on your computer.
           </Text>
-          <Well style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 9 }}>
-            <Text variant="mono" weight="medium" selectable accessibilityLabel={`Command: ${AGENT_COMMAND}`}>
-              {AGENT_COMMAND}
+          {whereToGet ? (
+            <Text variant="label" tone="dim">
+              {GET_AGENT}
             </Text>
-          </Well>
+          ) : null}
         </Step>
         <Step number={2} large={large}>
           <Text variant={large ? 'lead' : 'body'}>
@@ -277,7 +281,7 @@ function Step({ number, large, children }: { number: number; large: boolean; chi
           {number}
         </Text>
       </View>
-      <View style={{ flex: 1, gap: 12, paddingTop: 2 }}>{children}</View>
+      <View style={{ flex: 1, gap: 4, paddingTop: 2 }}>{children}</View>
     </View>
   );
 }

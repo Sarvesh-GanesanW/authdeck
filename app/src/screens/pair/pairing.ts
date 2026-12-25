@@ -25,11 +25,9 @@ import type { AgentInfo, ErrorCode, Platform } from '../../protocol';
 import { toBase64Url } from '../../vault/bytes';
 import type { Computer } from '../../state/model';
 import { useStore } from '../../state/store';
+import { unreachedWords } from './reachWords';
 
 export const PIN_LENGTH = 6;
-
-/** The command users run on the computer, as printed in docs/agent.md. */
-export const AGENT_COMMAND = 'node authdeck-agent.cjs';
 
 /** A computer we are about to pair with. Platform is unknown until it answers (QR links). */
 export interface PairTarget {
@@ -305,7 +303,7 @@ export interface PairProblem {
 export function pairingClosedWords(name: string): { title: string; detail: string } {
   return {
     title: `${name} isn't taking a PIN right now.`,
-    detail: `Open pairing in AuthDeck Agent on ${name} (or run "authdeck-agent pair" there). If it says pairing is paused, wait, then type the new PIN.`,
+    detail: `Open pairing in AuthDeck Agent on ${name}. If it says pairing is paused, wait, then type the new PIN.`,
   };
 }
 
@@ -331,7 +329,7 @@ export function describePairError(e: unknown, target: PairTarget): PairProblem {
       return {
         kind: 'bad_pin',
         title: e.message,
-        detail: e.hint ?? `Type the 6-digit PIN shown in the AuthDeck agent window on ${target.name}.`,
+        detail: e.hint ?? `Type the 6-digit PIN shown in the AuthDeck Agent window on ${target.name}.`,
       };
     case 'locked':
       return { kind: 'locked', ...pairingClosedWords(target.name) };
@@ -339,13 +337,7 @@ export function describePairError(e: unknown, target: PairTarget): PairProblem {
       return { kind: 'other', title: e.message, detail: e.hint };
     case 'offline':
     case 'timeout':
-      return {
-        kind: 'unreachable',
-        title: `Could not reach ${target.name}.`,
-        detail:
-          'Check that the agent is still running and that both devices are on the same Wi-Fi. ' +
-          'On Windows, allow Node.js through the firewall on private networks.',
-      };
+      return { kind: 'unreachable', ...unreachedWords(e, target) };
     default:
       return { kind: 'other', title: e.message, detail: e.hint ?? 'Try again.' };
   }
