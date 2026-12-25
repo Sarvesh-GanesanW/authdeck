@@ -130,7 +130,7 @@ Install the new version over the old one, on the computer and on the phone or ta
 
 ### Pairing
 
-Open the agent on your computer. It shows a QR code and a six-digit PIN. In the app, tap Scan QR code, or pick your computer from the list and type the PIN. Both devices need to be on the same Wi-Fi.
+Open the agent on your computer. It shows a QR code and a six-digit PIN. In the app, tap Scan QR code, or pick your computer from the list and type the PIN. Both devices need to be on the same Wi-Fi. Some routers and guest networks keep devices apart even then: connect the computer to your phone's hotspot and scan the QR code.
 
 ## Screenshots
 

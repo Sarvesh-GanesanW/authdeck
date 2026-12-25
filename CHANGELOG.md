@@ -3,6 +3,29 @@
 What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
 [authdeck.in/authdeck](https://authdeck.in/authdeck#download).
 
+## 0.6.2
+
+This one is for your phone or tablet. Install it over the version you have; your keys, settings, codes
+and paired devices stay. AuthDeck Agent on your computer stays at 0.6.1.
+
+**Pairing says what to do.** The first step is now to open AuthDeck Agent on your computer, and the app
+says where to get it if it isn't there yet. Before, it showed a command that only works for developers.
+
+**When your computer can't be reached,** the app tells you what it noticed:
+
+- The computer seems to be on, but AuthDeck Agent isn't open. Open it, then try again.
+- Nothing came back. Check that AuthDeck Agent is open and that both devices are on the same Wi-Fi.
+  Some routers keep devices apart even then, so the app now names the way round it: connect the
+  computer to your phone's hotspot, then scan the QR code.
+- The connection broke off halfway. Try again.
+
+**Also better**
+
+- The Windows firewall is only mentioned when your computer runs Windows, or when the app can't know.
+- On an iPhone or iPad, the app names the setting that can keep it off your network.
+- When you forget a computer, the app says where to unpair this device on it: with the Unpair button in
+  the AuthDeck Agent window.
+
 ## 0.6.1
 
 Install it over the version you have, on your computer and on your phone or tablet. Your keys,

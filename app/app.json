@@ -3,7 +3,7 @@
     "name": "AuthDeck",
     "slug": "authdeck",
     "scheme": "authdeck",
-    "version": "0.6.1",
+    "version": "0.6.2",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "dev.authdeck.app",
-      "buildNumber": "12",
+      "buildNumber": "13",
       "icon": {
         "light": "./assets/icon.png",
         "dark": "./assets/icon-dark.png",
@@ -57,7 +57,7 @@
     },
     "android": {
       "package": "dev.authdeck.app",
-      "versionCode": 12,
+      "versionCode": 13,
       "adaptiveIcon": {
         "backgroundColor": "#0F4A38",
         "foregroundImage": "./assets/android-icon-foreground.png",
