@@ -9,6 +9,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { haptics } from '../../lib/haptics';
+import { arriving } from '../../theme/motion';
 import { GhostButton, IconButton } from '../../ui/controls';
 import { PanelFace } from '../../ui/Panel';
 import { LINE, PANEL_FRAME } from '../../ui/paper';
@@ -104,7 +105,7 @@ export function InlinePinCard({ flow, target, onCancel }: { flow: PairFlow; targ
   const paste = usePaste(flow.pastePin, setNote);
   return (
     <Animated.View
-      entering={FadeInDown.duration(200)}
+      entering={arriving(FadeInDown.duration(200))}
       style={{ padding: 20, margin: PANEL_ROOM, gap: 20 }}
     >
       <PanelFace />
@@ -148,7 +149,7 @@ export function PhonePinStep({ flow, target, onBack }: { flow: PairFlow; target:
   const [room, setRoom] = useState<number | null>(null);
   const sizes = phonePinSizes(width - insets.left - insets.right, (room ?? height) - insets.top - insets.bottom);
   return (
-    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
+    <Animated.View entering={arriving(FadeIn.duration(160))} style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
       <ScrollView
         contentContainerStyle={{
           flexGrow: 1,

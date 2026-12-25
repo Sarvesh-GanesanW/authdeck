@@ -9,6 +9,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { sublegend, sublegendIsCode } from '../../lib/describe';
+import { arriving } from '../../theme/motion';
 import { TAP } from '../../platform/deviceNoun';
 import type { Action, AppEntry } from '../../protocol';
 import type { DeckKey, KeyIcon, Page } from '../../state/model';
@@ -58,7 +59,7 @@ export function KeyInspectorPane(props: KeyInspectorProps) {
   const paneW = Math.max(PANE_MIN_W, Math.min(PANE_MAX_W, width * 0.32));
   return (
     <Animated.View
-      entering={FadeIn.duration(160)}
+      entering={arriving(FadeIn.duration(160))}
       accessibilityLabel="Key settings"
       style={{
         width: paneW + insets.right,
@@ -161,7 +162,7 @@ function KeyEditor({ agentId, pageId, index, onClose }: KeyInspectorProps) {
 
   return (
     <EnvProvider value={env}>
-      <Animated.View entering={FadeIn.duration(160)} style={{ gap: 26 }}>
+      <Animated.View entering={arriving(FadeIn.duration(160))} style={{ gap: 26 }}>
         <PreviewAndLabel keyData={key} onLabel={(label) => update((k) => ({ ...k, label }))} />
         <IconAndColour keyData={key} onIcon={(icon) => update((k) => ({ ...k, icon }))} onColour={(color) => update((k) => ({ ...k, color }))} />
         <WhenPressed keyData={key} onKey={update} onPickLaunchApp={(app) => update((k) => withLaunchApp(k, app))} />
@@ -299,7 +300,7 @@ function WhenPressed({
     <Section label="When pressed" gap={14}>
       <Choice<KeyKind | ''> label="When pressed" value={kind ?? ''} onChange={(k) => k && switchTo(k)} options={KEY_KINDS} />
       {keyData.otp ? (
-        <Animated.View key="otp" entering={FadeIn.duration(180)}>
+        <Animated.View key="otp" entering={arriving(FadeIn.duration(180))}>
           <Well>
             <OtpEditor
               accountId={keyData.otp.accountId}
@@ -311,7 +312,7 @@ function WhenPressed({
           </Well>
         </Animated.View>
       ) : action ? (
-        <Animated.View key={action.type} entering={FadeIn.duration(180)}>
+        <Animated.View key={action.type} entering={arriving(FadeIn.duration(180))}>
           <Well>
             {action.type === 'macro' ? (
               <MacroEditor action={action} onChange={onAction} />

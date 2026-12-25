@@ -19,6 +19,7 @@ app names the button to press. Before, it showed a command that only works for d
   Some routers keep devices apart even then, so the app now names the way round it: connect the
   computer to your phone's hotspot, then scan the QR code.
 - The connection broke off halfway. Try again.
+- Something is at the address you typed, but AuthDeck Agent didn't answer. Try again.
 
 **Also better**
 
@@ -26,6 +27,7 @@ app names the button to press. Before, it showed a command that only works for d
 - On an iPhone or iPad, the app names the setting that can keep it off your network.
 - When you forget a computer, the app says where to unpair this device on it: with the Unpair button in
   the AuthDeck Agent window.
+- With animations turned off on your device, the pairing page no longer comes up blank now and then.
 
 ## 0.6.1
 

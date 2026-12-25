@@ -4,6 +4,7 @@ import { type StyleProp, View, type ViewStyle } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { Platform } from '../../protocol';
+import { arriving } from '../../theme/motion';
 import { useLive } from '../../state/live';
 import { useStore } from '../../state/store';
 import { Glyph, type GlyphName } from '../../ui/Icon';
@@ -126,7 +127,7 @@ export function Notice({
   const fill = { info: cw.sel, warn: cw.warnTint, ok: cw.okTint, fail: cw.dangerTint }[tone];
   return (
     <Animated.View
-      entering={FadeIn.duration(180)}
+      entering={arriving(FadeIn.duration(180))}
       accessibilityLiveRegion="polite"
       accessible
       accessibilityLabel={[title, detail].filter(Boolean).join('. ')}

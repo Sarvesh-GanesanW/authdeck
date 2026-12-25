@@ -16,7 +16,7 @@ import type {
   UrlAction,
 } from '../../protocol';
 import { newId } from '../../state/model';
-import { springs } from '../../theme/motion';
+import { arriving, springs } from '../../theme/motion';
 import { Choice, Field, GhostButton, IconButton, LinkButton, Switch } from '../../ui/controls';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
@@ -199,7 +199,7 @@ function CommandEditor({ action, onChange }: { action: CommandAction; onChange: 
         </Text>
       </View>
       {background ? (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
+        <Animated.View entering={arriving(FadeIn.duration(180))} exiting={FadeOut.duration(120)}>
           <NumberField
             label="Stop it after"
             unit="seconds"
@@ -317,7 +317,7 @@ export function MacroEditor({ action, onChange }: { action: MacroAction; onChang
         Steps run from top to bottom, with the wait you set between them.
       </Text>
       {action.steps.map((step, i) => (
-        <Animated.View key={ids.current[i]} layout={listMotion} entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)}>
+        <Animated.View key={ids.current[i]} layout={listMotion} entering={arriving(FadeIn.duration(200))} exiting={FadeOut.duration(150)}>
           <StepCard
             index={i}
             count={action.steps.length}

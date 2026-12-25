@@ -4,6 +4,7 @@ import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { formatDuration } from '../../lib/describe';
+import { arriving } from '../../theme/motion';
 import { haptics } from '../../lib/haptics';
 import { RequestError } from '../../net/client';
 import { connection } from '../../net/connection';
@@ -99,7 +100,7 @@ export function TryIt({ action, problem }: { action: Action | null; problem: str
         </Text>
       ) : null}
       {outcome.phase === 'ok' || outcome.phase === 'fail' ? (
-        <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={{ gap: 10 }}>
+        <Animated.View entering={arriving(FadeIn.duration(200))} exiting={FadeOut.duration(150)} style={{ gap: 10 }}>
           <Notice tone={outcome.phase} title={outcome.title} detail={outcome.detail} />
           {outcome.output ? (
             <Well style={{ maxHeight: 200 }}>
@@ -155,7 +156,7 @@ export function ConfirmDelete({
   return (
     <Animated.View
       ref={questionRef}
-      entering={FadeIn.duration(180)}
+      entering={arriving(FadeIn.duration(180))}
       style={{ gap: 12 }}
       accessibilityLiveRegion="polite"
       onLayout={() => reveal(questionRef.current)}

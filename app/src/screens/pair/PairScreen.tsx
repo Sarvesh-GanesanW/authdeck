@@ -9,6 +9,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PairLink } from '../../net/discovery';
+import { arriving } from '../../theme/motion';
 import { KEY_IN_BROWSER_NOTICE, keyIsInBrowserStorage } from '../../net/linkIdentity';
 import type { Computer } from '../../state/model';
 import { needsRepair, useStore } from '../../state/store';
@@ -126,7 +127,7 @@ export function PairScreen() {
 
   if (twoColumns) {
     return (
-      <Animated.View entering={FadeIn.duration(160)} style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.page }, pad]}>
+      <Animated.View entering={arriving(FadeIn.duration(160))} style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.page }, pad]}>
         <ScrollView
           style={{ width: Math.min(620, screen.width * 0.4), flexGrow: 0, flexShrink: 0 }}
           contentContainerStyle={{ flexGrow: 1, gap: 40 }}
@@ -149,7 +150,7 @@ export function PairScreen() {
   }
 
   return (
-    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1, backgroundColor: cw.page }}>
+    <Animated.View entering={arriving(FadeIn.duration(160))} style={{ flex: 1, backgroundColor: cw.page }}>
       <ScrollView contentContainerStyle={[{ flexGrow: 1, gap: screen.compact ? 24 : 32 }, pad]} showsVerticalScrollIndicator={false}>
         {intro}
         {canScanQr ? <Finders grow onScanQr={() => setSheet('qr')} onEnterAddress={null} /> : null}

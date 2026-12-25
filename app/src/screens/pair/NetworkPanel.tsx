@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import type { Found } from '../../net/discovery';
+import { arriving } from '../../theme/motion';
 import { defaultPort, testOverrides } from '../../net/testOverrides';
 import { GhostButton, IconButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
@@ -71,7 +72,7 @@ export function NetworkPanel({
       {rows.map((t) => (
         <Animated.View
           key={`${t.agentId}@${t.hosts[0]}`}
-          entering={FadeInDown.duration(200)}
+          entering={arriving(FadeInDown.duration(200))}
           layout={LinearTransition.duration(200)}
         >
           <ComputerRow target={t} onPair={() => flow.choose(t)} />

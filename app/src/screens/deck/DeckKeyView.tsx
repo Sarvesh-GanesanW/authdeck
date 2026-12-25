@@ -21,7 +21,7 @@ import { IN_DECK } from '../../platform/deviceNoun';
 import type { Platform } from '../../protocol';
 import { useLive } from '../../state/live';
 import type { DeckKey } from '../../state/model';
-import { springs } from '../../theme/motion';
+import { arriving, springs } from '../../theme/motion';
 import { Press, TOUCH } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
@@ -173,7 +173,7 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
   return (
     <GestureDetector gesture={drag}>
       <Animated.View ref={ref} style={[{ position: 'absolute', left: 0, top: 0, width: geo.cellW, height: geo.cellH }, place]}>
-        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={{ flex: 1 }}>
+        <Animated.View entering={arriving(FadeIn.duration(150))} exiting={FadeOut.duration(120)} style={{ flex: 1 }}>
           <Keycap
             width={geo.cellW}
             height={geo.cellH}
