@@ -13,7 +13,7 @@ import { RequestError } from '../src/net/client';
 import { askHello } from '../src/net/discovery';
 import { type TcpTransport, setTcpTransport } from '../src/net/tcp';
 import { type PairTarget, describePairError, pairByPin } from '../src/screens/pair/pairing';
-import { GET_AGENT, noAgentWords, notListedWords, stopTrustingWords } from '../src/screens/pair/reachWords';
+import { GET_AGENT, NO_CODE, noAgentWords, notListedWords, stopTrustingWords } from '../src/screens/pair/reachWords';
 import { type RawServer, LOOPBACK, rawServer } from './rawServer';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -196,6 +196,8 @@ describe('the list, the first step and forgetting a computer', () => {
 
   it('says where the program comes from, and names the button that unpairs', () => {
     assert.equal(GET_AGENT, 'Not installed yet? On the computer, go to authdeck.in/apps.');
+    assert.equal(NO_CODE, 'No code or PIN there? Click “Pair another device”.');
+    assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'src', 'renderer', 'renderer.ts'), 'utf8').includes("'Pair another device'"), 'the button has another name');
     assert.equal(stopTrustingWords('Studio Mac'), 'To stop Studio Mac trusting this device as well, open AuthDeck Agent on it and click Unpair beside this device.');
   });
 });

@@ -25,7 +25,7 @@ import { NetworkPanel } from './NetworkPanel';
 import type { KeyChange } from './pairFlow';
 import { type PairTarget, targetFromComputer, unpairedNotice } from './pairing';
 import { PhonePinStep } from './PinStep';
-import { GET_AGENT } from './reachWords';
+import { GET_AGENT, NO_CODE } from './reachWords';
 import { ScanSheet } from './ScanSheet';
 import { usePairFlow } from './usePairFlow';
 import { useNetworkScan } from './useNetworkScan';
@@ -258,6 +258,9 @@ function Intro({
         <Step number={2} large={large}>
           <Text variant={large ? 'lead' : 'body'}>
             {lead}
+          </Text>
+          <Text variant="label" tone="dim">
+            {NO_CODE}
           </Text>
         </Step>
         {keyIsInBrowserStorage ? (

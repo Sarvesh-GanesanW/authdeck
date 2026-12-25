@@ -9,7 +9,8 @@ This one is for your phone or tablet. Install it over the version you have; your
 and paired devices stay. AuthDeck Agent on your computer stays at 0.6.1.
 
 **Pairing says what to do.** The first step is now to open AuthDeck Agent on your computer, and the app
-says where to get it if it isn't there yet. Before, it showed a command that only works for developers.
+says where to get it if it isn't there yet. If the computer shows your paired devices and no code, the
+app names the button to press. Before, it showed a command that only works for developers.
 
 **When your computer can't be reached,** the app tells you what it noticed:
 

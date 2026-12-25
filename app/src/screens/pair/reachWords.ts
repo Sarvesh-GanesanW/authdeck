@@ -12,6 +12,9 @@ import type { PairTarget } from './pairing';
 
 export const GET_AGENT = 'Not installed yet? On the computer, go to authdeck.in/apps.';
 
+/** With a device already paired, AuthDeck Agent opens on its list of devices; the code is behind this button. */
+export const NO_CODE = 'No code or PIN there? Click “Pair another device”.';
+
 /** Said before a computer is forgotten: Unpair is the button beside each device in that window. */
 export function stopTrustingWords(name: string): string {
   return `To stop ${name} trusting this device as well, open AuthDeck Agent on it and click Unpair beside this device.`;
