@@ -1,6 +1,8 @@
 # Making a release
 
-Every file of a release carries the same version and comes from the same commit.
+Every file of a release carries the same version and comes from the same commit. A release can also be
+for one side only: 0.6.2 is for phones and tablets, and AuthDeck Agent stays at 0.6.1. Then only the files
+of that side are built and swapped on the website, and only their version goes up.
 
 The website of AuthDeck is part of Groundwork now: its pages and the downloads are published from
 there. The `site/` folder here is kept only for its history, and `site/deploy.sh` stops at once.
