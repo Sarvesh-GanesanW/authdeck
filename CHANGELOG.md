@@ -38,6 +38,7 @@ files.
 **Good to know**
 
 - It works with an older app or an older agent too. For everything above, update both.
+- Files from your computer wait 10 minutes for a phone that has taken none of them.
 
 ## 0.6.0
 
