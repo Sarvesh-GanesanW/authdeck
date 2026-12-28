@@ -3,7 +3,7 @@
  * reaches to every edge of the screen. Pages swipe; Edit lets the keys be changed, added, dragged and
  * removed; holding a key opens a menu. When the computer drops, the keys lose their colours.
  */
-import { Fragment, type RefObject, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { Fragment, type RefObject, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dimensions, type HostInstance, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { type SharedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -420,12 +420,20 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const paneOpen = wide && editing && !!selected;
   const dimmed = status !== 'online';
   const showSublegend = sublegends && !compact;
-  const onPlateLayout = (e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
+  const sized = useCallback((width: number, height: number) => {
     const shown = Dimensions.get('window');
     const window = `${shown.width}x${shown.height}`;
-    setPlate((p) => (p.width === width && p.height === height && p.window === window ? p : { width, height, window }));
-  };
+    const same = (a: number, b: number) => Math.abs(a - b) < 0.1;
+    setPlate((p) => (same(p.width, width) && same(p.height, height) && p.window === window ? p : { width, height, window }));
+  }, []);
+  const onPlateLayout = (e: LayoutChangeEvent) => sized(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
+  // How large the plate is, is known before anything is drawn. Asked right then, the keys come with the page and not
+  // a moment after it.
+  const plateBox = useRef<HostInstance>(null);
+  useLayoutEffect(() => {
+    const { width, height } = plateBox.current?.getBoundingClientRect() ?? { width: 0, height: 0 };
+    if (width > 0 && height > 0) sized(width, height);
+  }, [sized]);
   // Keys show once the plate is measured for this window. Should no new measure come (the plate kept
   // its size), they show anyway after a moment.
   useEffect(() => {
@@ -624,7 +632,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         <View style={{ flex: 1 }}>
           <DottedPaper />
           {/* Clipped so neighbouring pages never show outside the tray. */}
-          <View style={{ flex: 1, overflow: 'hidden' }} onLayout={onPlateLayout}>
+          <View ref={plateBox} style={{ flex: 1, overflow: 'hidden' }} onLayout={onPlateLayout}>
             {gridW > 0 && gridH > 0 ? (
               <View ref={tray} style={{ position: 'absolute', left: trayPad.left, top: trayPad.top, opacity: plateCurrent ? 1 : 0 }}>
                 <Pager

@@ -11,7 +11,8 @@ const LITTLE = 3_500_000_000;
 const LONG = 300;
 
 let slow = (Device.totalMemory ?? LITTLE) < LITTLE;
-const began = performance.now();
+/** When the app began. Null once its first page is there: Android may close the window and make another one much later. */
+let began: number | null = performance.now();
 
 /** Whether this phone needs long to put a full page together. Known once the first one is. */
 export function drawsSlowly(): boolean {
@@ -21,7 +22,8 @@ export function drawsSlowly(): boolean {
 /** The last thing on the first page, so with it everything else is there too. Android hears of it without asking the app again, which has a lot to do in this moment. */
 export function FirstPage() {
   const [fade] = useState(() => {
-    slow ||= performance.now() - began > LONG;
+    if (began !== null) slow ||= performance.now() - began > LONG;
+    began = null;
     // A slow phone has enough to do: there the picture goes without fading.
     return slow ? 0 : SHORT;
   });

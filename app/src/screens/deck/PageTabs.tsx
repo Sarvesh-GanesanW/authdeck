@@ -2,8 +2,8 @@
  * Pages as a segmented control: a plate with a line, and a tinted plate in it that follows the pager
  * continuously, so it slides while the user swipes between pages.
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type HostInstance, Platform, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
@@ -138,6 +138,7 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
 
   // One set of handlers for all segments that stays the same, so a page switch draws only the two it is about.
   const now = {
+    count: n,
     measure,
     press: (i: number) => {
       if (i === index) {
@@ -160,12 +161,19 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   const latest = useRef(now);
   latest.current = now;
   const onSegmentLayout = useCallback((i: number, width: number) => latest.current.measure(i, width), []);
+  // The widths are known before anything is drawn. Asked right then, the plate is there with the first picture.
+  const segments = useRef<HostInstance>(null);
+  useLayoutEffect(() => {
+    const all = [...(segments.current?.children ?? [])].slice(-latest.current.count);
+    all.forEach((segment, i) => latest.current.measure(i, segment.getBoundingClientRect().width));
+  }, []);
   const onSegmentPress = useCallback((i: number) => latest.current.press(i), []);
   const onSegmentHold = useCallback((i: number) => latest.current.hold(i), []);
   const onSegmentMenu = useCallback((i: number, at: Point) => latest.current.menu(i, at), []);
 
   const row = (
     <View
+      ref={segments}
       onLayout={(e) => {
         rowW.current = e.nativeEvent.layout.width;
         settle();

@@ -30,6 +30,9 @@ internal object StartPicture {
   private var fade = -1L
 
   fun hold(activity: Activity) {
+    // Android may close the window while the program goes on, and make another one later. That one begins anew.
+    picture = null
+    fade = -1L
     val window = activity.window
     // Should a phone be too slow even for that, the same colour lies below it, and no white.
     @SuppressLint("DiscouragedApi")
@@ -47,14 +50,19 @@ internal object StartPicture {
   }
 
   /**
-   * The first page stands. It is drawn below the picture, and then the picture fades. What lies below something
-   * that covers everything is not painted at all, and would all have to be in the first moment of the fading:
-   * one part in a hundred is enough for both to be painted before.
+   * The first page stands. Without fading the picture goes at once, and the next frame is the page. Otherwise the
+   * page is drawn below the picture before that fades. What lies below something that covers everything is not
+   * painted at all, and would all have to be in the first moment of the fading: one part in a hundred is enough
+   * for both to be painted before.
    */
   fun leave(ms: Long) {
     fade = ms
     val view = picture ?: return
     picture = null
+    if (ms == 0L) {
+      view.remove()
+      return
+    }
     view.viewTreeObserver.registerFrameCommitCallback {
       view.animate().alpha(0f).setDuration(ms).setInterpolator(AccelerateInterpolator()).withEndAction { view.remove() }.start()
     }
