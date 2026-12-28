@@ -23,7 +23,7 @@ import {
   View,
 } from 'react-native';
 import { create } from 'zustand';
-import { GestureDetector, GestureHandlerRootView, useNativeGesture, usePanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, GestureHandlerRootView, GestureStateManager, useNativeGesture, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   scrollTo,
@@ -127,6 +127,8 @@ const READY_WAIT_MS = 120;
 /** The strip of paper under the lower end of a sheet, for the moment it has become shorter and glides down. */
 const UNDER = 400;
 
+const ANDROID = Platform.OS === 'android';
+
 /** What the body of a sheet and the sheet share, so that one finger can move both. */
 interface Held {
   pan: ReturnType<typeof usePanGesture>;
@@ -136,18 +138,33 @@ interface Held {
   scrolled: SharedValue<number>;
   /** The finger has the sheet, or its body. */
   held: SharedValue<boolean>;
+  /** It took hold of the sheet outside its body: then the sheet moves, however far the body is scrolled. */
+  byHead: SharedValue<boolean>;
+  /** On Android: what makes the body under the finger scroll, 0 while there is none. */
+  scroller: SharedValue<number>;
 }
 /** Null where a sheet stays in its place: in a window, and in a browser. */
 const HeldContext = createContext<Held | null>(null);
 
-/** The scrolling part of a sheet: while the finger moves the sheet, what is in it keeps still. */
-function useHeldScroll({ pan, pull, scrolled, held }: Held) {
+/**
+ * The scrolling part of a sheet: while the finger moves the sheet, what is in it keeps still. An Android
+ * scroll view goes by where the finger is on itself. When it moves along under the finger that jumps to and
+ * fro, and it would throw its content away in the end; so there its part of the touch is over once the sheet
+ * moves (`scroller`). Elsewhere it is put back.
+ */
+function useHeldScroll({ pan, pull, scrolled, held, byHead, scroller }: Held) {
   const ref = useAnimatedRef<any>();
-  const gesture = useNativeGesture({ simultaneousWith: pan });
+  const gesture = useNativeGesture({
+    simultaneousWith: pan,
+    onBegin: (e) => {
+      'worklet';
+      if (ANDROID) scroller.value = e.handlerTag;
+    },
+  });
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
       const at = e.contentOffset.y;
-      if (held.value && pull.value > 0 && at > 0) {
+      if (held.value && !byHead.value && pull.value > 0 && at > 0) {
         scrollTo(ref, 0, 0, false);
         scrolled.value = 0;
       } else {
@@ -232,6 +249,10 @@ export function Sheet({
   const way = useSharedValue(screen.height);
   const scrolled = useSharedValue(0);
   const held = useSharedValue(false);
+  const byHead = useSharedValue(false);
+  const scroller = useSharedValue(0);
+  /** The height of its head. */
+  const head = useSharedValue(0);
   /** Where the sheet and the finger were when the finger got hold of it, and when it last moved. */
   const from = useSharedValue(0);
   const base = useSharedValue(0);
@@ -321,23 +342,34 @@ export function Sheet({
   }, [mounted, visible, ready, come]);
 
   // A swipe asks to close; the owner may ask "are you sure?" first and keep the sheet open. Then
-  // the sheet comes back instead of staying away.
+  // the sheet comes back instead of staying away. What the owner decided is known once it is drawn.
+  const [asked, setAsked] = useState(0);
   const closeFromSwipe = useCallback(() => {
     left.current = true;
     onClose();
-    setTimeout(() => {
+    setAsked((n) => n + 1);
+  }, [onClose]);
+  useEffect(() => {
+    if (!asked) return;
+    const timer = setTimeout(() => {
       if (visibleNow.current) comeBack();
     }, 50);
-  }, [onClose, comeBack]);
+    return () => clearTimeout(timer);
+  }, [asked, comeBack]);
 
   const pan = usePanGesture({
     enabled: !IN_DECK && visible,
     // Down only: what goes up belongs to the content.
     activeOffsetY: [-10000, 8],
     failOffsetX: [-24, 24],
+    onBegin: (e) => {
+      'worklet';
+      byHead.value = e.y < head.value;
+    },
     onActivate: (e) => {
       'worklet';
       if (thrown.value) return;
+      if (ANDROID) byHead.value = scroller.value === 0;
       // Also while it is still moving: the finger has it at once, where it is.
       const at = bottomSheet ? (1 - shown.value) * way.value + pull.value : pull.value;
       cancelAnimation(pull);
@@ -354,13 +386,17 @@ export function Sheet({
       'worklet';
       movedAt.value = Date.now();
       if (!held.value) return;
-      if (scrolled.value > 0 && pull.value <= 0) {
+      if (!byHead.value && scrolled.value > 0 && pull.value <= 0) {
         // The content still has some way to its top: from there on the sheet follows.
         from.value = 0;
         base.value = e.translationY;
         return;
       }
       pull.value = Math.max(0, from.value + e.translationY - base.value);
+      if (pull.value > 0 && scroller.value > 0) {
+        GestureStateManager.fail(scroller.value);
+        scroller.value = 0;
+      }
     },
     onDeactivate: (e) => {
       'worklet';
@@ -380,6 +416,10 @@ export function Sheet({
         'worklet';
         if (done) scheduleOnRN(unmount);
       });
+    },
+    onFinalize: () => {
+      'worklet';
+      scroller.value = 0;
     },
   });
 
@@ -438,7 +478,7 @@ export function Sheet({
   }, [lift, lifted]);
   const place = useAnimatedStyle(() => ({ transform: [{ translateY: lifted.value }] }));
 
-  const share = useMemo<Held>(() => ({ pan, pull, scrolled, held }), [pan, pull, scrolled, held]);
+  const share = useMemo<Held>(() => ({ pan, pull, scrolled, held, byHead, scroller }), [pan, pull, scrolled, held, byHead, scroller]);
 
   if (!mounted || coveredBySecureSheet) return null;
 
@@ -451,7 +491,7 @@ export function Sheet({
   };
 
   const header = (
-    <View style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
+    <View onLayout={(e) => (head.value = e.nativeEvent.layout.height)} style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
       {bottomSheet ? (
         <View style={{ alignSelf: 'center', width: 32, height: 3, borderRadius: 1.5, backgroundColor: cw.lineQuiet, marginBottom: short ? 6 : 12 }} />
       ) : null}
