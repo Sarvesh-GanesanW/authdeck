@@ -1,12 +1,13 @@
 /**
  * Pages over pages. A page comes in from the right over the one below, which steps back a little, and it
- * goes out there again. A finger from the left edge pulls it out and can still change its mind; Android has
- * its own gesture there and sends the back button instead. What lies covered is not drawn.
+ * goes out there again. On an iPhone or iPad a finger from the left edge pulls it out and can still change its
+ * mind. Android has its own gesture there and sends the back button: with both, one swipe would go back twice.
+ * What lies covered is not drawn.
  *
  * In a browser and in the computer deck pages change at once.
  */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -25,6 +26,7 @@ const EDGE = 28;
 /** Let go of beyond this share of the width it goes; thrown faster than THROW (dp a second) it goes from anywhere. */
 const LET_GO = 0.35;
 const THROW = 500;
+const PULLS = Platform.OS === 'ios';
 
 interface Stage {
   /** How far the page on top is in: 0 out of sight, 1 in its place. */
@@ -169,7 +171,7 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
     [setCovered, onClose],
   );
   const pull = usePanGesture({
-    enabled: open && !!onClose,
+    enabled: PULLS && open && !!onClose,
     hitSlop: { left: 0, width: EDGE },
     activeOffsetX: 8,
     failOffsetY: [-16, 16],
