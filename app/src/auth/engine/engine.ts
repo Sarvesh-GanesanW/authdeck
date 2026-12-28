@@ -12,6 +12,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import type { AccountView, CodeView, ImportPreview, NewAccount, VaultActions, VaultWarning } from '../contract';
 import type { VaultEntry, VaultHead, VaultReadResult } from '../../protocol';
+import { whenIdle } from '../../lib/idle';
 import { RequestError } from '../../net/client';
 import { connection } from '../../net/connection';
 import { useLive } from '../../state/live';
@@ -45,6 +46,7 @@ import { ownSealProofs, sealProofShapeProblem, type SealProof, type SealVerdicts
 import { checkRollback, findForks, type RememberedHeads } from '../../vault/rollback';
 import { accountProblems, accountTitle, keptViews, nextPosition, toAccountRecord, toAccountView } from './accounts';
 import { listCaughtChanges, reapplyActions } from './caught';
+import { checkInSteps } from './checkInSteps';
 import { scanQr } from './importer';
 import { JoinController, JoinIntercepted, JoinNotApproved, type ApproverOffer } from './join';
 import { keysUnlessRetired, renewDeviceKeys, type DeviceKeyStore, type KeysRetired } from './joinKeys';
@@ -268,8 +270,33 @@ function phraseChangeRecoveryId(pending: PendingRestore): string | null {
   }
 }
 
+/** The start of a vault is checked in pieces of about this many ms. Between two of them the app hears a finger. */
+const PIECE_MS = 30;
+/** An app that is busy lets the next piece wait this long at most. */
+const PIECE_WAITS_MS = 120;
+
+/** A pause between pieces: none while the last one is still short, then until the app has nothing else to do. */
+function breaks(): () => Promise<void> {
+  let began = Date.now();
+  return async () => {
+    if (Date.now() - began < PIECE_MS) return;
+    await new Promise<void>((go) => whenIdle(go, PIECE_WAITS_MS));
+    began = Date.now();
+  };
+}
+
+/** Something that happens once and that others wait for. */
+class Moment {
+  come!: () => void;
+  readonly has = new Promise<void>((done) => (this.come = done));
+}
+
 class VaultEngine {
   private loaded = false;
+  /** The settings are read: until then nobody can say whether app lock is on, and an unlock waits. */
+  private readonly prefsRead = new Moment();
+  /** The vault is read and checked: until then there is none to open. */
+  private readonly vaultRead = new Moment();
   private prefs: VaultPrefs = DEFAULT_PREFS;
   private logs: LocalLogs = {};
   private state: VaultState | null = null;
@@ -400,12 +427,16 @@ class VaultEngine {
   private async load(): Promise<void> {
     try {
       this.prefs = await loadPrefs();
+      this.prefsRead.come();
       const vaultId = this.prefs.vaultId;
       if (vaultId) {
         this.forks = await loadForks(vaultId);
         this.sealProofs = await loadSealProofs(vaultId);
-        this.logs = await loadLogs(vaultId);
-        this.state = this.replay(vaultId, this.logs);
+        const logs = await loadLogs(vaultId);
+        // The long part of the replay, in pieces; the replay itself then has nothing left to check.
+        await checkInSteps(vaultId, logs, this.verified, breaks());
+        this.logs = logs;
+        this.state = this.replay(vaultId, logs);
         await this.loadKeptHeads(vaultId);
         this.ownLineFolder = null;
         this.handledCaught = await loadHandledCaught(vaultId);
@@ -416,6 +447,8 @@ class VaultEngine {
       }
     } finally {
       this.loaded = true;
+      this.prefsRead.come();
+      this.vaultRead.come();
       this.publish();
     }
     if (this.prefs.vaultId && !this.prefs.appLock) await this.openSession().catch((err) => this.report(err));
@@ -605,6 +638,7 @@ class VaultEngine {
   // --- Lock -------------------------------------------------------------------------------
 
   async unlock(): Promise<void> {
+    await this.prefsRead.has;
     if (this.session) return this.touch();
     if (!this.prefs.vaultId) throw new Error('There is no vault on this device yet.');
     const route = unlockRoute(this.prefs.appLock, this.prefs.appLock ? await this.authOrSetUp() : await deviceAuth());
@@ -621,6 +655,8 @@ class VaultEngine {
    * with `reason`, which opens the vault, so the auto-lock time also covers the next change.
    */
   async requireUnlock(reason: string): Promise<void> {
+    // In the first moment of the app nothing is let through that app lock would stop.
+    await this.prefsRead.has;
     const needsAuth = this.prefs.vaultId !== null && this.prefs.appLock && this.session === null;
     const gate = unlockGate({ hasVault: this.prefs.vaultId !== null, appLock: this.prefs.appLock, open: this.session !== null, auth: needsAuth ? await this.authOrSetUp() : await deviceAuth() });
     if (gate.kind === 'refuse') throw new Error(gate.message);
@@ -636,6 +672,7 @@ class VaultEngine {
    * screen lock was removed after app lock went on, so app lock never locks the person out.
    */
   async unlockWithPhrase(words: string[]): Promise<void> {
+    await this.vaultRead.has;
     if (this.session) return this.touch();
     if (!this.prefs.vaultId || !this.state) throw new Error('There is no vault on this device yet.');
     // The current phrase, or a new one whose change is still on its way (once it applies, only that one).
@@ -700,6 +737,7 @@ class VaultEngine {
 
   /** Reads the device keys from secure storage and opens the vault with them. */
   private async openSession(): Promise<void> {
+    await this.vaultRead.has;
     const vaultId = this.prefs.vaultId;
     if (!vaultId || !this.state) throw new Error('There is no vault on this device yet.');
     if (!this.keptHeadsLoaded) {
@@ -958,6 +996,8 @@ class VaultEngine {
   }
 
   private async syncOnce(): Promise<void> {
+    // Never into a vault that is still being read: what it holds and the heads it remembers are missing yet.
+    await this.vaultRead.has;
     if (useLive.getState().status !== 'online') return;
     // Locked on the computer deck before the kept heads could be read: no rollback check without them.
     if (!this.keptHeadsLoaded) return;

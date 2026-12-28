@@ -405,7 +405,8 @@ switch (name) {
     const opened = core.open.openVault(before, R1);
     let mine: any = null;
     let key: Uint8Array | null = null;
-    for (let tries = 0; tries < 64 && !mine; tries++) {
+    // Mostly the first few are enough. 64 were not, once in 65 runs.
+    for (let tries = 0; tries < 1000 && !mine; tries++) {
       const built = core.recovery.buildRecoverySetFromPhrase(before, R1, { phrase: thiefPhrase, currentKey: opened.currentKey, random, time: Date.now() + tries });
       if (entryHash(built.entry) < entryHash(ownerSet)) {
         mine = built.entry;
@@ -731,6 +732,27 @@ switch (name) {
     out.expectedSecond = [expected(3), expected(4)];
     out.nextCode = actions.code(accountId)?.code ?? null;
     out.expectedNext = expected(5);
+    break;
+  }
+  case 'asked-before-read': {
+    // The app has just been opened and has not read yet that there is a vault and that app lock is on.
+    // What app lock guards waits for that, and a sync asked for meanwhile finds the vault whole.
+    const { vaultId } = await setUp();
+    out.appLock = view().appLock;
+    stop();
+    const { __state: owner } = ((await import('expo-local-authentication')) as any).default;
+    owner.prompts = 0;
+    const again = await engineAs('again');
+    const linesBefore = JSON.stringify(pc.logsOf(vaultId));
+    const stopAgain = again.startVaultEngine();
+    const edit = again.engineActions.requireUnlock('Edit').then(() => ({ prompts: owner.prompts, accounts: view().accounts.length }));
+    const linked = syncNow(800);
+    out.edit = await edit;
+    out.status = view().status;
+    await linked;
+    out.sameLines = linesBefore === JSON.stringify(pc.logsOf(vaultId));
+    out.accounts = view().accounts.length;
+    stopAgain();
     break;
   }
   default:

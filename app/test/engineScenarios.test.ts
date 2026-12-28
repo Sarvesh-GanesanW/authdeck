@@ -245,6 +245,15 @@ describe('integration pass 3', () => {
     assert.deepEqual(r.ownSeqs, [0, 1]);
   });
 
+  it('what app lock guards waits in the first moment of the app until app lock is known', () => {
+    const r = run('asked-before-read');
+    assert.equal(r.appLock, true);
+    assert.deepEqual(r.edit, { prompts: 1, accounts: 1 });
+    assert.equal(r.status, 'open');
+    assert.equal(r.sameLines, true);
+    assert.equal(r.accounts, 1);
+  });
+
   it('concurrent typeCode calls for an HOTP account emit distinct codes and advance the counter once per call', () => {
     const r = run('concurrent-hotp-type');
     assert.deepEqual(r.firstBurst, r.expectedFirst);

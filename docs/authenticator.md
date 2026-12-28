@@ -839,7 +839,11 @@ to a few requests a minute.
 - `requireUnlock(reason)` (`auth/contract.ts`) is the gate the deck's edit screens use before
   edit mode: with app lock on it asks for Face ID, a fingerprint or the passcode unless the vault
   was unlocked within the auto-lock time; on a device that can no longer prompt, the vault must
-  be unlocked with the recovery phrase first.
+  be unlocked with the recovery phrase first. Asked in the first moment after a start, it waits
+  until the app has read whether app lock is on.
+- On every start the app checks the signature of every line it holds. It does that one line at a
+  time (`auth/engine/checkInSteps.ts`), so a slow phone still answers a finger meanwhile. Nothing is
+  opened or synced before all of them are checked: an unlock and a sync asked for earlier wait.
 
 - The device's private keys, the epoch keys it has opened, the remembered heads, the highest
   epoch it verified itself and its own highest sent entry live in the platform's secure storage
@@ -878,9 +882,11 @@ to a few requests a minute.
   account import) block screenshots and screen recording, and hide the app's picture in the app
   switcher (Android's recents thumbnail; on iOS, app-switcher protection while any such screen is
   open). They are drawn in a `SecureSheet`, inside the app's own window: on Android the block
-  covers that window only, and a sheet in a separate Modal window would not be covered. Each
-  opening takes a block of its own, so closing and quickly reopening never lifts it. The secret is
-  drawn only once the block is in place; if it can't be, the sheet says "AuthDeck couldn't hide
+  covers that window only, and a sheet in a separate Modal window would not be covered. On a phone
+  every other sheet, menu and question is drawn in that window too. Each
+  opening takes a block of its own, so closing and quickly reopening never lifts it. When the sheet
+  closes, what it held is gone with the next picture; its empty paper slides away, and only then the
+  block ends. The secret is drawn only once the block is in place; if it can't be, the sheet says "AuthDeck couldn't hide
   this screen from screenshots and screen recording." with Show anyway and Cancel. While a secure
   sheet is open, sheets that were already open step aside, and a sheet it opens (such as its "are
   you sure?" question) is drawn above it; toasts wait until it closes. Their fields turn off keyboard suggestions and autofill.
