@@ -148,11 +148,12 @@ export function startTransfers(): () => void {
   };
 }
 
-const EMPTY_STORE = createStore<TransferView>(() => EMPTY_VIEW);
+/** The transfer list, offers and shares; empty where transfers don't run. */
+export const transferStore = transfers?.store ?? createStore<TransferView>(() => EMPTY_VIEW);
 
-/** Reads the transfer list, offers and shares; empty where transfers don't run. */
+/** Reads them, drawing anew when what `select` finds changes. */
 export function useTransfers<T>(select: (view: TransferView) => T): T {
-  return useZustand(transfers?.store ?? EMPTY_STORE, select);
+  return useZustand(transferStore, select);
 }
 
 /** "Send files" and the transfer settings show: transfers run here and the active computer serves them. */

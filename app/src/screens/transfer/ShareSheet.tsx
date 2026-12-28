@@ -9,7 +9,7 @@ import { useLive } from '../../state/live';
 import { useActiveComputer } from '../../state/store';
 import { transfers, useFileTransferOffered, useTransfers } from '../../transfer/app';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
-import { Sheet } from '../../ui/Sheet';
+import { Sheet, useLast } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Group, ROW_PAD } from '../settings/rows';
 import { FileLine, MoreRow } from './parts';
@@ -24,7 +24,9 @@ const report = (err: unknown) => {
 };
 
 export function ShareSheet() {
-  const items = useTransfers((view) => view.shared);
+  const shared = useTransfers((view) => view.shared);
+  // Sent or dropped: the sheet leaves with what it was about.
+  const items = useLast(shared.length > 0 ? shared : null) ?? shared;
   const computer = useActiveComputer();
   const offered = useFileTransferOffered();
   const online = useLive((s) => s.status === 'online');
@@ -40,7 +42,7 @@ export function ShareSheet() {
   const { first, more } = firstOf(items, FILES_SHOWN);
   return (
     <Sheet
-      visible={items.length > 0}
+      visible={shared.length > 0}
       onClose={cancel}
       title={computer ? `Send to ${computer.name}` : 'Send to your computer'}
       subtitle={sharedSummary(items.length, items.reduce((n, item) => n + item.size, 0))}

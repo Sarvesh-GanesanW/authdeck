@@ -40,6 +40,12 @@ function amountWords(row: TransferRow): string {
   return `${sizeWords(row.bytesDone)} of ${sizeWords(row.size)}`;
 }
 
+/** How far a transfer is, 0 to 1. */
+export function partOf(row: TransferRow | undefined): number {
+  if (!row) return 0;
+  return row.size > 0 ? Math.min(1, Math.max(0, row.bytesDone / row.size)) : row.state === 'done' ? 1 : 0;
+}
+
 /** [platform] is `Platform.OS`; it decides whether a system pause names Android's battery setting. */
 export function rowView(row: TransferRow, computerName: string, platform: string): RowView {
   const base = {
@@ -47,7 +53,7 @@ export function rowView(row: TransferRow, computerName: string, platform: string
     direction: directionWords(row.direction, computerName),
     size: null,
     way: 'under-way' as const,
-    progress: row.size > 0 ? Math.min(1, row.bytesDone / row.size) : row.state === 'done' ? 1 : 0,
+    progress: partOf(row),
     speed: null,
     timeLeft: null,
     problem: null,
@@ -104,8 +110,25 @@ export function firstStopped(rows: readonly TransferRow[], unsent: readonly Unse
   return { rows: rows.slice(0, ofRows), unsent: unsent.slice(0, first.length - ofRows), more };
 }
 
+export interface RowGroups {
+  underWay: TransferRow[];
+  stopped: TransferRow[];
+  over: TransferRow[];
+}
+
+/** Several parts of the list ask for the same rows. */
+const groupsOf = new WeakMap<readonly TransferRow[], RowGroups>();
+
 /** The rows as the list draws them: on their way (those about to be come last), stopped with a reason, and over. */
-export function rowGroups(rows: readonly TransferRow[]): { underWay: TransferRow[]; stopped: TransferRow[]; over: TransferRow[] } {
+export function rowGroups(rows: readonly TransferRow[]): RowGroups {
+  const known = groupsOf.get(rows);
+  if (known) return known;
+  const groups = grouped(rows);
+  groupsOf.set(rows, groups);
+  return groups;
+}
+
+function grouped(rows: readonly TransferRow[]): RowGroups {
   const isStopped = (row: TransferRow) => row.state === 'failed' && !row.queued;
   const isOver = (row: TransferRow) => isFinished(row) && row.state !== 'failed';
   const underWay = rows.filter((row) => !isStopped(row) && !isOver(row));

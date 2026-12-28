@@ -11,7 +11,8 @@ import { useLive } from '../../state/live';
 import { transfers, useTransfers } from '../../transfer/app';
 import type { IncomingOffer } from '../../transfer/controller';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
-import { Sheet } from '../../ui/Sheet';
+import { SoftRow } from '../../ui/moves';
+import { Sheet, useLast } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { Group, ROW_PAD } from '../settings/rows';
 import { FileLine, MoreRow } from './parts';
@@ -36,13 +37,15 @@ export function IncomingSheet() {
   const allOffers = useTransfers((view) => view.incoming);
   // Offers set aside with the close button; a new offer opens the sheet again.
   const [setAside, setSetAside] = useState<ReadonlySet<string>>(new Set());
-  const offers = allOffers.filter((offer) => !setAside.has(offer.offerId));
+  const open = allOffers.filter((offer) => !setAside.has(offer.offerId));
+  // Answered: the sheet leaves with what it was about.
+  const offers = useLast(open.length > 0 ? open : null) ?? open;
   const only = offers.length === 1 ? offers[0]! : null;
   const { first, more } = firstOf(offers, OFFERS_SHOWN);
   const close = () => setSetAside(new Set(allOffers.map((offer) => offer.offerId)));
   return (
     <Sheet
-      visible={offers.length > 0}
+      visible={open.length > 0}
       onClose={close}
       title={only ? 'Incoming file' : 'Incoming files'}
       maxWidth={600}
@@ -70,7 +73,9 @@ export function IncomingSheet() {
       {only ? null : (
         <Group>
           {first.map((offer) => (
-            <OfferRow key={offer.offerId} offer={offer} />
+            <SoftRow key={offer.offerId}>
+              <OfferRow offer={offer} />
+            </SoftRow>
           ))}
           {more > 0 ? <MoreRow count={more} /> : null}
         </Group>

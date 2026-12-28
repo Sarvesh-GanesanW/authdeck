@@ -3,7 +3,7 @@
  * waits, with Pause, Resume, Try again or Open in words and a cross that cancels or removes it. Above
  * them what waits for the person: offers, and files that did not get through, with the reason.
  */
-import { memo, type ReactNode, useState } from 'react';
+import { memo, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -17,11 +17,14 @@ import { useLive } from '../../state/live';
 import { Art, Pictured } from '../../ui/art';
 import { GhostButton, IconButton } from '../../ui/controls';
 import type { GlyphName } from '../../ui/Icon';
+import { Glide, SoftRow } from '../../ui/moves';
 import { Sheet } from '../../ui/Sheet';
+import { usePieces } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { Group, ROW_PAD, Section } from '../settings/rows';
 import { AnswerAll, OfferRow, SAVED_WHERE } from './IncomingSheet';
+import { useTransferRow } from './follow';
 import { FileLine, FileName, MoreRow, ProgressTrack } from './parts';
 import { ACTION_LABELS, firstOf, firstStopped, type RowAction, rowGroups, rowView, stoppedTitle, triesAgain, waitingWords } from './view';
 
@@ -82,39 +85,72 @@ export function TransfersSheet({ visible, onClose }: { visible: boolean; onClose
   );
 }
 
-/** Drawn only while the sheet is open, so the sheets that are closed don't follow every step of a transfer. */
-function TransferList() {
-  const { rows, incoming, queued, queuedSends, unsent } = useTransfers(
-    useShallow((view) => ({ rows: view.rows, incoming: view.incoming, queued: view.queued, queuedSends: view.queuedSends, unsent: view.unsent })),
-  );
-  const names = useStore(useShallow((s) => Object.fromEntries(s.computers.map((c) => [c.agentId, c.name]))));
-  const [overShown, setOverShown] = useState(FINISHED_SHOWN);
-  const { underWay, stopped, over } = rowGroups(rows);
-  const rowOf = (row: TransferRow) => <TransferRowView key={row.transferId} row={row} computerName={(row.agentId && names[row.agentId]) || 'Computer'} />;
+const idOf = (row: TransferRow) => row.transferId;
 
-  if (rows.length + incoming.length + queued.length + queuedSends.length + unsent.length === 0) return <NothingYet />;
+/**
+ * Drawn only while the sheet is open, so the sheets that are closed don't follow every step of a transfer.
+ * It knows which files are under way and which are there, and each row follows its own: a file that only
+ * moves on draws nothing else anew.
+ */
+function TransferList() {
+  const incoming = useTransfers((view) => view.incoming);
+  const queued = useTransfers((view) => view.queued);
+  const queuedSends = useTransfers((view) => view.queuedSends);
+  const unsent = useTransfers((view) => view.unsent);
+  const underWay = useTransfers(useShallow((view) => rowGroups(view.rows).underWay.map(idOf)));
+  const stopped = useTransfers(useShallow((view) => rowGroups(view.rows).stopped));
+  const over = useTransfers(useShallow((view) => rowGroups(view.rows).over.map(idOf)));
+  const [overShown, setOverShown] = useState(FINISHED_SHOWN);
+
+  if (underWay.length + stopped.length + over.length + incoming.length + queued.length + queuedSends.length + unsent.length === 0) return <NothingYet />;
   const finished = firstOf(over, overShown);
   const moving = firstOf(underWay, WAITING_SHOWN);
+  // When a part above goes or becomes longer, the ones below glide to their new place.
   return (
     <>
       {incoming.length > 0 ? <WaitingForYou offers={incoming} /> : null}
       {stopped.length + unsent.length > 0 ? (
-        <Stopped rows={stopped} unsent={unsent} rowOf={rowOf} />
+        <Glide key="stopped">
+          <Stopped rows={stopped} unsent={unsent} />
+        </Glide>
       ) : null}
       {underWay.length > 0 ? (
-        <Group>
-          {moving.first.map(rowOf)}
-          {moving.more > 0 ? <MoreRow count={moving.more} /> : null}
-        </Group>
+        <Glide key="moving">
+          <Rows ids={moving.first} more={moving.more} />
+        </Glide>
       ) : null}
-      {queued.length + queuedSends.length > 0 ? <WaitingToStart queued={queued} queuedSends={queuedSends} /> : null}
+      {queued.length + queuedSends.length > 0 ? (
+        <Glide key="waiting">
+          <WaitingToStart queued={queued} queuedSends={queuedSends} />
+        </Glide>
+      ) : null}
       {over.length > 0 ? (
-        <Section title="Finished">
-          <Group>{finished.first.map(rowOf)}</Group>
-          {finished.more > 0 ? <GhostButton small label={`Show older ones (${finished.more})`} onPress={() => setOverShown(overShown + 2 * FINISHED_SHOWN)} /> : null}
-        </Section>
+        <Glide key="over">
+          <Section title="Finished">
+            <Rows ids={finished.first} />
+            {finished.more > 0 ? <GhostButton small label={`Show older ones (${finished.more})`} onPress={() => setOverShown(overShown + 2 * FINISHED_SHOWN)} /> : null}
+          </Section>
+        </Glide>
       ) : null}
     </>
+  );
+}
+
+/** Rows that fill the sheet; the others are drawn once it stands. */
+const IN_SIGHT = 7;
+
+/** Transfers on one plate. */
+function Rows({ ids, more = 0 }: { ids: readonly string[]; more?: number }) {
+  const drawn = usePieces(ids.length, IN_SIGHT);
+  return (
+    <Group>
+      {ids.slice(0, drawn).map((id) => (
+        <SoftRow key={id}>
+          <TransferRowView id={id} />
+        </SoftRow>
+      ))}
+      {more > 0 ? <MoreRow count={more} /> : null}
+    </Group>
   );
 }
 
@@ -140,7 +176,9 @@ function WaitingForYou({ offers }: { offers: readonly IncomingOffer[] }) {
     <Section title="Waiting for you" footer={SAVED_WHERE}>
       <Group>
         {first.map((offer) => (
-          <OfferRow key={offer.offerId} offer={offer} />
+          <SoftRow key={offer.offerId}>
+            <OfferRow offer={offer} />
+          </SoftRow>
         ))}
         {more > 0 ? <MoreRow count={more} /> : null}
       </Group>
@@ -150,7 +188,7 @@ function WaitingForYou({ offers }: { offers: readonly IncomingOffer[] }) {
 }
 
 /** What did not get through, each with its reason, and one button that tries all of it again. */
-function Stopped({ rows, unsent, rowOf }: { rows: readonly TransferRow[]; unsent: readonly UnsentFile[]; rowOf: (row: TransferRow) => ReactNode }) {
+function Stopped({ rows, unsent }: { rows: readonly TransferRow[]; unsent: readonly UnsentFile[] }) {
   const shown = firstStopped(rows, unsent, WAITING_SHOWN);
   const again = triesAgain(rows, unsent);
   // A transfer that stopped has a button of its own.
@@ -158,9 +196,15 @@ function Stopped({ rows, unsent, rowOf }: { rows: readonly TransferRow[]; unsent
   return (
     <Section title={stoppedTitle(rows, unsent)}>
       <Group>
-        {shown.rows.map(rowOf)}
+        {shown.rows.map((row) => (
+          <SoftRow key={row.transferId}>
+            <TransferRowView id={row.transferId} />
+          </SoftRow>
+        ))}
         {shown.unsent.map((file) => (
-          <UnsentRow key={file.key} file={file} />
+          <SoftRow key={file.key}>
+            <UnsentRow file={file} />
+          </SoftRow>
         ))}
         {shown.more > 0 ? <MoreRow count={shown.more} /> : null}
       </Group>
@@ -208,12 +252,14 @@ function WaitingToStart({ queued, queuedSends }: { queued: readonly IncomingOffe
     <Section title="Waiting to start" footer={waitingWords(waiting, isOnline ? computer : null, held)}>
       <Group>
         {first.map(({ key, name, size, cancel }) => (
-          <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 6 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <FileLine name={name} size={size} />
+          <SoftRow key={key}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ROW_PAD, paddingRight: 4, paddingVertical: 6 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <FileLine name={name} size={size} />
+              </View>
+              <IconButton icon={ACTION_ICONS.cancel} onPress={() => press(cancel, `Couldn't cancel ${name}`)} label={`${ACTION_LABELS.cancel} ${name}`} />
             </View>
-            <IconButton icon={ACTION_ICONS.cancel} onPress={() => press(cancel, `Couldn't cancel ${name}`)} label={`${ACTION_LABELS.cancel} ${name}`} />
-          </View>
+          </SoftRow>
         ))}
         {more > 0 ? <MoreRow count={more} /> : null}
       </Group>
@@ -225,9 +271,13 @@ function WaitingToStart({ queued, queuedSends }: { queued: readonly IncomingOffe
 /** Cancelling and removing are the cross at the end of the row; everything else says what it does. */
 const inWords = (action: RowAction) => action !== 'cancel' && action !== 'remove';
 
-/** Drawn again only when its own transfer changed. */
-const TransferRowView = memo(function TransferRowView({ row, computerName }: { row: TransferRow; computerName: string }) {
+/** Follows its own transfer, and nothing else draws it anew. */
+const TransferRowView = memo(function TransferRowView({ id }: { id: string }) {
   const cw = useColorway();
+  const row = useTransferRow(id);
+  const computerName = useStore((s) => s.computers.find((c) => c.agentId === row?.agentId)?.name) || 'Computer';
+  // Removed: the list hears of it in the same moment.
+  if (!row) return null;
   const view = rowView(row, computerName, Platform.OS);
   const act = (action: RowAction) => () => runAction(row, action);
   return (
@@ -238,7 +288,7 @@ const TransferRowView = memo(function TransferRowView({ row, computerName }: { r
           {view.size ? `${view.direction}, ${view.size}` : view.direction}
         </Text>
       </View>
-      <ProgressTrack progress={view.progress} way={view.way} label={`${view.name}, ${view.status}`} />
+      <ProgressTrack transferId={id} progress={view.progress} way={view.way} label={`${view.name}, ${view.status}`} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 1 }}>
           <Text variant="label" color={view.way === 'done' ? cw.ok : undefined} style={{ flexShrink: 1 }}>
