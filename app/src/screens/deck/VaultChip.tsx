@@ -2,30 +2,44 @@
  * The vault's state in the deck header, shown on pages with 2FA keys: a few words
  * ("Vault open, locks in 4 min", or "Locked") that opens the vault, and a Lock button.
  */
+import { View } from 'react-native';
+
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions } from '../../auth/useVault';
+import { useClock } from '../../lib/clock';
 import { haptics } from '../../lib/haptics';
 import { locksInText } from '../../lib/describe';
 import { Press } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
+import { Appear } from '../../ui/moves';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { HeaderButton, headerMetrics } from './HeaderButton';
-import { useSecond } from './otpClock';
 
 /** Below this width a tablet's header holds only the short forms phones have. */
 const NARROW_HEADER_W = 720;
 
 /** The words and, while the vault is open, the Lock button. Nothing when there is no vault. */
 export function VaultControls({ compact: phone }: { compact: boolean }) {
-  const vault = useVault();
+  const status = useVaultPart((v) => v.status);
+  const locksAt = useVaultPart((v) => v.locksAt);
   const { width } = useScreen();
   const compact = phone || width < NARROW_HEADER_W;
-  if (vault.status !== 'open' && vault.status !== 'locked') return null;
-  const open = vault.status === 'open';
+  if (status === 'none') return null;
+  const open = status === 'open';
+  // While the vault is still being read its place is kept, so the page tabs don't make room a moment after the start.
+  const unread = status === 'loading';
   return (
-    <>
-      <VaultChip compact={compact} open={open} locksAt={vault.locksAt} />
+    <Appear
+      aria-hidden={unread}
+      importantForAccessibility={unread ? 'no-hide-descendants' : 'auto'}
+      accessibilityElementsHidden={unread}
+      pointerEvents={unread ? 'none' : 'auto'}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: headerMetrics(phone).gap, flexShrink: 0 }}
+    >
+      <View style={{ opacity: unread ? 0 : 1 }}>
+        <VaultChip compact={compact} open={open} locksAt={locksAt} />
+      </View>
       {open ? (
         <HeaderButton
           label="Lock"
@@ -35,11 +49,11 @@ export function VaultControls({ compact: phone }: { compact: boolean }) {
           accessibilityLabel="Lock the vault now"
           onPress={() => {
             haptics.tick();
-            vault.lock();
+            vaultActions.lock();
           }}
         />
       ) : null}
-    </>
+    </Appear>
   );
 }
 
@@ -58,8 +72,9 @@ function VaultChip({ compact, open, locksAt }: { compact: boolean; open: boolean
   const cw = useColorway();
   const { width } = useScreen();
   const m = headerMetrics(compact);
-  const now = useSecond(open && locksAt !== null) * 1000;
-  const lockText = open && locksAt !== null ? locksInText(locksAt, now) : null;
+  // Asked every second, drawn anew only when the words change.
+  const locksIn = useClock(open && locksAt !== null, (second) => (locksAt === null ? '' : locksInText(locksAt, second * 1000)));
+  const lockText = open && locksIn ? locksIn : null;
   const text = !open ? 'Locked' : chipText(lockText, compact ? 'phone' : width < ROOMY_HEADER_W ? 'short' : 'full');
   const spoken = !open ? 'Vault locked' : lockText ? `Vault open, ${lockText}` : 'Vault open';
   return (

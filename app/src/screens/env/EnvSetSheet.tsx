@@ -7,7 +7,8 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
-import type { EnvApi, EnvHistoryItemView, EnvMemberView, EnvProblemView, EnvSetDetail, EnvSetView } from '../../auth/envContract';
+import type { EnvApi, EnvHistoryItemView, EnvMemberView, EnvProblemView, EnvSetDetail, EnvSetView, EnvVariableView } from '../../auth/envContract';
+import { useClock } from '../../lib/clock';
 import { GhostButton } from '../../ui/controls';
 import { SecureSheet } from '../../ui/SecureSheet';
 import { Text } from '../../ui/Text';
@@ -21,7 +22,7 @@ import { EnvRow, MemberRow, RevealButton, SubHeading } from './parts';
 import { envSheets, useEnvSheets } from './sheetState';
 import { useEnv } from './source';
 import { usePersonNameStep } from './steps';
-import { useReveal } from './useReveal';
+import { type Reveal, useReveal } from './useReveal';
 import {
   grantWords,
   joinBanner,
@@ -240,12 +241,18 @@ function OutsideNotice({ env, set }: { env: EnvApi; set: EnvSetView }) {
   );
 }
 
+/** When it was last changed, and while its value shows in how many seconds that hides: the only words of the list that follow the clock. */
+function VariableMeta({ variable, reveal }: { variable: EnvVariableView; reveal: Reveal }) {
+  const isShown = reveal.shown?.name === variable.name;
+  const left = useClock(isShown, () => reveal.secondsLeft() ?? 0);
+  return variableMeta(variable, Date.now(), isShown ? left : null);
+}
+
 function Variables({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
   const { set, variables } = detail;
   const can = setAbilities(set.role);
   const reveal = useReveal();
   const warn = useColorway().warn;
-  const now = Date.now();
   const toggle = (name: string) =>
     reveal.toggle(name, () => env.reveal(set.id, name)).catch((e: unknown) => showFailure(`Could not show ${name}`, e));
   return (
@@ -266,7 +273,7 @@ function Variables({ env, detail }: { env: EnvApi; detail: EnvSetDetail }) {
               mono
               lines={[
                 shown ? { text: shown.value, selectable: true, numberOfLines: 4, code: true } : { text: MASKED_VALUE },
-                { text: variableMeta(variable, now, shown ? reveal.secondsLeft : null) },
+                { text: <VariableMeta variable={variable} reveal={reveal} /> },
                 ...(variable.loadsCode ? [{ text: LOADS_CODE_LINE, color: warn }] : []),
               ]}
               warning={variable.loadsCode}

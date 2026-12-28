@@ -1,15 +1,14 @@
 /** Small building blocks shared by the key editor and page settings. */
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { Platform } from '../../protocol';
-import { arriving } from '../../theme/motion';
 import { useLive } from '../../state/live';
 import { useStore } from '../../state/store';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { carry } from '../../ui/layers';
 import { FieldFace } from '../../ui/controls';
+import { Appear } from '../../ui/moves';
 import { Plate, Rule } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
@@ -127,8 +126,7 @@ export function Notice({
   const color = { info: cw.textDim, warn: cw.warn, ok: cw.ok, fail: cw.danger }[tone];
   const fill = { info: cw.sel, warn: cw.warnTint, ok: cw.okTint, fail: cw.dangerTint }[tone];
   return (
-    <Animated.View
-      entering={arriving(FadeIn.duration(180))}
+    <Appear
       accessibilityLiveRegion="polite"
       accessible
       accessibilityLabel={[title, detail].filter(Boolean).join('. ')}
@@ -147,7 +145,7 @@ export function Notice({
         ) : null}
         {children}
       </View>
-    </Animated.View>
+    </Appear>
   );
 }
 

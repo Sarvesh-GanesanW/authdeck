@@ -13,7 +13,7 @@ import { noteDeckStorageFailure } from '../../platform/deckStorageDamaged';
 import { GhostButton, PrimaryButton, Field } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { Notice, useSecondsLeft } from '../authflows/parts';
+import { Notice, TimeLeft, useOver } from '../authflows/parts';
 import { deckPasscode, newPasscodeProblem, type PasscodeRequest, usePasscodeSheet } from './passcode';
 import { deckLockErrorMessage } from './setupGate';
 
@@ -45,8 +45,7 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
   const [error, setError] = useState<string | null>(null);
   const [blockedUntil, setBlockedUntil] = useState<number | null>(null);
   const [wrongTries, setWrongTries] = useState(0);
-  const waitSeconds = useSecondsLeft(blockedUntil);
-  const blocked = waitSeconds > 0;
+  const blocked = !useOver(blockedUntil);
   const asksCurrent = request.mode !== 'set';
 
   // A pause from earlier wrong tries outlives a restart: say so before anything is typed.
@@ -152,7 +151,11 @@ function PasscodeForm({ bridge, request, visible }: { bridge: DeckBridge; reques
         </>
       ) : null}
       {blocked ? (
-        <Notice tone="warn" icon="hourglass">{`Too many wrong passcodes. Try again in ${waitWords(waitSeconds)}.`}</Notice>
+        <Notice tone="warn" icon="hourglass">
+          <Text variant="label">
+            Too many wrong passcodes. Try again in <TimeLeft at={blockedUntil} words={waitWords} />.
+          </Text>
+        </Notice>
       ) : error ? (
         <Notice tone="danger">{error}</Notice>
       ) : null}

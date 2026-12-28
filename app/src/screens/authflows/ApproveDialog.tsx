@@ -17,18 +17,18 @@ import { KeyWords } from '../../ui/KeyWords';
 import { NeutralFocusTarget, useNeutralFocus, useWaited } from '../../ui/requestGuard';
 import { Text } from '../../ui/Text';
 import { APPROVE_WAIT_MS } from '../env/view';
-import { CheckCode, FlowSheet, type FlowView, formatClock, Notice, plainError, useSecondsLeft } from './parts';
+import { CheckCode, FlowSheet, type FlowView, Notice, plainError, TimeLeft, useOver } from './parts';
 
 export function ApproveDialog({ request, onClose }: { request: JoinRequestView; onClose(): void }) {
   const vault = useVault();
   const [answered, setAnswered] = useState(false);
   const [busy, setBusy] = useState<'answer' | 'approve' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const secondsLeft = useSecondsLeft(request.expiresAt);
+  const over = useOver(request.expiresAt);
   const name = request.deviceName;
   // Which answers are up: each new set waits APPROVE_WAIT_MS and takes focus off the buttons.
   const phase = !answered ? 'answer' : request.code ? 'approve' : 'waiting-for-code';
-  const asking = secondsLeft > 0;
+  const asking = !over;
   const waited = useWaited(asking, APPROVE_WAIT_MS, phase);
   const neutral = useNeutralFocus(asking, phase);
   const title = `${name} wants to join your vault`;
@@ -71,12 +71,12 @@ export function ApproveDialog({ request, onClose }: { request: JoinRequestView; 
 
   const ends = (
     <Text variant="caption" tone="faint" center>
-      The request ends in {formatClock(secondsLeft)}
+      The request ends in <TimeLeft at={request.expiresAt} />
     </Text>
   );
 
   const view: FlowView =
-    secondsLeft === 0
+    over
       ? {
           title: `${name}'s request ended`,
           onClose,

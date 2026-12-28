@@ -4,20 +4,13 @@
  */
 import { useEffect } from 'react';
 import { ScrollView, View } from 'react-native';
-import Animated, {
-  FadeInDown,
-  LinearTransition,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import type { Found } from '../../net/discovery';
-import { arriving } from '../../theme/motion';
+import { timings } from '../../theme/motion';
 import { defaultPort, testOverrides } from '../../net/testOverrides';
 import { GhostButton, IconButton } from '../../ui/controls';
+import { Appear, Glide } from '../../ui/moves';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Dot, Plate } from '../../ui/paper';
@@ -70,13 +63,11 @@ export function NetworkPanel({
     <>
       {picked ? <InlinePinCard key={`${picked.hosts[0]}:${picked.port}`} flow={flow} target={picked} onCancel={() => flow.choose(null)} /> : null}
       {rows.map((t) => (
-        <Animated.View
-          key={`${t.agentId}@${t.hosts[0]}`}
-          entering={arriving(FadeInDown.duration(200))}
-          layout={LinearTransition.duration(200)}
-        >
-          <ComputerRow target={t} onPair={() => flow.choose(t)} />
-        </Animated.View>
+        <Glide key={`${t.agentId}@${t.hosts[0]}`}>
+          <Appear rise>
+            <ComputerRow target={t} onPair={() => flow.choose(t)} />
+          </Appear>
+        </Glide>
       ))}
       <EmptyState scan={scan} hasRows={rows.length > 0 || !!picked} onEnterAddress={onEnterAddress} />
     </>
@@ -156,7 +147,7 @@ function StatusDot({ status, found }: { status: NetworkScan['status']; found: bo
   const glow = useSharedValue(1);
   const scanning = status === 'scanning';
   useEffect(() => {
-    glow.value = scanning ? withRepeat(withSequence(withTiming(0.35, { duration: 650 }), withTiming(1, { duration: 650 })), -1) : withTiming(1, { duration: 200 });
+    glow.value = scanning ? withRepeat(withSequence(withTiming(0.35, { duration: 650 }), withTiming(1, { duration: 650 })), -1) : withTiming(1, timings.fade);
   }, [scanning, glow]);
   const style = useAnimatedStyle(() => ({ opacity: glow.value }));
   const color = scanning ? cw.warn : status === 'failed' ? cw.danger : found ? cw.ok : cw.textFaint;

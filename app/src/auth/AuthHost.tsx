@@ -8,8 +8,8 @@ import { useEffect, useState, type ComponentType } from 'react';
 import type { SurfaceProps } from './contract';
 import { startVaultEngine } from './engine/engine';
 import { SurfaceVisibleContext } from './surfaceVisibility';
-import { useAuthUi, type AuthSurface } from './ui';
-import { isMockVault, useVault } from './useVault';
+import { useAuthUi, vaultIsOpen, type AuthSurface } from './ui';
+import { isMockVault, useVaultPart, vaultActions } from './useVault';
 import { vaultFeatures } from '../vault/features';
 import { ApproveDialog } from '../screens/authflows/ApproveDialog';
 import { JoinFlow } from '../screens/authflows/JoinFlow';
@@ -19,9 +19,11 @@ import { VaultIntro } from '../screens/authflows/VaultIntro';
 import { EnvHostSheets } from '../screens/env/EnvHostSheets';
 import { AddAccountSheet } from '../screens/vault/AddAccountSheet';
 import { VaultScreen } from '../screens/vault/VaultScreen';
+import { Page } from '../ui/Page';
 
-const SURFACES: Record<AuthSurface, ComponentType<SurfaceProps>> = {
-  vault: VaultScreen,
+type SheetSurface = Exclude<AuthSurface, 'vault'>;
+
+const SHEETS: Record<SheetSurface, ComponentType<SurfaceProps>> = {
   'add-account': AddAccountSheet,
   intro: VaultIntro,
   'recovery-setup': RecoverySetup,
@@ -29,45 +31,44 @@ const SURFACES: Record<AuthSurface, ComponentType<SurfaceProps>> = {
   join: JoinFlow,
 };
 
-/** Sheets slide closed (timings.leave, 160 ms); the full-screen vault closes at once. */
+/** A closed sheet stays for its way out (timings.leave, 160 ms, or the finger that threw it). */
 const CLOSE_MS = 240;
-const SHEET_SURFACES = new Set<AuthSurface>(['add-account', 'intro', 'recovery-setup', 'restore', 'join']);
 
 export function AuthHost() {
   const surface = useAuthUi((s) => s.surface);
+  const vaultOpen = useAuthUi(vaultIsOpen);
   const close = useAuthUi((s) => s.close);
-  const { incoming, denyJoin } = useVault();
-  // The surface on screen: the open one, or a sheet still sliding closed.
-  const [shown, setShown] = useState<AuthSurface | null>(surface);
+  const incoming = useVaultPart((v) => v.incoming);
 
   useEffect(() => (isMockVault ? undefined : startVaultEngine()), []);
 
-  useEffect(() => {
-    if (surface) {
-      setShown(surface);
-      return;
-    }
-    if (!shown || !SHEET_SURFACES.has(shown)) {
-      setShown(null);
-      return;
-    }
-    const timer = setTimeout(() => setShown(null), CLOSE_MS);
-    return () => clearTimeout(timer);
-    // `shown` is read only to decide how to close; reacting to it would restart the timer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surface]);
-
   // Joining is multi-device (0.4): without it, the join surface never shows.
-  const Surface = shown && (shown !== 'join' || vaultFeatures.multiDevice) ? SURFACES[shown] : null;
+  const sheet = surface === 'vault' || (surface === 'join' && !vaultFeatures.multiDevice) ? null : surface;
+  // The sheets on screen: the open one, and one still sliding closed, also while the next comes.
+  const [shown, setShown] = useState<SheetSurface[]>([]);
+  if (sheet && !shown.includes(sheet)) setShown([...shown, sheet]);
+  useEffect(() => {
+    if (!shown.some((s) => s !== sheet)) return;
+    const timer = setTimeout(() => setShown((all) => all.filter((s) => s === sheet)), CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [shown, sheet]);
+
   const request = incoming[0];
   return (
     <>
-      {Surface ? (
-        <SurfaceVisibleContext.Provider value={surface !== null}>
-          <Surface key={shown!} onClose={close} />
-        </SurfaceVisibleContext.Provider>
-      ) : null}
-      {request && vaultFeatures.multiDevice ? <ApproveDialog key={request.id} request={request} onClose={() => denyJoin(request.id)} /> : null}
+      {/* It stays under a sheet that was opened from it. */}
+      <Page open={vaultOpen} onClose={close}>
+        <VaultScreen onClose={close} />
+      </Page>
+      {shown.map((name) => {
+        const Sheet = SHEETS[name];
+        return (
+          <SurfaceVisibleContext.Provider key={name} value={name === sheet}>
+            <Sheet onClose={close} />
+          </SurfaceVisibleContext.Provider>
+        );
+      })}
+      {request && vaultFeatures.multiDevice ? <ApproveDialog key={request.id} request={request} onClose={() => void vaultActions.denyJoin(request.id)} /> : null}
       <EnvHostSheets />
     </>
   );

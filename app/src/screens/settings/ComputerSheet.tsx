@@ -1,7 +1,6 @@
 /** Paired computers: switch, add, re-pair, forget, and each one's key words. */
 import { useState } from 'react';
 import { View } from 'react-native';
-import Animated, { LinearTransition } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
@@ -17,6 +16,7 @@ import { useUi } from '../../state/ui';
 import { GhostButton, IconButton, Press, PrimaryButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { KeyWords } from '../../ui/KeyWords';
+import { Glide } from '../../ui/moves';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
@@ -75,7 +75,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
     >
       <View style={{ gap: 10 }} accessibilityRole="radiogroup" accessibilityLabel="Paired computers">
         {computers.map((c) => (
-          <Animated.View key={c.agentId} layout={LinearTransition.springify().dampingRatio(1)}>
+          <Glide key={c.agentId}>
             <ComputerRow
               computer={c}
               active={c.agentId === activeId}
@@ -87,7 +87,7 @@ export function ComputerSheet({ visible, onClose, onLeave }: { visible: boolean;
               onRepair={() => pair(c.agentId)}
               onForget={() => askForget(c)}
             />
-          </Animated.View>
+          </Glide>
         ))}
       </View>
       {deckBridge ? null : <FilesSection />}

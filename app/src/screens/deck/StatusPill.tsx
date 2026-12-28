@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { useLive } from '../../state/live';
+import { timings } from '../../theme/motion';
 import { Glyph } from '../../ui/Icon';
 import { Text } from '../../ui/Text';
 import { Dot } from '../../ui/paper';
@@ -20,6 +21,10 @@ const STATUS_WORDS = {
   unauthorized: 'needs pairing again',
 } as const;
 
+/** The light breathes for the first quarter of a minute without the computer, long enough to be noticed. Then it rests, and so does the phone. */
+const BREATH_MS = 650;
+const BREATHS = 12;
+
 export function StatusPill({ name, compact, dotOnly, onPress }: { name: string; compact: boolean; dotOnly?: boolean; onPress: () => void }) {
   const cw = useColorway();
   const status = useLive((s) => s.status);
@@ -30,8 +35,8 @@ export function StatusPill({ name, compact, dotOnly, onPress }: { name: string; 
 
   useEffect(() => {
     pulse.value = pulsing
-      ? withRepeat(withSequence(withTiming(0.3, { duration: 650 }), withTiming(1, { duration: 650 })), -1)
-      : withTiming(1, { duration: 200 });
+      ? withRepeat(withSequence(withTiming(0.3, { duration: BREATH_MS }), withTiming(1, { duration: BREATH_MS })), BREATHS)
+      : withTiming(1, timings.fade);
   }, [pulsing, pulse]);
   const light = useAnimatedStyle(() => ({ opacity: pulse.value }));
 

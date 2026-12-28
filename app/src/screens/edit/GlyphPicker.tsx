@@ -1,12 +1,11 @@
 /** Searchable grid of every sign, with a few coding favourites first. */
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { type ListRenderItemInfo, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
-import { arriving, SHORT } from '../../theme/motion';
 import { PressPlate } from '../../ui/controls';
 import { Glyph, type GlyphName, resolveGlyph } from '../../ui/Icon';
+import { Appear } from '../../ui/moves';
 import { GLYPH_NAMES } from '../../ui/signs';
 import { Sheet, SheetList } from '../../ui/Sheet';
 import { Later } from '../../ui/stands';
@@ -151,7 +150,7 @@ function GlyphGrid({ query, chosen, onPick }: { query: string; chosen?: GlyphNam
   return (
     <>
       {glyphs.length === 0 ? <Notice title={`No symbols match “${query}”`} detail="Try a simpler word, such as file, arrow or terminal." /> : null}
-      <Animated.View entering={arriving(FadeIn.duration(SHORT))} style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <Appear style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         {width > 0 ? (
           <SheetList
             key={columns}
@@ -170,7 +169,7 @@ function GlyphGrid({ query, chosen, onPick }: { query: string; chosen?: GlyphNam
             renderItem={tile}
           />
         ) : null}
-      </Animated.View>
+      </Appear>
     </>
   );
 }

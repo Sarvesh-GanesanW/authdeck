@@ -40,7 +40,7 @@ export function EnvRow({
   /** Set the title in the code face, for variable names. */
   mono?: boolean;
   /** `code` sets a line in the code face, for a variable's value. */
-  lines: { text: string; color?: string; selectable?: boolean; numberOfLines?: number; code?: boolean }[];
+  lines: { text: ReactNode; color?: string; selectable?: boolean; numberOfLines?: number; code?: boolean }[];
   trailing?: ReactNode;
   onPress?: () => void;
   accessibilityLabel?: string;

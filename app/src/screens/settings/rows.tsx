@@ -1,5 +1,5 @@
 /** Grouped rows for settings: a plate of rows with thin lines between them. */
-import { Children, Fragment, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { Switch } from '../../ui/controls';
@@ -34,7 +34,8 @@ export function Group({ children }: { children: ReactNode }) {
     <View>
       <Plate fill={cw.card} line={cw.lineQuiet} />
       {rows.map((row, i) => (
-        <Fragment key={i}>
+        // By its own key: when a row goes, the ones below it stay the same and aren't built again.
+        <Fragment key={isValidElement(row) ? row.key : i}>
           {i > 0 ? <Rule inset={ROW_PAD} /> : null}
           {row}
         </Fragment>

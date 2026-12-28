@@ -9,7 +9,7 @@ import type { EnvApi, EnvJoinState } from '../../auth/envContract';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
-import { CheckCode, Notice, useSecondsLeft } from '../authflows/parts';
+import { CheckCode, Notice, TimeLeft } from '../authflows/parts';
 import { showFailure } from '../vault/feedback';
 import { ButtonRow } from './parts';
 import { useEnv } from './source';
@@ -29,11 +29,10 @@ export function OwnJoinSheet() {
 }
 
 function JoinBody({ join }: { join: EnvJoinState }) {
-  const secondsLeft = useSecondsLeft(join.expiresAt);
   const ends =
     join.expiresAt !== null && (join.stage === 'waiting' || join.stage === 'compare') ? (
       <Text variant="caption" tone="faint" center>
-        {`The request ends in ${minutesSeconds(secondsLeft)}`}
+        The request ends in <TimeLeft at={join.expiresAt} words={minutesSeconds} />
       </Text>
     ) : null;
   switch (join.stage) {

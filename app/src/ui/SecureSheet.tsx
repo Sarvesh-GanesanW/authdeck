@@ -3,7 +3,8 @@
  * account import. It looks and moves like Sheet, but blocks screenshots before it shows anything. On
  * Android that block (FLAG_SECURE) covers the app's own window only, where every sheet of a phone is
  * drawn (layers.tsx); one of React Native's Modals would be a window of its own, and a secret in it
- * could be captured by a screenshot or the recents thumbnail.
+ * could be captured by a screenshot or the recents thumbnail. When it closes, the secret is gone with the
+ * next picture; the empty paper slides away.
  *
  * Render it only where AuthHost renders its surfaces, at the app root: in a browser the sheet covers
  * the page from there. While it is open there, Modal sheets step aside (see useInWindowSheets in
@@ -68,7 +69,7 @@ export function SecureSheet(props: Omit<SheetProps, 'inWindow'>) {
 
   // The secret is drawn only once capture is blocked, or the person chose to see it anyway. The sheet sets
   // out when that is decided, which takes a moment nobody notices, so it comes with everything in it.
-  if (state.value === 'blocked' || state.value === 'shownAnyway') return <Sheet {...props} inWindow />;
+  if (state.value === 'blocked' || state.value === 'shownAnyway') return <Sheet {...props} inWindow leavesEmpty />;
   if (state.value === 'pending') return <Sheet {...props} footer={undefined} inWindow ready={false}>{null}</Sheet>;
   return (
     <Sheet
@@ -105,7 +106,7 @@ function useBlockCapture(active: boolean): { value: CaptureState; showAnyway: ()
     });
     return () => {
       current = false;
-      // The sheet still shows its content while it slides away: release once it is gone.
+      // What the sheet shows goes at once, but its last picture is still on the screen for a moment: release once it is gone.
       block.release(RELEASE_AFTER_CLOSE_MS);
     };
   }, [active]);

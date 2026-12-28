@@ -3,13 +3,13 @@
  * reaches to every edge of the screen. Pages swipe; Edit lets the keys be changed, added, dragged and
  * removed; holding a key opens a menu. When the computer drops, the keys lose their colours.
  */
-import { type RefObject, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { Fragment, type RefObject, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { type SharedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { AccountView } from '../../auth/contract';
-import { useAuthUi } from '../../auth/ui';
+import { useAuthUi, vaultIsOpen } from '../../auth/ui';
 import { useVaultPart, vaultActions, vaultNow } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { sounds } from '../../lib/sounds';
@@ -27,6 +27,7 @@ import { useBack } from '../../ui/useBack';
 import { PrimaryButton } from '../../ui/controls';
 import { Keycap } from '../../ui/Keycap';
 import { Art, Pictured, Sign } from '../../ui/art';
+import { Appear } from '../../ui/moves';
 import { Panel } from '../../ui/Panel';
 import { useLast } from '../../ui/Sheet';
 import { DottedPaper, LINE } from '../../ui/paper';
@@ -91,9 +92,17 @@ function hasOtp(page: Page | undefined): boolean {
 export function DeckScreen() {
   const computer = useActiveComputer();
   const deck = useActiveDeck();
+  const ready = !!deck && deck.pages.length > 0;
+  const shown = computer ? `${computer.agentId} ${ready}` : '';
+  // The one the app starts with is there. Another computer's deck, or one that has just been built, comes softly.
+  const first = useRef<string | null>(shown);
+  if (first.current !== shown) first.current = null;
   if (!computer) return null;
-  if (!deck || deck.pages.length === 0) return <SettingUp name={computer.name} />;
-  return <Deck key={computer.agentId} agentId={computer.agentId} name={computer.name} deck={deck} />;
+  return (
+    <Appear key={shown} there={first.current !== null} style={{ flex: 1 }}>
+      {ready ? <Deck agentId={computer.agentId} name={computer.name} deck={deck} /> : <SettingUp name={computer.name} />}
+    </Appear>
+  );
 }
 
 function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: Deck }) {
@@ -193,9 +202,24 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     setPageOptions(null);
   }, [leaveEditing, stopEditing]);
 
-  const vaultCovers = useAuthUi((s) => s.surface === 'vault');
+  // Pairing covers the deck. Whatever was open over it goes, and it isn't being changed any more.
+  const pairing = useUi((s) => s.pairing);
+  const [sheetsOf, setSheetsOf] = useState(0);
+  useEffect(() => {
+    if (!pairing) return;
+    stopEditing();
+    setMenu(null);
+    setPageMenu(null);
+    setMoving(null);
+    setPageOptions(null);
+    setShowSettings(false);
+    setShowComputers(false);
+    setSheetsOf((n) => n + 1);
+  }, [pairing, stopEditing]);
+
+  const covered = useAuthUi(vaultIsOpen) || pairing;
   // The menu, then the key being edited, then editing.
-  useBack(!vaultCovers, () => {
+  useBack(!covered, () => {
     if (menu) setMenu(null);
     else if (selectedId) setSelectedId(null);
     else if (editing) stopEditing();
@@ -495,7 +519,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   }, [twoRowHeader, compact]);
 
   // VaultControls draws nothing until there is a vault.
-  const vaultShown = hasOtp(pages[index]) && (vaultStatus === 'open' || vaultStatus === 'locked');
+  const vaultShown = hasOtp(pages[index]) && vaultStatus !== 'none';
   const tabs = (
     <PageTabs
       pages={pages}
@@ -541,19 +565,11 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   // The computer's name and the settings sign have room of their own: in a row of their own it
   // reaches into the margin, so their ink lines up with the tabs below.
   const plainSidePad = { paddingLeft: insets.left + m.margin - 10, paddingRight: insets.right + m.margin - 10 };
-  const covered = useInert(vaultCovers);
   const unseen = useInert(true);
 
   return (
     <CountdownMoves pos={pos}>
-    <View
-      ref={covered}
-      {...webProps({ onContextMenu: onDeckMenu })}
-      style={{ flex: 1, backgroundColor: cw.page, paddingTop: insets.top + m.padY }}
-      // The vault screen covers the deck; screen readers skip what is under it.
-      importantForAccessibility={vaultCovers ? 'no-hide-descendants' : 'auto'}
-      accessibilityElementsHidden={vaultCovers}
-    >
+    <View {...webProps({ onContextMenu: onDeckMenu })} style={{ flex: 1, backgroundColor: cw.page, paddingTop: insets.top + m.padY }}>
       {twoRowHeader ? (
         <>
           <View style={[{ flexDirection: 'row', alignItems: 'center', gap: m.gap, height: m.control }, plainSidePad]}>
@@ -626,71 +642,74 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         ) : null}
       </View>
 
-      {!wide && lastSelected.current ? (
-        <KeyInspectorSheet
-          visible={editing && !!selected}
-          agentId={agentId}
-          pageId={(selected ?? lastSelected.current).pageId}
-          index={(selected ?? lastSelected.current).index}
-          onClose={() => setSelectedId(null)}
+      {/* Gone at once, with everything opened from them, when pairing covers the deck. */}
+      <Fragment key={sheetsOf}>
+        {!wide && lastSelected.current ? (
+          <KeyInspectorSheet
+            visible={editing && !!selected}
+            agentId={agentId}
+            pageId={(selected ?? lastSelected.current).pageId}
+            index={(selected ?? lastSelected.current).index}
+            onClose={() => setSelectedId(null)}
+          />
+        ) : null}
+
+        <ContextMenu
+          anchor={menu?.rect ?? null}
+          at={menu?.at}
+          label={menu?.key.label || 'Key'}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+          preview={
+            menu ? (
+              <Keycap
+                width={menu.rect.width}
+                height={menu.rect.height}
+                tone={cw.caps[menu.key.color] ?? cw.caps.alpha}
+                label={menu.key.label}
+                icon={menu.key.icon}
+                {...(menu.key.otp ? otpFaces(menu.key, cw.caps[menu.key.color] ?? cw.caps.alpha, menu.rect.width, menu.rect.height) : null)}
+              />
+            ) : null
+          }
         />
-      ) : null}
 
-      <ContextMenu
-        anchor={menu?.rect ?? null}
-        at={menu?.at}
-        label={menu?.key.label || 'Key'}
-        items={menuItems}
-        onClose={() => setMenu(null)}
-        preview={
-          menu ? (
-            <Keycap
-              width={menu.rect.width}
-              height={menu.rect.height}
-              tone={cw.caps[menu.key.color] ?? cw.caps.alpha}
-              label={menu.key.label}
-              icon={menu.key.icon}
-              {...(menu.key.otp ? otpFaces(menu.key, cw.caps[menu.key.color] ?? cw.caps.alpha, menu.rect.width, menu.rect.height) : null)}
-            />
-          ) : null
-        }
-      />
-
-      <ContextMenu
-        anchor={pageMenu ? { ...pageMenu.at, width: 0, height: 0 } : null}
-        at={pageMenu?.at}
-        label="Page"
-        items={pageMenuItems}
-        onClose={() => setPageMenu(null)}
-      />
-
-      {lastMoving ? (
-        <MoveKeySheet
-          visible={moving !== null}
-          keyLabel={lastMoving.label}
-          pages={pages}
-          fromPageId={lastMoving.pageId}
-          onClose={() => setMoving(null)}
-          onPick={(toPageId) => {
-            if (!moving) return;
-            const ok = useStore.getState().moveKeyToPage(agentId, moving.pageId, moving.index, toPageId);
-            const to = deckRef.current.pages.find((p) => p.id === toPageId);
-            setMoving(null);
-            useLive.getState().showToast(
-              ok
-                ? { tone: 'ok', title: `Moved to ${to?.name || 'the page'}` }
-                : { tone: 'info', title: `${to?.name || 'That page'} is full`, detail: `A page holds up to ${MAX_SLOTS} keys.` },
-            );
-          }}
+        <ContextMenu
+          anchor={pageMenu ? { ...pageMenu.at, width: 0, height: 0 } : null}
+          at={pageMenu?.at}
+          label="Page"
+          items={pageMenuItems}
+          onClose={() => setPageMenu(null)}
         />
-      ) : null}
 
-      {lastPageOptions ? (
-        <PageSettingsSheet visible={pageOptions !== null} agentId={agentId} pageId={lastPageOptions} onClose={() => setPageOptions(null)} />
-      ) : null}
-      <SettingsSheet visible={showSettings} onClose={() => setShowSettings(false)} />
-      <ComputerSheet visible={showComputers} onClose={() => setShowComputers(false)} />
-      <OutputSheet />
+        {lastMoving ? (
+          <MoveKeySheet
+            visible={moving !== null}
+            keyLabel={lastMoving.label}
+            pages={pages}
+            fromPageId={lastMoving.pageId}
+            onClose={() => setMoving(null)}
+            onPick={(toPageId) => {
+              if (!moving) return;
+              const ok = useStore.getState().moveKeyToPage(agentId, moving.pageId, moving.index, toPageId);
+              const to = deckRef.current.pages.find((p) => p.id === toPageId);
+              setMoving(null);
+              useLive.getState().showToast(
+                ok
+                  ? { tone: 'ok', title: `Moved to ${to?.name || 'the page'}` }
+                  : { tone: 'info', title: `${to?.name || 'That page'} is full`, detail: `A page holds up to ${MAX_SLOTS} keys.` },
+              );
+            }}
+          />
+        ) : null}
+
+        {lastPageOptions ? (
+          <PageSettingsSheet visible={pageOptions !== null} agentId={agentId} pageId={lastPageOptions} onClose={() => setPageOptions(null)} />
+        ) : null}
+        <SettingsSheet visible={showSettings} onClose={() => setShowSettings(false)} />
+        <ComputerSheet visible={showComputers} onClose={() => setShowComputers(false)} />
+        <OutputSheet />
+      </Fragment>
       <Followers agentId={agentId} deck={deck} deckRef={deckRef} editingRef={editingRef} target={target} goTo={goTo} />
     </View>
     </CountdownMoves>
@@ -738,7 +757,7 @@ function Followers({
 function Unauthorized({ agentId, name, repair }: { agentId: string; name: string; repair: boolean }) {
   const cw = useColorway();
   return (
-    <View style={[styles.over, { backgroundColor: cw.veil }]}>
+    <Appear style={[styles.over, { backgroundColor: cw.veil }]}>
       <Panel style={{ maxWidth: 440, padding: 24, gap: 14 }}>
         <Text variant="heading">{name} needs pairing again</Text>
         <Text tone="dim">
@@ -748,7 +767,7 @@ function Unauthorized({ agentId, name, repair }: { agentId: string; name: string
         </Text>
         <PrimaryButton label="Pair again" icon="link" onPress={() => useUi.getState().startPairing(null, agentId, repair ? null : 'unpaired')} />
       </Panel>
-    </View>
+    </Appear>
   );
 }
 

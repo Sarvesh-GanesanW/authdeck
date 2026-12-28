@@ -1,16 +1,15 @@
 /** Choose one of the apps installed on the computer: a searchable grid with the apps' own icons. */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, type ListRenderItemInfo, type ListViewToken, StyleSheet, TextInput, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
 import { TAP, TAP_START } from '../../platform/deviceNoun';
 import type { AppEntry } from '../../protocol';
 import { useLive } from '../../state/live';
-import { arriving, SHORT } from '../../theme/motion';
 import { GhostButton, Press, PrimaryButton, TOUCH, useFieldText } from '../../ui/controls';
 import { AppIcon, Glyph } from '../../ui/Icon';
+import { Appear } from '../../ui/moves';
 import { SHORT_WINDOW, Sheet, SheetList } from '../../ui/Sheet';
 import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
@@ -200,7 +199,7 @@ function AppGrid({ apps, chosen, onChoose, query }: { apps: AppEntry[]; chosen?:
     );
   }
   return (
-    <Animated.View entering={arriving(FadeIn.duration(SHORT))} style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <Appear style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {width > 0 ? (
         <SheetList
           key={columns}
@@ -222,7 +221,7 @@ function AppGrid({ apps, chosen, onChoose, query }: { apps: AppEntry[]; chosen?:
           renderItem={tile}
         />
       ) : null}
-    </Animated.View>
+    </Appear>
   );
 }
 

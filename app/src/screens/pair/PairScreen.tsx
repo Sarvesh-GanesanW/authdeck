@@ -3,18 +3,18 @@
  * a typed address), then takes its 6-digit PIN. Also re-pairs a computer whose token was refused.
  * A QR code or deep link is shown for checking first; it pairs only once the person confirms.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PairLink } from '../../net/discovery';
-import { arriving } from '../../theme/motion';
 import { KEY_IN_BROWSER_NOTICE, keyIsInBrowserStorage } from '../../net/linkIdentity';
 import type { Computer } from '../../state/model';
 import { needsRepair, useStore } from '../../state/store';
 import { useUi } from '../../state/ui';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
+import { Page, Pages } from '../../ui/Page';
+import { useLast } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
@@ -73,8 +73,10 @@ export function PairScreen() {
   };
 
   const copy = pairingCopy(repairing, unpaired);
-  const phonePin = screen.compact && flow.target;
   const twoColumns = screen.wide;
+  // The page with the PIN still says whose it is while it leaves.
+  const lastTarget = useLast(flow.target);
+  const backToList = useCallback(() => choose(null), [choose]);
 
   const linkQuestion = <LinkConfirmSheet link={flow.offeredLink} onConfirm={() => closeLinkQuestion(true)} onCancel={() => closeLinkQuestion(false)} />;
   const scanning = canScanQr && sheet === 'qr';
@@ -90,15 +92,6 @@ export function PairScreen() {
       <ConfirmSheet request={keyQuestion} onClose={flow.keepSaved} />
     </>
   );
-
-  if (phonePin) {
-    return (
-      <View style={{ flex: 1, backgroundColor: cw.page }}>
-        <PhonePinStep flow={flow} target={flow.target!} onBack={() => choose(null)} />
-        {sheets}
-      </View>
-    );
-  }
 
   const intro = (
     <Intro
@@ -127,7 +120,7 @@ export function PairScreen() {
 
   if (twoColumns) {
     return (
-      <Animated.View entering={arriving(FadeIn.duration(160))} style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.page }, pad]}>
+      <View style={[{ flex: 1, flexDirection: 'row', gap: 56, backgroundColor: cw.page }, pad]}>
         <ScrollView
           style={{ width: Math.min(620, screen.width * 0.4), flexGrow: 0, flexShrink: 0 }}
           contentContainerStyle={{ flexGrow: 1, gap: 40 }}
@@ -145,21 +138,30 @@ export function PairScreen() {
         </ScrollView>
         {panel}
         {sheets}
-      </Animated.View>
+      </View>
     );
   }
 
+  const list = (
+    <ScrollView contentContainerStyle={[{ flexGrow: 1, gap: screen.compact ? 24 : 32 }, pad]} showsVerticalScrollIndicator={false}>
+      {intro}
+      {canScanQr ? <Finders grow onScanQr={() => setSheet('qr')} onEnterAddress={null} /> : null}
+      {panel}
+      <View style={{ flex: 1 }} />
+      {panelOffersAddress ? null : <Finders grow={screen.compact} onScanQr={null} onEnterAddress={() => setSheet('address')} />}
+    </ScrollView>
+  );
+  // On a phone the PIN has a page of its own, over the list of computers.
+  const pinOpen = screen.compact && flow.target !== null;
   return (
-    <Animated.View entering={arriving(FadeIn.duration(160))} style={{ flex: 1, backgroundColor: cw.page }}>
-      <ScrollView contentContainerStyle={[{ flexGrow: 1, gap: screen.compact ? 24 : 32 }, pad]} showsVerticalScrollIndicator={false}>
-        {intro}
-        {canScanQr ? <Finders grow onScanQr={() => setSheet('qr')} onEnterAddress={null} /> : null}
-        {panel}
-        <View style={{ flex: 1 }} />
-        {panelOffersAddress ? null : <Finders grow={screen.compact} onScanQr={null} onEnterAddress={() => setSheet('address')} />}
-      </ScrollView>
+    <View style={{ flex: 1, backgroundColor: cw.page }}>
+      <Pages below={list} startsCovered={pinOpen}>
+        <Page open={pinOpen} onClose={backToList}>
+          {lastTarget ? <PhonePinStep flow={flow} target={lastTarget} onBack={backToList} /> : null}
+        </Page>
+      </Pages>
       {sheets}
-    </Animated.View>
+    </View>
   );
 }
 

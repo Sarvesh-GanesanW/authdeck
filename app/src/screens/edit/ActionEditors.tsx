@@ -1,7 +1,6 @@
 /** One editor per action type. Each takes the action and reports a whole new action on every change. */
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
 import type {
@@ -16,8 +15,8 @@ import type {
   UrlAction,
 } from '../../protocol';
 import { newId } from '../../state/model';
-import { arriving, springs } from '../../theme/motion';
 import { Choice, Field, GhostButton, IconButton, LinkButton, Switch } from '../../ui/controls';
+import { Appear, Glide } from '../../ui/moves';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import {
@@ -36,8 +35,6 @@ import { AppChoice } from './AppPicker';
 import { PathField } from './FolderPicker';
 import { HotkeyEditor } from './HotkeyEditor';
 import { SettingRow, useEnv, Well } from './parts';
-
-const listMotion = LinearTransition.springify(springs.snappy.duration).dampingRatio(springs.snappy.dampingRatio);
 
 /** Editor for any single-step action. `onPickLaunchApp` lets the key editor also update label and icon. */
 export function StepEditor({
@@ -199,7 +196,7 @@ function CommandEditor({ action, onChange }: { action: CommandAction; onChange: 
         </Text>
       </View>
       {background ? (
-        <Animated.View entering={arriving(FadeIn.duration(180))} exiting={FadeOut.duration(120)}>
+        <Appear>
           <NumberField
             label="Stop it after"
             unit="seconds"
@@ -209,7 +206,7 @@ function CommandEditor({ action, onChange }: { action: CommandAction; onChange: 
             max={MAX_TIMEOUT_SEC}
             onChange={(timeoutSec) => onChange({ ...action, timeoutSec })}
           />
-        </Animated.View>
+        </Appear>
       ) : null}
     </View>
   );
@@ -317,20 +314,22 @@ export function MacroEditor({ action, onChange }: { action: MacroAction; onChang
         Steps run from top to bottom, with the wait you set between them.
       </Text>
       {action.steps.map((step, i) => (
-        <Animated.View key={ids.current[i]} layout={listMotion} entering={arriving(FadeIn.duration(200))} exiting={FadeOut.duration(150)}>
-          <StepCard
-            index={i}
-            count={action.steps.length}
-            step={step}
-            onChange={(s) => update(i, s)}
-            onMove={(by) => move(i, by)}
-            onRemove={() => remove(i)}
-          />
-        </Animated.View>
+        <Glide key={ids.current[i]}>
+          <Appear>
+            <StepCard
+              index={i}
+              count={action.steps.length}
+              step={step}
+              onChange={(s) => update(i, s)}
+              onMove={(by) => move(i, by)}
+              onRemove={() => remove(i)}
+            />
+          </Appear>
+        </Glide>
       ))}
-      <Animated.View layout={listMotion}>
+      <Glide>
         <GhostButton label="Add a step" icon="plus" onPress={add} />
-      </Animated.View>
+      </Glide>
     </View>
   );
 }

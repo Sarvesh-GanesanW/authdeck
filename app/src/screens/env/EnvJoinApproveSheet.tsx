@@ -20,7 +20,7 @@ import { NeutralFocusTarget, useNeutralFocus, useWaited } from '../../ui/request
 import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
 import { useScreen } from '../../ui/theme';
 import { Text } from '../../ui/Text';
-import { CheckCode, Notice, plainError, useSecondsLeft } from '../authflows/parts';
+import { CheckCode, Notice, plainError, TimeLeft, useOver } from '../authflows/parts';
 import { showDone } from '../vault/feedback';
 import { ButtonRow, EnvRow, SixWords } from './parts';
 import { useEnv } from './source';
@@ -37,12 +37,12 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
   const vault = useVault();
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
-  const secondsLeft = useSecondsLeft(request.expiresAt);
+  const over = useOver(request.expiresAt);
   const set = env.sets.find((s) => s.id === request.setId) ?? null;
   const model = joinSheet(request, set?.computerName ?? null, set?.file ?? null);
   const ownDevice = request.via === 'own-device';
   const answered = ownDevice && request.code !== null;
-  const ended = ownDevice && request.expiresAt !== null && secondsLeft === 0;
+  const ended = ownDevice && request.expiresAt !== null && over;
   const locked = request.needsUnlock;
   const name = usePersonNameStep(env, busy === null);
   const check = useSixWordCheck(ownDevice ? null : request.keyWords, request.label, request.id);
@@ -141,7 +141,7 @@ export function EnvJoinApproveSheet({ request, onClose }: { request: EnvJoinRequ
       )}
       {ownDevice && request.expiresAt !== null ? (
         <Text variant="caption" tone="faint" center>
-          {`The request ends in ${minutesSeconds(secondsLeft)}`}
+          The request ends in <TimeLeft at={request.expiresAt} words={minutesSeconds} />
         </Text>
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}

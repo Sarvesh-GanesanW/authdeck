@@ -88,19 +88,21 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   };
   // A scroll asked for as the size changes is clamped to the old sizes by the native scroller (the
   // bar narrowing as the vault chip appears or widens), and so is one a frame later: ask again
-  // once the new size has reached it.
+  // once the new size has reached it. The first time the row is put in its place; after that it glides there.
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const placed = useRef(false);
   const settle = () => {
     const measures = measured();
     if (measures) {
       const next = { at: measures.x, after: roomAfter(measures) };
       setStops((was) => (was.after === next.after && was.at.length === n && was.at.every((x, i) => x === next.at[i]) ? was : next));
     }
-    scrollToCurrent(false);
+    if (!placed.current) scrollToCurrent(false);
     if (later.current !== null) clearTimeout(later.current);
     later.current = setTimeout(() => {
       later.current = null;
-      scrollToCurrent(false);
+      scrollToCurrent(placed.current);
+      placed.current = true;
     }, SETTLE_MS);
   };
   useEffect(

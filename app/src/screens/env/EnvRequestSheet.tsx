@@ -28,7 +28,7 @@ import { Sheet, SHORT_WINDOW } from '../../ui/Sheet';
 import { NeutralFocusTarget, useNeutralFocus, useWaited } from '../../ui/requestGuard';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { Notice, plainError, useSecondsLeft } from '../authflows/parts';
+import { Notice, plainError, TimeLeft, useOver } from '../authflows/parts';
 import { showDone } from '../vault/feedback';
 import { ButtonRow, ChangeList, FactTable } from './parts';
 import { useEnv } from './source';
@@ -59,11 +59,11 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
   const vault = useVault();
   const [stage, setStage] = useState<Stage>({ kind: 'ask' });
   const [error, setError] = useState<string | null>(null);
-  const secondsLeft = useSecondsLeft(request.expiresAt);
+  const over = useOver(request.expiresAt);
   const pending = env.incoming.some((r) => r.id === request.id);
   const asking = stage.kind === 'ask';
   // Gone: answered on another device, ran out, or the command stopped, while this sheet was asking.
-  const gone = asking && (!pending || secondsLeft === 0);
+  const gone = asking && (!pending || over);
   const SheetKind = request.kind === 'push' ? SecureSheet : Sheet;
   // Creating a set or joining one labels this person to others: their name is asked once, here.
   const name = usePersonNameStep(env, stage.kind === 'ask');
@@ -135,8 +135,8 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
     : stage.kind === 'signed'
       ? signedView(request, stage.changes, onClose)
       : request.needsUnlock
-        ? lockedView(request, secondsLeft, busyWith, () => void unlock(), () => void answer('deny'), setupRefusal)
-        : askView(request, secondsLeft, busyWith, (a) => void answer(a), nameStep, waited, setupRefusal);
+        ? lockedView(request, busyWith, () => void unlock(), () => void answer('deny'), setupRefusal)
+        : askView(request, busyWith, (a) => void answer(a), nameStep, waited, setupRefusal);
 
   // In a short window a fixed footer leaves no room to read the request, so the buttons scroll after it.
   const inline = screen.height < SHORT_WINDOW;
@@ -152,14 +152,13 @@ export function EnvRequestSheet({ request, onClose }: { request: EnvRequestView;
 
 interface SheetView {
   title: string;
-  subtitle?: string;
+  subtitle?: React.ReactNode;
   body: React.ReactNode;
   footer: React.ReactNode;
 }
 
 function askView(
   request: EnvRequestView,
-  secondsLeft: number,
   busy: EnvRequestAnswer | 'unlock' | null,
   onAnswer: (answer: EnvRequestAnswer) => void,
   nameStep: PersonNameStep | null,
@@ -167,10 +166,15 @@ function askView(
   setupRefusal: string | null,
 ): SheetView {
   const model = requestSheet(request);
-  const ends = requestEnds(secondsLeft);
+  const ends = <TimeLeft at={request.expiresAt} words={requestEnds} />;
   return {
     title: model.title,
-    subtitle: model.from ? `${model.from}\n${ends}` : ends,
+    subtitle: (
+      <>
+        {model.from ? `${model.from}\n` : null}
+        {ends}
+      </>
+    ),
     body: (
       <>
         {model.facts.length > 0 ? <FactTable facts={model.facts} /> : null}
@@ -262,7 +266,6 @@ function AnswerButtons({
 
 function lockedView(
   request: EnvRequestView,
-  secondsLeft: number,
   busy: EnvRequestAnswer | 'unlock' | null,
   onUnlock: () => void,
   onDeny: () => void,
@@ -271,7 +274,7 @@ function lockedView(
   const words = lockedRequestText(deviceUnlockWords(device.identity.lockPlatform()));
   return {
     title: requestTitle(request),
-    subtitle: requestEnds(secondsLeft),
+    subtitle: <TimeLeft at={request.expiresAt} words={requestEnds} />,
     body: <LockedNote title={words.title} text={words.text} />,
     footer: (
       <View style={{ gap: 12 }}>

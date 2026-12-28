@@ -14,9 +14,11 @@ import { CAP_COLORS, type CapColor, type PlateTone } from '../theme/colorways';
 import { springs } from '../theme/motion';
 import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
+import { Appear } from './moves';
 import { Outline, Plate } from './paper';
 import { Text } from './Text';
 import { ON_WEB, useFirstFocus } from './keyboard';
+import { useStands } from './stands';
 import { useColorway } from './theme';
 import { type Role, Touch, TouchPlate } from './touch';
 
@@ -352,6 +354,11 @@ export function useFieldText() {
 /** A text field under its label. */
 export function Field({ label, autoFocus = false, focusAgain, ...input }: Omit<TextInputProps, 'ref'> & { label: string; focusAgain?: number }) {
   const field = useFirstFocus(autoFocus, focusAgain);
+  // On a phone the keyboard comes once the sheet stands: the two would hold each other up on the way.
+  const stands = useStands();
+  useEffect(() => {
+    if (autoFocus && !ON_WEB && stands) field.current?.focus();
+  }, [autoFocus, stands, field]);
   const cw = useColorway();
   const text = useFieldText();
   const [focused, setFocused] = useState(false);
@@ -364,7 +371,6 @@ export function Field({ label, autoFocus = false, focusAgain, ...input }: Omit<T
         <FieldFace focused={focused} quiet={input.editable === false} />
         <TextInput
           ref={field}
-          autoFocus={autoFocus && !ON_WEB}
           placeholderTextColor={cw.textFaint}
           selectionColor={cw.ring}
           accessibilityLabel={label}
@@ -395,7 +401,11 @@ export function CapSwatches({ value, onChange }: { value: CapColor; onChange: (c
         const on = c === value;
         return (
           <View key={c}>
-            {on ? <Outline color={cw.pen} gap={4} width={1.5} /> : null}
+            {on ? (
+              <Appear late pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <Outline color={cw.pen} gap={4} width={1.5} />
+              </Appear>
+            ) : null}
             <PressPlate
               tone={t}
               accessibilityRole="radio"

@@ -1,15 +1,14 @@
 /** "Test on computer" button with the result shown in place, and an inline delete confirmation. */
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { formatDuration } from '../../lib/describe';
-import { arriving } from '../../theme/motion';
 import { haptics } from '../../lib/haptics';
 import { RequestError } from '../../net/client';
 import { connection } from '../../net/connection';
 import type { Action, RunResult } from '../../protocol';
 import { GhostButton } from '../../ui/controls';
+import { Appear } from '../../ui/moves';
 import { Well } from '../../ui/Panel';
 import { useRevealInSheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
@@ -100,7 +99,7 @@ export function TryIt({ action, problem }: { action: Action | null; problem: str
         </Text>
       ) : null}
       {outcome.phase === 'ok' || outcome.phase === 'fail' ? (
-        <Animated.View entering={arriving(FadeIn.duration(200))} exiting={FadeOut.duration(150)} style={{ gap: 10 }}>
+        <Appear style={{ gap: 10 }}>
           <Notice tone={outcome.phase} title={outcome.title} detail={outcome.detail} />
           {outcome.output ? (
             <Well style={{ maxHeight: 200 }}>
@@ -111,7 +110,7 @@ export function TryIt({ action, problem }: { action: Action | null; problem: str
               </ScrollView>
             </Well>
           ) : null}
-        </Animated.View>
+        </Appear>
       ) : null}
     </View>
   );
@@ -154,9 +153,8 @@ export function ConfirmDelete({
     );
   }
   return (
-    <Animated.View
+    <Appear
       ref={questionRef}
-      entering={arriving(FadeIn.duration(180))}
       style={{ gap: 12 }}
       accessibilityLiveRegion="polite"
       onLayout={() => reveal(questionRef.current)}
@@ -181,6 +179,6 @@ export function ConfirmDelete({
           }}
         />
       </View>
-    </Animated.View>
+    </Appear>
   );
 }

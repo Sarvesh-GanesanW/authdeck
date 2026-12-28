@@ -9,16 +9,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SurfaceProps, VaultApi, VaultWarning } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVault, useVaultPart } from '../../auth/useVault';
 import { useStore } from '../../state/store';
 import { useUi } from '../../state/ui';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
-import { useBack } from '../../ui/useBack';
 import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { showFailure } from './feedback';
 import { Sign } from '../../ui/art';
 import type { GlyphName } from '../../ui/Icon';
+import { Appear } from '../../ui/moves';
 import { Panel } from '../../ui/Panel';
+import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Fill, HeaderButton, headerMetrics } from '../deck/HeaderButton';
@@ -57,36 +58,27 @@ const WARNING_LOOK: Record<VaultWarning['kind'], { title: string; tone: 'danger'
 
 export function VaultScreen({ onClose }: SurfaceProps) {
   const vault = useVault();
-  const cw = useColorway();
   const insets = useSafeAreaInsets();
   const { compact } = useScreen();
   const m = headerMetrics(compact);
   const open = vault.status === 'open';
 
-  // It covers the deck, so the back button leaves it as "Deck" does.
-  useBack(true, () => {
-    onClose();
-    return true;
-  });
-
-  // The vault covers the whole app, deck included: sharing the height with the deck left neither
+  // The vault is a page over the whole app, deck included: sharing the height with the deck left neither
   // room for its keys nor for the vault. The deck stays mounted underneath; "Deck" returns to it.
   const frame = {
-    position: 'absolute' as const,
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: cw.page,
+    flex: 1,
     paddingTop: insets.top + (compact ? 12 : m.margin),
     paddingLeft: insets.left + m.margin,
     paddingRight: insets.right + m.margin,
   };
 
   return (
-    <View style={frame} accessibilityViewIsModal>
+    <View style={frame}>
       <Header vault={vault} onClose={onClose} />
-      {open ? <OpenVault vault={vault} onLeave={onClose} /> : <ClosedVault vault={vault} onLeave={onClose} />}
+      {/* What the vault held is gone in the moment it locks. What takes its place comes softly. */}
+      <Appear key={open ? 'open' : 'closed'} late style={{ flex: 1 }}>
+        {open ? <OpenVault vault={vault} onLeave={onClose} /> : <ClosedVault vault={vault} onLeave={onClose} />}
+      </Appear>
       {/* At the frame's root, not in a scroll view: the set sheets are SecureSheets covering the screen. */}
       {open ? <EnvSheets /> : null}
     </View>
@@ -181,10 +173,14 @@ function OpenVault({ vault, onLeave }: { vault: VaultApi; onLeave: () => void })
         <View style={{ flex: 1, flexDirection: 'row', gap: COLUMN_GAP, minHeight: 0 }}>
           <View style={{ flex: 1, minWidth: 0 }}>{accounts}</View>
           <ScrollingColumn>
-            <EnvSetsSection inColumn />
-            {devices}
+            <Later>
+              <EnvSetsSection inColumn />
+              {devices}
+            </Later>
           </ScrollingColumn>
-          <ScrollingColumn heading={historyHeading}>{history}</ScrollingColumn>
+          <ScrollingColumn heading={historyHeading}>
+            <Later>{history}</Later>
+          </ScrollingColumn>
         </View>
       </View>
     );
@@ -197,12 +193,14 @@ function OpenVault({ vault, onLeave }: { vault: VaultApi; onLeave: () => void })
     >
       {warnings}
       {accounts}
-      <EnvSetsSection />
-      <SectionWell>{devices}</SectionWell>
-      <SectionWell>
-        {historyHeading}
-        {history}
-      </SectionWell>
+      <Later>
+        <EnvSetsSection />
+        <SectionWell>{devices}</SectionWell>
+        <SectionWell>
+          {historyHeading}
+          {history}
+        </SectionWell>
+      </Later>
     </ScrollView>
   );
 }

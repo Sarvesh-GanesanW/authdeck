@@ -19,7 +19,7 @@ interface AuthUiState {
   surface: AuthSurface | null;
   /**
    * The vault screen, when a sheet was opened from it: closing the sheet goes back there rather
-   * than to the deck (AuthHost shows one surface at a time).
+   * than to the deck.
    */
   returnTo: 'vault' | null;
   phrase: ShownPhrase | null;
@@ -40,6 +40,9 @@ interface AuthUiState {
 const SECRET_SURFACES: ReadonlySet<AuthSurface> = new Set(['intro', 'recovery-setup', 'restore', 'add-account']);
 /** Surfaces that show a new recovery phrase: a lock covers it rather than closing them. */
 const PHRASE_SURFACES: ReadonlySet<AuthSurface> = new Set(['intro', 'recovery-setup']);
+
+/** Whether the vault screen is there: on top, or under a sheet that was opened from it. */
+export const vaultIsOpen = (s: Pick<AuthUiState, 'surface' | 'returnTo'>): boolean => s.surface === 'vault' || s.returnTo === 'vault';
 
 /** The phrase leaves the screen: its flow ends, dropping what it holds in memory and never stored. */
 function endShownPhrase(): void {

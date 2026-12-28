@@ -3,6 +3,7 @@ import { View } from 'react-native';
 
 import type { HistoryItem, VaultSnapshot } from '../../auth/contract';
 import { Text } from '../../ui/Text';
+import { Pieces } from '../../ui/stands';
 import { useColorway } from '../../ui/theme';
 import { Dot, LINE } from '../../ui/paper';
 import { clockTime, historyTime } from './format';
@@ -33,9 +34,9 @@ export function HistoryBody({ history, rollbackWarning }: HistoryProps) {
         </EmptyNote>
       ) : (
         <View accessibilityRole="list">
-          {history.map((item, i) => (
-            <HistoryRow key={item.id} item={item} first={i === 0} />
-          ))}
+          <Pieces items={history} first={3}>
+            {(item, i) => <HistoryRow key={item.id} item={item} first={i === 0} />}
+          </Pieces>
         </View>
       )}
     </>

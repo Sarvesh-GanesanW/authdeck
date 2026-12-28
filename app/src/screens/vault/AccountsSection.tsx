@@ -1,5 +1,5 @@
 /** The Accounts section: search, one row per account, and the detail sheet for the tapped one. */
-import { useState } from 'react';
+import { memo, useCallback, useDeferredValue, useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 
 import type { AccountView } from '../../auth/contract';
@@ -7,31 +7,33 @@ import { useAuthUi } from '../../auth/ui';
 import { deckBridge } from '../../platform/device';
 import { FieldFace, GhostButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
+import { Soon } from '../../ui/moves';
+import { Pieces } from '../../ui/stands';
 import { Text } from '../../ui/Text';
-import { useColorway } from '../../ui/theme';
+import { useColorway, useScreen } from '../../ui/theme';
 import { AccountSheet } from './AccountSheet';
 import { accountDetail, accountGlyph, accountName, accountTag, matchesSearch } from './format';
 import { EmptyNote, Hint, ItemRow, SECTION_GAP, SectionWell, Tag } from './parts';
 import { vaultFeatures } from '../../vault/features';
 
-export function AccountsSection({ accounts, fill }: { accounts: AccountView[]; fill: boolean }) {
-  const [query, setQuery] = useState('');
+/** A row with the gap under it. */
+const ROW_H = 74;
+
+/** Memoised: the vault is published anew after every sync. */
+export const AccountsSection = memo(function AccountsSection({ accounts, fill }: { accounts: AccountView[]; fill: boolean }) {
+  const { height } = useScreen();
+  const [typed, setTyped] = useState('');
+  // The letters come first; the list follows when there is time.
+  const query = useDeferredValue(typed);
   const [openId, setOpenId] = useState<string | null>(null);
   const open = accounts.find((a) => a.id === openId) ?? null;
   const shown = accounts.filter((a) => matchesSearch(a, query));
 
-  const rows = shown.map((account) => (
-    <ItemRow
-      key={account.id}
-      icon={accountGlyph(account)}
-      title={accountName(account)}
-      detail={accountDetail(account)}
-      detailLines={2}
-      trailing={<Tag label={accountTag(account)} />}
-      onPress={() => setOpenId(account.id)}
-      accessibilityLabel={`${accountName(account)}, ${account.label}`}
-    />
-  ));
+  const rows = (
+    <Pieces items={shown} first={Math.ceil(height / ROW_H) - 2}>
+      {(account) => <AccountRow key={account.id} account={account} onOpen={setOpenId} />}
+    </Pieces>
+  );
 
   const list =
     accounts.length === 0 ? (
@@ -48,27 +50,44 @@ export function AccountsSection({ accounts, fill }: { accounts: AccountView[]; f
 
   return (
     <SectionWell title="Accounts" style={fill ? { flex: 1, minHeight: 0 } : null}>
-      {accounts.length > 0 ? <SearchField value={query} onChange={setQuery} /> : null}
-      {fill ? (
-        <ScrollView
-          style={{ flex: 1, marginHorizontal: -6 }}
-          contentContainerStyle={{ gap: SECTION_GAP, paddingHorizontal: 6, paddingBottom: 4 }}
-          showsVerticalScrollIndicator={false}
-        >
-          {list}
-        </ScrollView>
-      ) : (
-        list
-      )}
-      <Hint style={{ marginTop: 4 }}>
-        {deckBridge
-          ? 'Codes are made in this deck. The app you type into only ever receives the digits of the key you click.'
-          : 'Codes are made on this device. The computer only ever receives the digits you type with a key.'}
-      </Hint>
+      {accounts.length > 0 ? <SearchField value={typed} onChange={setTyped} /> : null}
+      <Soon style={[{ gap: SECTION_GAP }, fill ? { flex: 1, minHeight: 0 } : null]}>
+        {fill ? (
+          <ScrollView
+            style={{ flex: 1, marginHorizontal: -6 }}
+            contentContainerStyle={{ gap: SECTION_GAP, paddingHorizontal: 6, paddingBottom: 4 }}
+            showsVerticalScrollIndicator={false}
+          >
+            {list}
+          </ScrollView>
+        ) : (
+          list
+        )}
+        <Hint style={{ marginTop: 4 }}>
+          {deckBridge
+            ? 'Codes are made in this deck. The app you type into only ever receives the digits of the key you click.'
+            : 'Codes are made on this device. The computer only ever receives the digits you type with a key.'}
+        </Hint>
+      </Soon>
       <AccountSheet account={open} onClose={() => setOpenId(null)} />
     </SectionWell>
   );
-}
+});
+
+const AccountRow = memo(function AccountRow({ account, onOpen }: { account: AccountView; onOpen: (id: string) => void }) {
+  const press = useCallback(() => onOpen(account.id), [onOpen, account.id]);
+  return (
+    <ItemRow
+      icon={accountGlyph(account)}
+      title={accountName(account)}
+      detail={accountDetail(account)}
+      detailLines={2}
+      trailing={<Tag label={accountTag(account)} />}
+      onPress={press}
+      accessibilityLabel={`${accountName(account)}, ${account.label}`}
+    />
+  );
+});
 
 function NoAccounts() {
   const open = useAuthUi((s) => s.open);

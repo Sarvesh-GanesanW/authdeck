@@ -1,11 +1,10 @@
 /** The licences of what the app is made with: one long page of text. */
 import type { ListRenderItemInfo } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 
 import licences from '../../legal/licences.json';
 import { licenceParagraphs, type Paragraph } from '../../legal/paragraphs';
-import { arriving, SHORT } from '../../theme/motion';
 import { webProps } from '../../ui/keyboard';
+import { Appear } from '../../ui/moves';
 import { Sheet, SheetList } from '../../ui/Sheet';
 import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
@@ -40,7 +39,7 @@ function Licences() {
   // Read when the page is first opened, and kept.
   read ??= licenceParagraphs(licences.text);
   return (
-    <Animated.View entering={arriving(FadeIn.duration(SHORT))} style={{ flex: 1 }}>
+    <Appear style={{ flex: 1 }}>
       <SheetList
         {...REACHABLE}
         data={read}
@@ -50,6 +49,6 @@ function Licences() {
         keyExtractor={(_, at) => String(at)}
         renderItem={paragraph}
       />
-    </Animated.View>
+    </Appear>
   );
 }

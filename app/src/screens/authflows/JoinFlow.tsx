@@ -12,7 +12,7 @@ import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
-import { CheckCode, FlowSheet, type FlowView, formatClock, Notice, plainError, useSecondsLeft } from './parts';
+import { CheckCode, FlowSheet, type FlowView, Notice, plainError, TimeLeft } from './parts';
 
 const MAX_NAME_LENGTH = 40;
 const FACT_LABEL_WIDTH = 104;
@@ -29,7 +29,6 @@ export function JoinFlow({ onClose }: SurfaceProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const join = vault.join?.role === 'new' ? vault.join : null;
-  const secondsLeft = useSecondsLeft(join?.expiresAt ?? null);
 
   const close = () => {
     if (join && join.stage !== 'done') vault.cancelJoin();
@@ -55,7 +54,7 @@ export function JoinFlow({ onClose }: SurfaceProps) {
   };
 
   const view: FlowView = join
-    ? joinView(join, { secondsLeft, close, tryAgain, openVault: () => open('vault') })
+    ? joinView(join, { close, tryAgain, openVault: () => open('vault') })
     : {
         title: 'Join a vault',
         onClose: close,
@@ -87,13 +86,13 @@ export function JoinFlow({ onClose }: SurfaceProps) {
   return <FlowSheet view={view} maxWidth={600} />;
 }
 
-type JoinContext = { secondsLeft: number; close: () => void; tryAgain: () => void; openVault: () => void };
+type JoinContext = { close: () => void; tryAgain: () => void; openVault: () => void };
 
 function joinView(join: JoinState, ctx: JoinContext): FlowView {
   const peer = join.peerName ?? 'your other device';
   const countdown = (
     <Text variant="caption" tone="faint" center>
-      The request ends in {formatClock(ctx.secondsLeft)}
+      The request ends in <TimeLeft at={join.expiresAt} />
     </Text>
   );
   const cancel = <GhostButton label="Cancel" onPress={ctx.close} />;

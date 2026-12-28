@@ -6,7 +6,7 @@ import { useUi } from '../../state/ui';
 import { PairFlowController, type PairFlowState } from './pairFlow';
 import type { PairProblem, PairTarget } from './pairing';
 
-/** Long enough to see the slots turn green before the deck slides in. */
+/** Long enough to see the slots turn green before the page slides away and the deck is there. */
 const SUCCESS_HOLD_MS = 700;
 
 type Actions = Pick<
@@ -18,6 +18,8 @@ export type PairFlow = PairFlowState & Actions;
 
 function showPaired(name: string): void {
   useLive.getState().showToast({ tone: 'ok', title: `Paired with ${name}` });
+  // The first computer has its deck now, which would take this page away at once.
+  useUi.setState({ pairing: true });
   setTimeout(() => useUi.getState().finishPairing(), SUCCESS_HOLD_MS);
 }
 

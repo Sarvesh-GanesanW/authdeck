@@ -3,6 +3,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import { Children, type ReactNode, type Ref, useEffect, useId, useState } from 'react';
 import { Platform, TextInput, type TextInputInstance, type TextInputProps, View } from 'react-native';
 
+import { useClock } from '../../lib/clock';
 import { haptics } from '../../lib/haptics';
 import { FieldFace, GhostButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
@@ -17,15 +18,19 @@ import { useSurfaceVisible } from '../../auth/surfaceVisibility';
 
 const SECOND = 1000;
 
-/** Seconds until `at`, ticking once a second; never below zero. */
-export function useSecondsLeft(at: number | null): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (at === null) return;
-    const timer = setInterval(() => setNow(Date.now()), SECOND);
-    return () => clearInterval(timer);
-  }, [at]);
-  return at === null ? 0 : Math.max(0, Math.ceil((at - now) / SECOND));
+/** Seconds until `at`; never below zero. */
+function secondsUntil(at: number | null): number {
+  return at === null ? 0 : Math.max(0, Math.ceil((at - Date.now()) / SECOND));
+}
+
+/** Whether `at` has passed. It is looked at every second, and the screen is drawn anew only when it has. */
+export function useOver(at: number | null): boolean {
+  return useClock(at !== null, () => secondsUntil(at) === 0);
+}
+
+/** Words that count down to `at`. They write themselves anew each second; the sheet around them stays as it is. */
+export function TimeLeft({ at, words = formatClock }: { at: number | null; words?: (seconds: number) => string }) {
+  return useClock(at !== null, () => words(secondsUntil(at)));
 }
 
 /** 272 -> "4:32". */
@@ -66,7 +71,7 @@ export function useBlockScreenCapture(active = true): void {
 /** What a flow shows at one step: a single sheet whose content changes as the flow moves on. */
 export interface FlowView {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   body: ReactNode;
   /** Pinned under the scrolling body: the step's actions. */
   footer?: ReactNode;

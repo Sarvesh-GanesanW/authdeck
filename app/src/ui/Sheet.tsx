@@ -53,8 +53,8 @@ interface SheetProps {
   visible: boolean;
   onClose: () => void;
   title?: string;
-  /** Shown under the title. */
-  subtitle?: string;
+  /** Words shown under the title. */
+  subtitle?: ReactNode;
   children: ReactNode;
   /** Pinned under the scrolling body. */
   footer?: ReactNode;
@@ -66,6 +66,8 @@ interface SheetProps {
   noScroll?: boolean;
   /** False while the content is still being made ready. The sheet waits a moment for it before it sets out. */
   ready?: boolean;
+  /** What is in it is a secret: when the sheet closes that goes at once, and only the paper takes its time. */
+  leavesEmpty?: boolean;
   /**
    * In a browser: draw in the page itself instead of a Modal (SecureSheet sets this). Only for sheets
    * rendered at the app root, as AuthHost's are, so the overlay covers the whole app. On a phone every
@@ -108,6 +110,9 @@ export function useLast<T>(value: T | null): T | null {
 const TAKES_FOCUS = webProps({ tabIndex: -1 });
 /** The same, and a dialog by name: in the app's own window there is no Modal around it that says so. */
 const OWN_DIALOG = webProps({ tabIndex: -1, role: 'dialog', 'aria-modal': true });
+
+/** Between the sections of a sheet. */
+export const SHEET_GAP = IN_DECK ? 18 : 22;
 
 /** Below this window height (a phone on its side) sheets and the pickers in them keep their chrome tight. */
 export const SHORT_WINDOW = 480;
@@ -201,6 +206,7 @@ export function Sheet({
   tall,
   noScroll,
   ready = true,
+  leavesEmpty = false,
   inWindow: inWindowProp = false,
 }: SheetProps) {
   // In a browser a sheet opened while a secure sheet is open (its "are you sure?" question, say) belongs
@@ -465,9 +471,10 @@ export function Sheet({
   );
 
   const bodyPad = sides;
+  const inkGone = leavesEmpty && !visible ? styles.gone : null;
   const scrolling: ScrollViewProps = {
-    style: { flexGrow: tall ? 1 : 0, flexShrink: 1 },
-    contentContainerStyle: [bodyPad, { paddingTop: 2, paddingBottom: 8, gap: IN_DECK ? 18 : 22 }],
+    style: [{ flexGrow: tall ? 1 : 0, flexShrink: 1 }, inkGone],
+    contentContainerStyle: [bodyPad, { paddingTop: 2, paddingBottom: 8, gap: SHEET_GAP }],
     keyboardShouldPersistTaps: 'handled',
     // A mouse needs to see that there is more, and something to drag.
     showsVerticalScrollIndicator: IN_DECK,
@@ -502,7 +509,7 @@ export function Sheet({
       {bottomSheet ? <View pointerEvents="none" style={[styles.under, { backgroundColor: cw.card }]} /> : null}
       {ON_WEB ? <GestureDetector gesture={pan}>{header}</GestureDetector> : header}
       {noScroll ? (
-        <View style={[{ flex: 1 }, bodyPad]}>{children}</View>
+        <View style={[{ flex: 1 }, bodyPad, inkGone]}>{children}</View>
       ) : ON_WEB ? (
         <ScrollView
           ref={scrollRef}
@@ -600,6 +607,7 @@ function scrollIntoSight(scroll: ScrollViewInstance | null, input: Measurable | 
 
 const styles = StyleSheet.create({
   layer: { flex: 1 },
+  gone: { opacity: 0 },
   // In a browser: above the app's other root views; toasts and notices are drawn after AuthHost and stay on top.
   inWindow: { zIndex: 1000, elevation: 1000 },
   // It is the place to start from, not something to press: no ring.

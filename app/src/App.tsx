@@ -39,6 +39,8 @@ import { GhostButton, LinkButton, PrimaryButton } from './ui/controls';
 import { FirstPage } from './ui/firstPage';
 import { KeyWords } from './ui/KeyWords';
 import { LayerHost, useCovered } from './ui/layers';
+import { Appear } from './ui/moves';
+import { Page, Pages } from './ui/Page';
 import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
 import { WindowBar } from './ui/WindowBar';
@@ -309,7 +311,7 @@ function ConnectNotice() {
     connection.wake();
   };
   return (
-    <View pointerEvents="box-none" style={[styles.noticeLayer, { bottom: insets.bottom + 16 }]}>
+    <Appear rise pointerEvents="box-none" style={[styles.noticeLayer, { bottom: insets.bottom + 16 }]}>
       <View accessibilityRole="alert" style={styles.notice}>
         <PanelFace />
         {storageWarning ? <Text variant="subhead">{STORAGE_WARNING}</Text> : null}
@@ -334,9 +336,11 @@ function ConnectNotice() {
           )}
         </View>
       </View>
-    </View>
+    </Appear>
   );
 }
+
+const leavePairing = () => useUi.getState().finishPairing();
 
 /** Everything a sheet or a menu lies over. A screen reader leaves it alone meanwhile. */
 function UnderLayers({ children }: { children: ReactNode }) {
@@ -391,16 +395,25 @@ function Root() {
     if (link) useUi.getState().startPairing({ ...link, fromOtherApp: true });
   }, [url]);
 
+  // Pairing is a page over the deck. Without a computer there is no deck, and no way back to one.
   const showPair = !hasActive || pairing;
+  const deck = (
+    <Pages below={hasActive ? <DeckScreen /> : null} startsCovered={showPair}>
+      <Page open={showPair} onClose={hasActive ? leavePairing : undefined}>
+        <PairScreen />
+      </Page>
+    </Pages>
+  );
 
   return (
     <View style={styles.fill}>
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
       <UnderLayers>
         <View style={[styles.fill, { backgroundColor: cw.page }]}>
-          {showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}
+          <Pages below={deckBridge ? showPair ? <DeckPairing bridge={deckBridge} /> : <DeckScreen /> : deck}>
+            <AuthHost />
+          </Pages>
         </View>
-        <AuthHost />
         {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
         <ConnectNotice />
         {TransferShots ? <TransferShots /> : null}

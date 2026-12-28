@@ -317,7 +317,7 @@ export interface VaultActions {
   setAppLock(on: boolean): Promise<void>;
   setAutoLock(ms: number): void;
 
-  /** Current code for an account, or null when locked or unknown. Use useCode for a ticking view. */
+  /** Current code for an account, or null when locked or unknown. A view of it that follows the time: screens/deck/otpClock.ts. */
   code(accountId: string, now?: number): CodeView | null;
   /** Parses an otpauth:// or otpauth-migration:// QR text. Never throws. */
   parseQr(text: string): ImportPreview;

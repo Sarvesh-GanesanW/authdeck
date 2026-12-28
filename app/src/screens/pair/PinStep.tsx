@@ -5,12 +5,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { haptics } from '../../lib/haptics';
-import { arriving } from '../../theme/motion';
 import { GhostButton, IconButton } from '../../ui/controls';
+import { Appear } from '../../ui/moves';
 import { PanelFace } from '../../ui/Panel';
 import { LINE, PANEL_FRAME } from '../../ui/paper';
 import { Text } from '../../ui/Text';
@@ -104,8 +103,8 @@ export function InlinePinCard({ flow, target, onCancel }: { flow: PairFlow; targ
   const [width, setWidth] = useState(0);
   const paste = usePaste(flow.pastePin, setNote);
   return (
-    <Animated.View
-      entering={arriving(FadeInDown.duration(200))}
+    <Appear
+      rise
       style={{ padding: 20, margin: PANEL_ROOM, gap: 20 }}
     >
       <PanelFace />
@@ -135,7 +134,7 @@ export function InlinePinCard({ flow, target, onCancel }: { flow: PairFlow; targ
           label={`PIN for ${target.name}`}
         />
       </View>
-    </Animated.View>
+    </Appear>
   );
 }
 
@@ -149,7 +148,7 @@ export function PhonePinStep({ flow, target, onBack }: { flow: PairFlow; target:
   const [room, setRoom] = useState<number | null>(null);
   const sizes = phonePinSizes(width - insets.left - insets.right, (room ?? height) - insets.top - insets.bottom);
   return (
-    <Animated.View entering={arriving(FadeIn.duration(160))} style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
+    <View style={{ flex: 1 }} onLayout={(e) => setRoom(Math.round(e.nativeEvent.layout.height))}>
       <ScrollView
         contentContainerStyle={{
           flexGrow: 1,
@@ -190,6 +189,6 @@ export function PhonePinStep({ flow, target, onBack }: { flow: PairFlow; target:
           />
         </View>
       </ScrollView>
-    </Animated.View>
+    </View>
   );
 }

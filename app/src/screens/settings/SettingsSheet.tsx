@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import appConfig from '../../../app.json';
-import { useVault } from '../../auth/useVault';
+import { vaultActions } from '../../auth/useVault';
 import { platformName } from '../../lib/describe';
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
@@ -12,7 +12,9 @@ import { useLive } from '../../state/live';
 import { useActiveComputer, useActiveDeck, useStore } from '../../state/store';
 import { GhostButton, Press } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
-import { Sheet } from '../../ui/Sheet';
+import { Soon } from '../../ui/moves';
+import { Sheet, SHEET_GAP } from '../../ui/Sheet';
+import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 import { pickAfterEditUnlock } from '../deck/editGate';
@@ -29,79 +31,80 @@ const APP_VERSION = appConfig.expo.version;
 const isWeb = Platform.OS === 'web';
 
 export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const settings = useStore((s) => s.settings);
-  const setSettings = useStore((s) => s.setSettings);
-  const [showComputers, setShowComputers] = useState(false);
-  const [showLicences, setShowLicences] = useState(false);
-  const cw = useColorway();
-  // Closing settings closes the stacked computer list and licences too, so they don't pop back next time.
-  if (!visible && showComputers) setShowComputers(false);
-  if (!visible && showLicences) setShowLicences(false);
-
   return (
     <Sheet visible={visible} onClose={onClose} title="Settings" maxWidth={720} tall>
-      <Section title="Colourway">
-        <ColorwayPicker value={settings.colorway} onChange={(colorway) => setSettings({ colorway })} />
-      </Section>
+      <Body visible={visible} onClose={onClose} />
+    </Sheet>
+  );
+}
 
-      <Section title="Behaviour">
-        <Group>
-          {isWeb ? null : (
-            <SwitchRow
-              label="Haptics"
-              detail="A light tap when you press keys and pick options."
-              value={settings.haptics}
-              onChange={(v) => setSettings({ haptics: v })}
-            />
-          )}
-          <SwitchRow
-            label="Key sounds"
-            detail="A mechanical click when you press keys and controls."
-            value={settings.keySounds}
-            onChange={(v) => setSettings({ keySounds: v })}
-          />
-          <SwitchRow
-            label="Keep screen awake"
-            detail="The deck stays on while AuthDeck is open."
-            value={settings.keepAwake}
-            onChange={(v) => setSettings({ keepAwake: v })}
-          />
-          <SwitchRow
-            label="Switch pages with the app in front"
-            detail="Shows a page when its linked app comes to the front on the computer."
-            value={settings.autoSwitch}
-            onChange={(v) => setSettings({ autoSwitch: v })}
-          />
-          <SwitchRow
-            label="Show shortcuts on keys"
-            detail="Prints the keys or command under the name on each key."
-            value={settings.sublegends}
-            onChange={(v) => setSettings({ sublegends: v })}
-          />
-        </Group>
-      </Section>
+/** What the sheet opens with is there from the start; the rest is made once it stands. */
+function Body({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const [showComputers, setShowComputers] = useState(false);
+  const [showLicences, setShowLicences] = useState(false);
+  // The stacked computer list and the licences leave together with it.
+  if (!visible && showComputers) setShowComputers(false);
+  if (!visible && showLicences) setShowLicences(false);
+  return (
+    <>
+      <Soon style={{ gap: SHEET_GAP }}>
+        <Section title="Colourway">
+          <Colourway />
+        </Section>
 
-      <AuthenticatorSection onLeave={onClose} />
-      <ComputerSection onManage={() => setShowComputers(true)} />
-      <BackupSection />
+        <Section title="Behaviour">
+          <Group>
+            {isWeb ? null : <SettingRow setting="haptics" label="Haptics" detail="A light tap when you press keys and pick options." />}
+            <SettingRow setting="keySounds" label="Key sounds" detail="A mechanical click when you press keys and controls." />
+            <SettingRow setting="keepAwake" label="Keep screen awake" detail="The deck stays on while AuthDeck is open." />
+            <SettingRow setting="autoSwitch" label="Switch pages with the app in front" detail="Shows a page when its linked app comes to the front on the computer." />
+            <SettingRow setting="sublegends" label="Show shortcuts on keys" detail="Prints the keys or command under the name on each key." />
+          </Group>
+        </Section>
+      </Soon>
 
-      <Section title="About">
-        <Group>
-          <ValueRow label="AuthDeck" value={`Version ${APP_VERSION}`} />
-          {/* The window of the computer deck is a part of AuthDeck Agent, which has its own page of them. */}
-          {IN_DECK ? null : (
-            <Press onPress={() => setShowLicences(true)} accessibilityLabel="Licences">
-              <Row label="Licences">
-                <Glyph name="chevron-right" size={18} color={cw.textDim} />
-              </Row>
-            </Press>
-          )}
-        </Group>
-      </Section>
+      <Later>
+        <AuthenticatorSection onLeave={onClose} />
+        <ComputerSection onManage={() => setShowComputers(true)} />
+        <BackupSection />
+        <AboutSection onLicences={() => setShowLicences(true)} />
+      </Later>
 
       <ComputerSheet visible={showComputers} onClose={() => setShowComputers(false)} onLeave={onClose} />
       <LicencesSheet visible={showLicences} onClose={() => setShowLicences(false)} />
-    </Sheet>
+    </>
+  );
+}
+
+function Colourway() {
+  const value = useStore((s) => s.settings.colorway);
+  return <ColorwayPicker value={value} onChange={(colorway) => useStore.getState().setSettings({ colorway })} />;
+}
+
+type Setting = 'haptics' | 'keySounds' | 'keepAwake' | 'autoSwitch' | 'sublegends';
+
+/** Follows its own setting only, so a press draws one row. */
+function SettingRow({ setting, label, detail }: { setting: Setting; label: string; detail: string }) {
+  const value = useStore((s) => s.settings[setting]);
+  return <SwitchRow label={label} detail={detail} value={value} onChange={(on) => useStore.getState().setSettings({ [setting]: on })} />;
+}
+
+function AboutSection({ onLicences }: { onLicences: () => void }) {
+  const cw = useColorway();
+  return (
+    <Section title="About">
+      <Group>
+        <ValueRow label="AuthDeck" value={`Version ${APP_VERSION}`} />
+        {/* The window of the computer deck is a part of AuthDeck Agent, which has its own page of them. */}
+        {IN_DECK ? null : (
+          <Press onPress={onLicences} accessibilityLabel="Licences">
+            <Row label="Licences">
+              <Glyph name="chevron-right" size={18} color={cw.textDim} />
+            </Row>
+          </Press>
+        )}
+      </Group>
+    </Section>
   );
 }
 
@@ -161,7 +164,6 @@ function BackupSection() {
   const deck = useActiveDeck();
   const [message, setMessage] = useState<{ tone: 'dim' | 'danger'; text: string } | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
-  const { requireUnlock } = useVault();
   if (!computer) return null;
 
   const exportDeck = async () => {
@@ -180,7 +182,7 @@ function BackupSection() {
     let text: string | null;
     try {
       // Importing replaces every key's action, so it asks for the same unlock as editing the deck.
-      text = await pickAfterEditUnlock(requireUnlock, pickBackupText, (why) => setMessage({ tone: 'dim', text: why }));
+      text = await pickAfterEditUnlock(vaultActions.requireUnlock, pickBackupText, (why) => setMessage({ tone: 'dim', text: why }));
     } catch (e) {
       haptics.error();
       const why = e instanceof Error ? ` ${e.message}` : '';

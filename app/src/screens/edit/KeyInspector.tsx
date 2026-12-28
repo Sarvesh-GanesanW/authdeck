@@ -5,11 +5,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { sublegend, sublegendIsCode } from '../../lib/describe';
-import { arriving } from '../../theme/motion';
 import { TAP } from '../../platform/deviceNoun';
 import type { Action, AppEntry } from '../../protocol';
 import type { DeckKey, KeyIcon, Page } from '../../state/model';
@@ -17,8 +15,10 @@ import { entryFor, useStore } from '../../state/store';
 import { CapSwatches, Choice, Field, GhostButton, IconButton } from '../../ui/controls';
 import { type GlyphName, resolveGlyph } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
+import { Appear, Soon } from '../../ui/moves';
 import { LINE } from '../../ui/paper';
 import { Sheet } from '../../ui/Sheet';
+import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { MacroEditor, StepEditor } from './ActionEditors';
@@ -58,8 +58,7 @@ export function KeyInspectorPane(props: KeyInspectorProps) {
   const insets = useSafeAreaInsets();
   const paneW = Math.max(PANE_MIN_W, Math.min(PANE_MAX_W, width * 0.32));
   return (
-    <Animated.View
-      entering={arriving(FadeIn.duration(160))}
+    <Appear
       accessibilityLabel="Key settings"
       style={{
         width: paneW + insets.right,
@@ -85,14 +84,14 @@ export function KeyInspectorPane(props: KeyInspectorProps) {
       >
         <KeyEditor key={`${props.pageId}:${props.index}`} {...props} />
       </ScrollView>
-    </Animated.View>
+    </Appear>
   );
 }
 
 export function KeyInspectorSheet(props: KeyInspectorProps & { visible: boolean }) {
   const { visible, ...rest } = props;
   return (
-    <Sheet visible={visible} onClose={props.onClose} title="Edit key" maxWidth={640}>
+    <Sheet visible={visible} onClose={props.onClose} title="Edit key" maxWidth={640} tall>
       <KeyEditor key={`${props.pageId}:${props.index}`} {...rest} />
     </Sheet>
   );
@@ -132,6 +131,9 @@ function useSlot(agentId: string, pageId: string, index: number): { page: Page |
   return { page, key: page?.slots[index] ?? null };
 }
 
+/** Between the sections of the editor. */
+const EDITOR_GAP = 26;
+
 function KeyEditor({ agentId, pageId, index, onClose }: KeyInspectorProps) {
   const { page, key: liveKey } = useSlot(agentId, pageId, index);
   // Keep showing the last state while a closing sheet animates away after a delete.
@@ -162,21 +164,27 @@ function KeyEditor({ agentId, pageId, index, onClose }: KeyInspectorProps) {
 
   return (
     <EnvProvider value={env}>
-      <Animated.View entering={arriving(FadeIn.duration(160))} style={{ gap: 26 }}>
-        <PreviewAndLabel keyData={key} onLabel={(label) => update((k) => ({ ...k, label }))} />
-        <IconAndColour keyData={key} onIcon={(icon) => update((k) => ({ ...k, icon }))} onColour={(color) => update((k) => ({ ...k, color }))} />
-        <WhenPressed keyData={key} onKey={update} onPickLaunchApp={(app) => update((k) => withLaunchApp(k, app))} />
-        <View style={{ gap: 18 }}>
-          {key.otp ? null : <TryIt action={key.action} problem={key.action ? actionProblem(key.action) : null} />}
-          <ConfirmDelete
-            label="Delete key"
-            question="Delete this key?"
-            detail="Its spot on the page becomes empty. This cannot be undone."
-            confirmLabel="Delete key"
-            onConfirm={remove}
-          />
-        </View>
-      </Animated.View>
+      <View style={{ gap: EDITOR_GAP }}>
+        <Soon style={{ gap: EDITOR_GAP }}>
+          <PreviewAndLabel keyData={key} onLabel={(label) => update((k) => ({ ...k, label }))} />
+          <IconAndColour keyData={key} onIcon={(icon) => update((k) => ({ ...k, icon }))} onColour={(color) => update((k) => ({ ...k, color }))} />
+        </Soon>
+        <Later>
+          <Appear style={{ gap: EDITOR_GAP }}>
+            <WhenPressed keyData={key} onKey={update} onPickLaunchApp={(app) => update((k) => withLaunchApp(k, app))} />
+            <View style={{ gap: 18 }}>
+              {key.otp ? null : <TryIt action={key.action} problem={key.action ? actionProblem(key.action) : null} />}
+              <ConfirmDelete
+                label="Delete key"
+                question="Delete this key?"
+                detail="Its spot on the page becomes empty. This cannot be undone."
+                confirmLabel="Delete key"
+                onConfirm={remove}
+              />
+            </View>
+          </Appear>
+        </Later>
+      </View>
     </EnvProvider>
   );
 }
@@ -300,7 +308,7 @@ function WhenPressed({
     <Section label="When pressed" gap={14}>
       <Choice<KeyKind | ''> label="When pressed" value={kind ?? ''} onChange={(k) => k && switchTo(k)} options={KEY_KINDS} />
       {keyData.otp ? (
-        <Animated.View key="otp" entering={arriving(FadeIn.duration(180))}>
+        <Appear key="otp">
           <Well>
             <OtpEditor
               accountId={keyData.otp.accountId}
@@ -310,9 +318,9 @@ function WhenPressed({
               }}
             />
           </Well>
-        </Animated.View>
+        </Appear>
       ) : action ? (
-        <Animated.View key={action.type} entering={arriving(FadeIn.duration(180))}>
+        <Appear key={action.type}>
           <Well>
             {action.type === 'macro' ? (
               <MacroEditor action={action} onChange={onAction} />
@@ -320,7 +328,7 @@ function WhenPressed({
               <StepEditor action={action} onChange={onAction} onPickLaunchApp={onPickLaunchApp} />
             )}
           </Well>
-        </Animated.View>
+        </Appear>
       ) : (
         <Text tone="dim">{`Choose what happens on the computer when you ${TAP} this key.`}</Text>
       )}
