@@ -376,9 +376,9 @@ class Tour {
           .slice(0, 3000)
           .map((e) => {
             const r = e.getBoundingClientRect();
-            return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}`;
+            // Something still fading keeps its place but not its colour. The app's own fades are written to the element.
+            return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${e.style.opacity}`;
           })
-          // Something still fading in keeps its place but not its colour.
           .concat(document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity).length)
           .join(';'),
       );
