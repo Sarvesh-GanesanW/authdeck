@@ -28,8 +28,9 @@ can read them.
 **Also better.** You can press two keys at the same time. If you touch the deck right after a swipe, it
 stays on the new page. The key of an account you just added no longer looks pale, and a key that failed
 once no longer flashes again whenever you come back to its page. On Android 15 and later the last word
-of a text no longer goes missing. App lock now holds from the very first moment after the app starts. If
-you turned animations off on your device, everything is in its place at once.
+of a text no longer goes missing. If you change the text size of your phone while AuthDeck is open, the
+app stays connected to your computer. App lock now holds from the very first moment after the app
+starts. If you turned animations off on your device, everything is in its place at once.
 
 ## 0.6.2
 

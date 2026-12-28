@@ -40,6 +40,7 @@ import { FirstPage } from './ui/firstPage';
 import { KeyWords } from './ui/KeyWords';
 import { LayerHost, useCovered } from './ui/layers';
 import { Appear } from './ui/moves';
+import { useOnlyWindow } from './ui/onlyWindow';
 import { Page, Pages } from './ui/Page';
 import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
@@ -66,7 +67,8 @@ export default function App() {
 function Shell() {
   // A font that fails to load falls back to the system font rather than holding the splash.
   const [fontsLoaded, fontError] = useFonts(fontFiles);
-  const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
+  const only = useOnlyWindow();
+  const screen = launchScreen(only && (fontsLoaded || !!fontError), useSavedStateLoad());
   // The computer deck's sealed storage is damaged: nothing else can work until it is reset.
   const storageDamaged = useDeckStorageDamaged((s) => s.damaged) && deckBridge !== null;
   useBrowserLook();
