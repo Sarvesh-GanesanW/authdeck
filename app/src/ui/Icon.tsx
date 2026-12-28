@@ -2,8 +2,8 @@
  * Signs and icons. Signs are lucide outlines (see signs.ts), drawn as one thin line; an app's own
  * icon comes from the computer and is shown as it is.
  */
-import { Component, memo, type ReactNode, useEffect, useMemo } from 'react';
-import { Image, View } from 'react-native';
+import { Component, memo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
 
 import { connection } from '../net/connection';
 import { drawableIcon } from '../net/iconData';
@@ -12,6 +12,7 @@ import { useLive } from '../state/live';
 import { useStore } from '../state/store';
 import type { KeyIcon } from '../state/model';
 import { Glyph } from './glyph';
+import { Sometimes } from './moves';
 import { Plate } from './paper';
 import { resolveGlyph } from './resolveGlyph';
 import type { GlyphName } from './signs';
@@ -60,7 +61,13 @@ function useCanaryPermit(icon: object | null): { mayDraw: boolean; onDrawn: () =
   };
 }
 
-/** Draws the computer's icon; anything that isn't a well-formed PNG icon draws the placeholder. */
+/** How long a picture takes to come over its plate the first time. */
+const PICTURE_MS = 200;
+
+/**
+ * Draws the computer's icon; anything that isn't a well-formed PNG icon draws the placeholder. The plate stays
+ * until the picture is there and then goes, so nothing is ever empty in between.
+ */
 function ComputerIcon({ appId, size }: AppIconProps) {
   const icon = useLive((s) => s.icons[appId]);
   const online = useLive((s) => s.status === 'online');
@@ -71,17 +78,32 @@ function ComputerIcon({ appId, size }: AppIconProps) {
   }, [appId, icon, online]);
   const drawable = useMemo(() => drawableIcon(icon), [icon]);
   const { mayDraw, onDrawn } = useCanaryPermit(drawable ? (icon as object) : null);
+  // One that was drawn before in this launch is there at once.
+  const [known] = useState(() => !!icon && iconCanary.hasDrawn(icon));
+  const [seen, setSeen] = useState(known ? icon : null);
 
-  if (!drawable || !mayDraw) return <IconPlaceholder size={size} />;
+  if (icon === null) return <IconPlaceholder size={size} />;
+  const shows = drawable !== null && mayDraw;
   return (
-    <Image
-      source={{ uri: `data:image/png;base64,${drawable.base64}` }}
-      style={{ width: size, height: size }}
-      resizeMode="contain"
-      accessibilityIgnoresInvertColors
-      onLoad={onDrawn}
-      onError={onDrawn}
-    />
+    <View style={{ width: size, height: size }}>
+      <Sometimes on={!shows || seen !== icon} style={styles.abs}>
+        <IconPlaceholder size={size} />
+      </Sometimes>
+      {shows ? (
+        <Image
+          source={{ uri: `data:image/png;base64,${drawable.base64}` }}
+          style={[styles.abs, { width: size, height: size }]}
+          resizeMode="contain"
+          fadeDuration={known ? 0 : PICTURE_MS}
+          accessibilityIgnoresInvertColors
+          onLoad={() => {
+            onDrawn();
+            setSeen(icon);
+          }}
+          onError={onDrawn}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -127,3 +149,5 @@ export function KeyIconView({ icon, size, color }: { icon: KeyIcon; size: number
 export function appIconSize(size: number): number {
   return Math.round(size * 1.17);
 }
+
+const styles = StyleSheet.create({ abs: { position: 'absolute', left: 0, top: 0 } });

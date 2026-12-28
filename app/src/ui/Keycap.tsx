@@ -36,6 +36,7 @@ import { isArrow } from './direction';
 import { focusNeighbour, ON_WEB, webProps } from './keyboard';
 import { layoutKeyFace } from './keyLabel';
 import { bottomPad, keyMetrics, type KeyMetrics } from './keySize';
+import { Sometimes } from './moves';
 import { Dot, LINE, Outline, RADIUS } from './paper';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
@@ -394,36 +395,6 @@ function PassingLook({ look, onGone }: { look: Passing; onGone: (n: number) => v
   }, [opacity, wait, ms, n, onGone]);
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return <Animated.View pointerEvents="none" style={[styles.over, styles.plate, { backgroundColor: look.fill, borderColor: look.line }, style]} />;
-}
-
-/** Something on a key that comes and goes with a fade. While it is away nothing of it exists. */
-function Sometimes({ on, style, children }: { on: boolean; style: ViewStyle | ViewStyle[]; children: ReactNode }) {
-  const [there, setThere] = useState(on);
-  // What was there from the beginning doesn't fade in.
-  const [fromStart] = useState(on);
-  if (on && !there) setThere(true);
-  const gone = useCallback(() => setThere(false), []);
-  if (!there) return null;
-  return (
-    <Fading on={on} atOnce={fromStart} style={style} onGone={gone}>
-      {children}
-    </Fading>
-  );
-}
-
-function Fading({ on, atOnce, style, onGone, children }: { on: boolean; atOnce: boolean; style: ViewStyle | ViewStyle[]; onGone: () => void; children: ReactNode }) {
-  const opacity: SharedValue<number> = useSharedValue(atOnce ? 1 : 0);
-  useEffect(() => {
-    opacity.value = withTiming(on ? 1 : 0, on ? timings.fade : { duration: 260 }, (finished) => {
-      if (finished && !on) scheduleOnRN(onGone);
-    });
-  }, [on, opacity, onGone]);
-  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return (
-    <Animated.View pointerEvents="none" style={[style, fade]}>
-      {children}
-    </Animated.View>
-  );
 }
 
 /** Thickness of the line that walks around a running key, and the share of the way it covers. */

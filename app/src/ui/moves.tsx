@@ -1,7 +1,8 @@
 /** Two small movements for what appears on a page, and for rows that change their place in a list. */
-import { type ReactNode, type Ref, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { type HostInstance, View, type ViewProps } from 'react-native';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { type ReactNode, type Ref, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type HostInstance, View, type ViewProps, type ViewStyle } from 'react-native';
+import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { timings } from '../theme/motion';
 import { drawsSlowly } from './firstPage';
@@ -31,6 +32,42 @@ export function Appear({ rise, late, there, style, children, ref, ...rest }: Vie
   const coming = useAnimatedStyle(() => ({ opacity: come.value, transform: [{ translateY: (1 - come.value) * from }] }));
   return (
     <Animated.View {...rest} ref={ref} style={[style, coming]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Something small that comes and goes with a fade, like the light of a key. While it is away nothing of it exists. */
+export function Sometimes({ on, style, children }: { on: boolean; style: ViewStyle | ViewStyle[]; children: ReactNode }) {
+  const [there, setThere] = useState(on);
+  // What was there from the beginning doesn't fade in.
+  const [fromStart] = useState(on);
+  if (on && !there) setThere(true);
+  const gone = useCallback(() => setThere(false), []);
+  if (!there) return null;
+  return (
+    <Fading on={on} atOnce={fromStart} style={style} onGone={gone}>
+      {children}
+    </Fading>
+  );
+}
+
+function Fading({ on, atOnce, style, onGone, children }: { on: boolean; atOnce: boolean; style: ViewStyle | ViewStyle[]; onGone: () => void; children: ReactNode }) {
+  const opacity: SharedValue<number> = useSharedValue(atOnce ? 1 : 0);
+  // What was there from the beginning has nowhere to go before it leaves.
+  const rests = useRef(atOnce && on);
+  useEffect(() => {
+    if (rests.current) {
+      rests.current = false;
+      return;
+    }
+    opacity.value = withTiming(on ? 1 : 0, on ? timings.fade : { duration: 260 }, (finished) => {
+      if (finished && !on) scheduleOnRN(onGone);
+    });
+  }, [on, opacity, onGone]);
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View pointerEvents="none" style={[style, fade]}>
       {children}
     </Animated.View>
   );
