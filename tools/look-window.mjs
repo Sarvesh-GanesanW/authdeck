@@ -23,6 +23,15 @@ export function windowParts(h) {
     if (!e || e === document.body) return false;
     return /INPUT|TEXTAREA/.test(e.tagName) || (parseFloat(getComputedStyle(e).outlineWidth) >= 2 && getComputedStyle(e).outlineStyle !== 'none');
   });
+  /** Where the writing goes in a sheet that has only just come: its field asks for the keyboard a picture or two later. */
+  const startsAt = async (t, field) => {
+    let at = await focused(t);
+    for (let turn = 0; turn < 20 && at !== field; turn++) {
+      await t.page.waitForTimeout(25);
+      at = await focused(t);
+    }
+    t.expect(at === field, `the passcode sheet starts at "${at}"`);
+  };
   const type = async (t, key, times = 1) => {
     for (let i = 0; i < times; i++) await t.page.keyboard.press(key);
     await t.page.waitForTimeout(40);
@@ -275,7 +284,7 @@ export function windowParts(h) {
       // A first passcode: too short, not the same twice, then right.
       await t.press('Set');
       await t.reads('Set a deck passcode');
-      t.expect((await focused(t)) === 'New passcode', `the passcode sheet starts at "${await focused(t)}"`);
+      await startsAt(t, 'New passcode');
       await t.look('Setting a passcode');
       await t.write('New passcode', 'short');
       await t.write('Type it again', 'short');
@@ -364,11 +373,13 @@ export function windowParts(h) {
         for (const listener of window.lookDeck.relocked) listener();
       });
       await t.reads('Vault locked');
+      // The message about the account goes up under the row of the window when its time is over.
+      await t.gone('Added GitHub');
       await t.look('Vault, locked by itself', { cut: [/…$/, /@/] });
       await t.page.waitForFunction(() => window.lookDeck.enabled && !window.lookDeck.unlocked, null, { timeout: PATIENCE });
       await t.press('Unlock');
       await t.reads('Enter the deck passcode');
-      t.expect((await focused(t)) === 'Passcode', `the passcode sheet starts at "${await focused(t)}"`);
+      await startsAt(t, 'Passcode');
       await t.look('Enter the passcode');
       await t.write('Passcode', 'not this one');
       await type(t, 'Enter');
