@@ -46,6 +46,17 @@ export function slotOrigin(g: Geo, slot: number): { x: number; y: number } {
   return { x: g.offX + col * (g.cellW + g.gap), y: g.offY + row * (g.cellH + g.gap) };
 }
 
+/** The slot a finger at (x, y) is on; -1 beside and between them. */
+export function slotUnder(g: Geo, x: number, y: number): number {
+  'worklet';
+  const [dx, dy] = [x - g.offX, y - g.offY];
+  const [col, row] = [Math.floor(dx / (g.cellW + g.gap)), Math.floor(dy / (g.cellH + g.gap))];
+  if (col < 0 || row < 0 || col >= g.cols || row >= g.rows) return -1;
+  if (dx - col * (g.cellW + g.gap) >= g.cellW || dy - row * (g.cellH + g.gap) >= g.cellH) return -1;
+  const slot = row * g.cols + col;
+  return slot < g.count ? slot : -1;
+}
+
 /** Slot under a key whose top-left corner is at (x, y). */
 export function slotAt(g: Geo, x: number, y: number): number {
   'worklet';

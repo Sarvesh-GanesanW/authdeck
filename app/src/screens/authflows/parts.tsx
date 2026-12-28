@@ -1,6 +1,6 @@
 /** Pieces the authenticator flows share: check-code digits, notices, phrase words and fields. */
 import * as ScreenCapture from 'expo-screen-capture';
-import { Children, type ReactNode, type Ref, useContext, useEffect, useId, useState } from 'react';
+import { Children, type ReactNode, type Ref, useEffect, useId, useState } from 'react';
 import { Platform, TextInput, type TextInputInstance, type TextInputProps, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
@@ -8,7 +8,7 @@ import { FieldFace, GhostButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
 import { SecureSheet } from '../../ui/SecureSheet';
-import { InModalWindowContext, Sheet } from '../../ui/Sheet';
+import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
@@ -44,19 +44,12 @@ export function plainError(error: unknown, fallback: string): string {
  * Blocks screenshots and screen recording while mounted (iOS and Android; browsers can't). Each
  * mount uses its own key so two blocked screens don't release each other.
  *
- * On Android the block covers the app's window only, not a Modal's: a screen with a secret must
- * be drawn in a SecureSheet (FlowSheet with `secure`), which blocks capture itself. This hook
- * stays for screens drawn in the app window; in a development build it warns if it is used inside
- * a Modal, where it would claim a protection it doesn't give.
+ * On Android the block covers the app's window only, not one of React Native's Modals; the app has
+ * none on a phone (ui/layers.tsx). A sheet with a secret is a SecureSheet (FlowSheet with `secure`),
+ * which blocks capture before it shows anything. This hook is for pages.
  */
 export function useBlockScreenCapture(active = true): void {
   const key = `authdeck-secret-${useId()}`;
-  const inModal = useContext(InModalWindowContext);
-  useEffect(() => {
-    if (__DEV__ && active && inModal) {
-      console.warn('useBlockScreenCapture inside a Modal does not block capture of that Modal on Android: use SecureSheet.');
-    }
-  }, [active, inModal]);
   useEffect(() => {
     if (!active || Platform.OS === 'web') return;
     ScreenCapture.preventScreenCaptureAsync(key).catch((e: unknown) => {

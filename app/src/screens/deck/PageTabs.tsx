@@ -2,20 +2,21 @@
  * Pages as a segmented control: a plate with a line, and a tinted plate in it that follows the pager
  * continuously, so it slides while the user swipes between pages.
  */
-import { useEffect, useRef, useState } from 'react';
-import { type LayoutChangeEvent, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
-import Animated, { type SharedValue, interpolate, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
 import { sounds } from '../../lib/sounds';
+import { useLive } from '../../state/live';
 import type { Page } from '../../state/model';
-import { LONG_PRESS_MS } from '../../theme/motion';
 import type { Point } from '../../ui/ContextMenu';
 import { Glyph } from '../../ui/Icon';
 import { focusNeighbour, webProps } from '../../ui/keyboard';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
-import { Plate } from '../../ui/paper';
+import { LINE, Plate, RADIUS } from '../../ui/paper';
+import { Touch } from '../../ui/touch';
 import { headerMetrics } from './HeaderButton';
 import { leftEdges, roomAfter, rowStart } from './pageRow';
 
@@ -42,8 +43,6 @@ interface Props {
   stretch: boolean;
   /** Take the row's free width with the bar, keeping the segments at their own widths (phones on their side). */
   grow?: boolean;
-  /** App currently in front on the computer. */
-  frontAppId: string | null;
   /**
    * Reports the bar's width and the least it needs: the current page's segment in full and a
    * glimpse of the next. The header gives the bar more room (the computer's name goes) when it
@@ -52,7 +51,7 @@ interface Props {
   onRoom?: (width: number, need: number) => void;
 }
 
-export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editing, compact, stretch, grow, frontAppId, onRoom }: Props) {
+export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editing, compact, stretch, grow, onRoom }: Props) {
   const cw = useColorway();
   const m = headerMetrics(compact);
   const layouts = useSharedValue<{ x: number[]; w: number[] }>({ x: [], w: [] });
@@ -125,8 +124,8 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index]);
 
-  const measure = (i: number) => (e: LayoutChangeEvent) => {
-    ws.current[i] = e.nativeEvent.layout.width;
+  const measure = (i: number, width: number) => {
+    ws.current[i] = width;
     const w = ws.current.slice(0, n);
     for (let k = 0; k < n; k++) if (w[k] === undefined) return;
     layouts.value = { x: leftEdges(w, 0), w };
@@ -135,15 +134,33 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
     report();
   };
 
-  const indicator = useAnimatedStyle(() => {
-    const { x, w } = layouts.value;
-    const count = x.length;
-    if (count === 0) return { opacity: 0, width: 0 };
-    const p = Math.max(0, Math.min(count - 1, pos.value));
-    if (count === 1) return { opacity: 1, width: w[0]!, transform: [{ translateX: x[0]! }] };
-    const idx = x.map((_, i) => i);
-    return { opacity: 1, width: interpolate(p, idx, w), transform: [{ translateX: interpolate(p, idx, x) }] };
-  });
+  // One set of handlers for all segments that stays the same, so a page switch draws only the two it is about.
+  const now = {
+    measure,
+    press: (i: number) => {
+      if (i === index) {
+        if (editing) onOptions(i);
+        return;
+      }
+      haptics.tick();
+      sounds.tick();
+      onSelect(i);
+    },
+    hold: (i: number) => {
+      if (i !== index) onSelect(i);
+      onOptions(i);
+    },
+    menu: (i: number, at: Point) => {
+      if (i !== index) onSelect(i);
+      onMenu(i, at);
+    },
+  };
+  const latest = useRef(now);
+  latest.current = now;
+  const onSegmentLayout = useCallback((i: number, width: number) => latest.current.measure(i, width), []);
+  const onSegmentPress = useCallback((i: number) => latest.current.press(i), []);
+  const onSegmentHold = useCallback((i: number) => latest.current.hold(i), []);
+  const onSegmentMenu = useCallback((i: number, at: Point) => latest.current.menu(i, at), []);
 
   const row = (
     <View
@@ -154,37 +171,21 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
       }}
       style={{ flexDirection: 'row', alignItems: 'center', flexGrow: stretch ? 1 : 0 }}
     >
-      <Animated.View pointerEvents="none" style={[styles.indicator, { height: m.control }, indicator]}>
-        <Plate fill={cw.tint} line={cw.lineStrong} />
-      </Animated.View>
+      <TabPlate pos={pos} layouts={layouts} height={m.control} />
       {pages.map((page, i) => (
         <Segment
           key={page.id}
+          i={i}
           page={page}
           height={m.control}
           stretch={stretch}
           compact={compact}
           selected={i === index}
-          showChevron={editing && i === index}
-          linkLit={!!page.focusApp && page.focusApp.appId === frontAppId}
-          onLayout={measure(i)}
-          onPress={() => {
-            if (i === index) {
-              if (editing) onOptions(i);
-              return;
-            }
-            haptics.tick();
-            sounds.tick();
-            onSelect(i);
-          }}
-          onLongPress={() => {
-            if (i !== index) onSelect(i);
-            onOptions(i);
-          }}
-          onMenu={(at) => {
-            if (i !== index) onSelect(i);
-            onMenu(i, at);
-          }}
+          editing={editing}
+          onLayout={onSegmentLayout}
+          onPress={onSegmentPress}
+          onLongPress={onSegmentHold}
+          onMenu={onSegmentMenu}
         />
       ))}
     </View>
@@ -226,52 +227,90 @@ export function PageTabs({ pages, index, pos, onSelect, onOptions, onMenu, editi
   );
 }
 
-function Segment({
+/** Width of the plate's ends, which hold its corners, and of its middle before that is stretched. */
+const END = 6;
+const MIDDLE = 100;
+
+/**
+ * The plate behind the current page. It is made of three parts, two ends that move and a middle that
+ * moves and stretches between them: a plate that changed its width would lay out the row anew with
+ * every frame of a swipe.
+ */
+function TabPlate({ pos, layouts, height }: { pos: SharedValue<number>; layouts: SharedValue<{ x: number[]; w: number[] }>; height: number }) {
+  const cw = useColorway();
+  // Between two pages it stands between their segments, as wide as its share of both.
+  const at = useDerivedValue(() => {
+    const { x, w } = layouts.value;
+    const last = x.length - 1;
+    if (last < 0) return null;
+    const p = Math.max(0, Math.min(last, pos.value));
+    const i = Math.min(Math.floor(p), Math.max(0, last - 1));
+    const next = Math.min(last, i + 1);
+    const share = p - i;
+    return { x: x[i]! + (x[next]! - x[i]!) * share, w: w[i]! + (w[next]! - w[i]!) * share };
+  });
+  const left = useAnimatedStyle(() => ({ opacity: at.value ? 1 : 0, transform: [{ translateX: at.value?.x ?? 0 }] }));
+  const middle = useAnimatedStyle(() => {
+    if (!at.value) return { opacity: 0, transform: [{ translateX: 0 }, { scaleX: 1 }] };
+    // It reaches a little under both ends, so no seam shows between them. It stretches about its own middle.
+    const width = Math.max(1, at.value.w - 2 * END + 2);
+    return { opacity: 1, transform: [{ translateX: at.value.x + END - 1 + (width - MIDDLE) / 2 }, { scaleX: width / MIDDLE }] };
+  });
+  const right = useAnimatedStyle(() => ({ opacity: at.value ? 1 : 0, transform: [{ translateX: at.value ? at.value.x + at.value.w - END : 0 }] }));
+  const paper = { height, backgroundColor: cw.tint, borderColor: cw.lineStrong };
+  return (
+    <>
+      <Animated.View pointerEvents="none" style={[styles.part, styles.middle, paper, middle]} />
+      <Animated.View pointerEvents="none" style={[styles.part, styles.left, paper, left]} />
+      <Animated.View pointerEvents="none" style={[styles.part, styles.right, paper, right]} />
+    </>
+  );
+}
+
+const Segment = memo(function Segment({
+  i,
   page,
   height,
   stretch,
   compact,
   selected,
-  showChevron,
-  linkLit,
+  editing,
   onLayout,
   onPress,
   onLongPress,
   onMenu,
 }: {
+  i: number;
   page: Page;
   height: number;
   stretch: boolean;
   compact: boolean;
   selected: boolean;
-  showChevron: boolean;
-  linkLit: boolean;
-  onLayout: (e: LayoutChangeEvent) => void;
-  onPress: () => void;
-  onLongPress: () => void;
-  onMenu: (at: Point) => void;
+  editing: boolean;
+  onLayout: (i: number, width: number) => void;
+  onPress: (i: number) => void;
+  onLongPress: (i: number) => void;
+  onMenu: (i: number, at: Point) => void;
 }) {
   const cw = useColorway();
+  /** The page's own app is the one in front on the computer. */
+  const linkLit = useLive((s) => !!page.focusApp && s.focus?.appId === page.focusApp.appId);
   const color = selected ? cw.text : cw.textDim;
   const followed = (page.otp ? ', 2FA page' : '') + (page.focusApp ? `, follows ${page.focusApp.appName}` : '');
   return (
-    <Pressable
-      onLayout={onLayout}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      delayLongPress={LONG_PRESS_MS}
+    <Touch
+      onLayout={(e) => onLayout(i, e.nativeEvent.layout.width)}
+      onPress={() => onPress(i)}
+      onLongPress={() => onLongPress(i)}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
-      // The browser reads only this name of it.
-      aria-selected={selected}
       accessibilityLabel={`${page.name || 'Untitled'}${followed}`}
-      accessibilityHint={showChevron ? 'Opens page settings' : undefined}
+      accessibilityHint={editing && selected ? 'Opens page settings' : undefined}
       {...webProps({
-        'aria-selected': selected,
         onContextMenu: (e: MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
-          onMenu({ x: e.clientX, y: e.clientY });
+          onMenu(i, { x: e.clientX, y: e.clientY });
         },
         onKeyDown: (e: KeyboardEvent) => {
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -298,11 +337,20 @@ function Segment({
         {page.name || 'Untitled'}
       </Text>
       {page.focusApp ? <Glyph name="link" size={14} color={linkLit ? cw.link : cw.textFaint} /> : null}
-      {showChevron ? <Glyph name="chevron-down" size={14} color={color} /> : null}
-    </Pressable>
+      {/* Every page keeps the room for it while the deck is changed, so no name moves when another page comes. */}
+      {editing ? (
+        <View style={selected ? null : styles.unseen}>
+          <Glyph name="chevron-down" size={14} color={color} />
+        </View>
+      ) : null}
+    </Touch>
   );
-}
+});
 
 const styles = StyleSheet.create({
-  indicator: { position: 'absolute', left: 0, top: 0 },
+  part: { position: 'absolute', left: 0, top: 0, borderTopWidth: LINE, borderBottomWidth: LINE },
+  middle: { width: MIDDLE },
+  left: { width: END, borderLeftWidth: LINE, borderTopLeftRadius: RADIUS, borderBottomLeftRadius: RADIUS },
+  right: { width: END, borderRightWidth: LINE, borderTopRightRadius: RADIUS, borderBottomRightRadius: RADIUS },
+  unseen: { opacity: 0 },
 });

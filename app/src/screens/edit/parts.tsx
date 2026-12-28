@@ -8,6 +8,7 @@ import { arriving } from '../../theme/motion';
 import { useLive } from '../../state/live';
 import { useStore } from '../../state/store';
 import { Glyph, type GlyphName } from '../../ui/Icon';
+import { carry } from '../../ui/layers';
 import { FieldFace } from '../../ui/controls';
 import { Plate, Rule } from '../../ui/paper';
 import { Text } from '../../ui/Text';
@@ -25,7 +26,7 @@ export interface EditorEnv {
   pageCwd?: string;
 }
 
-const EnvContext = createContext<EditorEnv | null>(null);
+const EnvContext = carry(createContext<EditorEnv | null>(null));
 export const EnvProvider = EnvContext.Provider;
 
 export function useEnv(): EditorEnv {

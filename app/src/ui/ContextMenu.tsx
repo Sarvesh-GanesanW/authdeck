@@ -5,17 +5,18 @@
  */
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type HostInstance, Modal, StyleSheet, View } from 'react-native';
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { haptics } from '../lib/haptics';
 import { IN_DECK } from '../platform/deviceNoun';
-import { springs, timings } from '../theme/motion';
+import { timings, whenDrawn } from '../theme/motion';
 import { Backdrop } from './Backdrop';
 import { Press } from './controls';
 import { Glyph, type GlyphName } from './Icon';
-import { webProps } from './keyboard';
+import { ON_WEB, webProps } from './keyboard';
+import { InLayer } from './layers';
 import { Frame, LINE, MENU_FRAME, Plate, Rule } from './paper';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
@@ -75,8 +76,6 @@ export function ContextMenu({
     if (anchor) {
       setShown({ rect: anchor, at: at ?? null });
       haptics.lift();
-      p.value = 0;
-      p.value = withSpring(1, springs.arrive);
     } else if (shown) {
       p.value = withTiming(0, timings.leave, (done) => {
         if (done) scheduleOnRN(setShown, null);
@@ -84,6 +83,17 @@ export function ContextMenu({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor]);
+  // It comes once it is drawn, so nothing of the way is lost while it is being made.
+  useEffect(() => {
+    if (!shown) return;
+    scheduleOnUI(() => {
+      'worklet';
+      p.value = 0;
+      whenDrawn(() => {
+        p.value = withTiming(1, timings.come);
+      });
+    });
+  }, [shown, p]);
 
   const backdrop = useAnimatedStyle(() => ({ opacity: p.value }));
 
@@ -121,8 +131,8 @@ export function ContextMenu({
     rows[(to + rows.length) % rows.length]?.focus();
   };
 
-  return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+  const layer = (
+    <View style={styles.layer}>
       <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
         <Backdrop color={mouse ? 'transparent' : cw.veil} label="Close menu" onClose={onClose} />
       </Animated.View>
@@ -157,6 +167,16 @@ export function ContextMenu({
           </View>
         ))}
       </Animated.View>
+      {/* On its way out it takes no more orders, and the second tap of a double one doesn't fall through. */}
+      {anchor ? null : <View style={StyleSheet.absoluteFill} />}
+    </View>
+  );
+  if (!ON_WEB) return <InLayer onBack={anchor ? onClose : null}>{layer}</InLayer>;
+  return (
+    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+      {layer}
     </Modal>
   );
 }
+
+const styles = StyleSheet.create({ layer: { flex: 1 } });

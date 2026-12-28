@@ -2,22 +2,15 @@
  * Result banner: a slip in the page's opposite colours that comes in from the top.
  * Close it with its × button, or swipe it up or sideways; tap "Show output" for command results.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { type Toast, useLive } from '../state/live';
-import { rubberBand, springs, timings } from '../theme/motion';
+import { loose, rubberBand, timings } from '../theme/motion';
 import { Press, TOUCH } from './controls';
 import { useInWindowSheets } from './Sheet';
 import { Glyph, type GlyphName } from './Icon';
@@ -33,9 +26,6 @@ const SIGNS_BY_TONE: Record<Toast['tone'], GlyphName> = { ok: 'check', fail: 'tr
 const SWIPE_UP_DISTANCE = 30;
 const SWIPE_SIDE_DISTANCE = 80;
 const SWIPE_VELOCITY = 500;
-/** Reduced motion: the banner fades instead of sliding. */
-const FADE = timings.fade;
-const FLING = { duration: 200 };
 
 /**
  * Toast text often comes from the computer. Results are checked on arrival (net/messages.ts); this
@@ -64,51 +54,71 @@ export function ToastHost() {
   const [shown, setShown] = useState<Toast | null>(toast);
   /** 0 = hidden above the screen, 1 = in place. */
   const presence = useSharedValue(0);
+  /** The words of a message that takes the place of another: 0 when they change, then 1. */
+  const words = useSharedValue(1);
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
+  const inPlace = useRef(false);
 
   useEffect(() => {
     if (!toast) {
+      inPlace.current = false;
       // Reassigning presence (a new toast) cancels this, so `finished` is false and the new one stays.
-      const done = (finished?: boolean) => {
-        'worklet';
+      presence.value = withTiming(0, timings.leave, (finished) => {
         if (finished) scheduleOnRN(setShown, null);
-      };
-      presence.value = reduce ? withTiming(0, FADE, done) : withTiming(0, timings.leave, done);
+      });
       return;
     }
     setShown(toast);
-    dragX.value = 0;
-    dragY.value = 0;
-    presence.value = 0;
-    presence.value = reduce ? withTiming(1, FADE) : withSpring(1, springs.arrive);
+    if (inPlace.current) {
+      // One after the other: the slip stays where it is and only its words change.
+      words.value = 0;
+      words.value = withTiming(1, timings.come);
+    } else {
+      dragX.value = 0;
+      dragY.value = 0;
+    }
+    inPlace.current = true;
+    presence.value = withTiming(1, timings.open);
     const t = setTimeout(() => dismiss(toast.id), autoDismissMs(toast));
     return () => clearTimeout(t);
-  }, [toast, dismiss, reduce, presence, dragX, dragY]);
+  }, [toast, dismiss, presence, words, dragX, dragY]);
 
   const id = shown?.id ?? 0;
+  const fromX = useSharedValue(0);
+  const fromY = useSharedValue(0);
   const pan = usePanGesture({
     activeOffsetX: [-10, 10],
     activeOffsetY: [-6, 6],
+    onActivate: (e) => {
+      'worklet';
+      // Also on its way back from a pull before: the finger has it where it is.
+      cancelAnimation(dragX);
+      cancelAnimation(dragY);
+      fromX.value = dragX.value - e.translationX;
+      fromY.value = dragY.value - e.translationY;
+    },
     onUpdate: (e) => {
       'worklet';
-      dragX.value = e.translationX;
-      dragY.value = e.translationY < 0 ? e.translationY : rubberBand(e.translationY, 120, 0.5);
+      const y = fromY.value + e.translationY;
+      dragX.value = fromX.value + e.translationX;
+      dragY.value = y < 0 ? y : rubberBand(y, 120, 0.5);
     },
     onDeactivate: (e) => {
       'worklet';
       const sideways = Math.abs(e.translationX) > Math.abs(e.translationY);
       if (sideways && (Math.abs(e.translationX) > SWIPE_SIDE_DISTANCE || Math.abs(e.velocityX) > SWIPE_VELOCITY)) {
-        if (!reduce) dragX.value = withTiming(Math.sign(e.translationX || e.velocityX) * width, FLING);
+        dragX.value = loose(Math.sign(e.translationX || e.velocityX) * width, e.velocityX);
         scheduleOnRN(dismiss, id);
         return;
       }
       if (!sideways && (e.translationY < -SWIPE_UP_DISTANCE || e.velocityY < -SWIPE_VELOCITY)) {
+        dragY.value = loose(HIDDEN_Y, Math.min(0, e.velocityY));
         scheduleOnRN(dismiss, id);
         return;
       }
-      dragX.value = withSpring(0, springs.arrive);
-      dragY.value = withSpring(0, springs.arrive);
+      dragX.value = loose(0, e.velocityX);
+      dragY.value = loose(0, e.velocityY);
     },
   });
 
@@ -118,13 +128,11 @@ export function ToastHost() {
       return { opacity: presence.value * sideFade, transform: [{ translateX: dragX.value }, { translateY: dragY.value }] };
     }
     return {
-      opacity: interpolate(presence.value, [0, 0.6, 1], [0, 1, 1]) * sideFade,
-      transform: [
-        { translateX: dragX.value },
-        { translateY: interpolate(presence.value, [0, 1], [HIDDEN_Y, 0]) + dragY.value },
-      ],
+      opacity: Math.min(1, presence.value * 1.6) * sideFade,
+      transform: [{ translateX: dragX.value }, { translateY: (1 - presence.value) * HIDDEN_Y + dragY.value }],
     };
   });
+  const said = useAnimatedStyle(() => ({ opacity: words.value }));
 
   if (!shown) return null;
   const { output } = shown;
@@ -173,7 +181,7 @@ export function ToastHost() {
         >
           <Plate fill={paper.fill} />
           <Glyph name={sign} size={18} color={shown.tone === 'ok' ? paper.ok : shown.tone === 'fail' ? paper.danger : paper.dim} />
-          <View style={{ flex: 1, gap: 1, paddingVertical: 6 }}>
+          <Animated.View style={[{ flex: 1, gap: 1, paddingVertical: 6 }, said]}>
             <Text variant="subhead" color={paper.ink} numberOfLines={2}>
               {textOf(shown.title)}
             </Text>
@@ -183,7 +191,7 @@ export function ToastHost() {
               </Text>
             ) : null}
             {compact ? action : null}
-          </View>
+          </Animated.View>
           {compact ? null : action}
           <Press
             onPress={() => dismiss(shown.id)}

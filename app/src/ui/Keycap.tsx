@@ -2,35 +2,33 @@
  * A key: a flat plate with a thin line around it. Icon and label lie on the plate, and big keys have
  * a line of small text along the bottom.
  *
- * Motion: a press shades the plate and moves it one point down; a running command walks a thin line
- * around the key; a finished one leaves a small dot, green or red, and a failed one shakes once.
- * Offline the plates go pale, and `wave` staggers them coming back. A key being dragged lifts inside
- * the double frame of a printed map. In a window a key has the keyboard as well (Enter, Space, the arrows,
- * the menu key) and its menu opens with the right mouse button.
+ * Motion: a press shades the plate; a running command walks a thin line around the key; a finished one
+ * leaves a small dot, green or red, and one that failed turns red for a moment. Offline the plates go
+ * pale, and `wave` staggers them coming back. A deck has a hundred keys, so what shows only now and then
+ * exists only then: a key at rest is a plate, a sign and a word. On Android its plate is the button of the
+ * system (ui/touch.tsx). In a window a key has the keyboard as well (Enter, Space, the arrows, the menu key)
+ * and its menu opens with the right mouse button.
  */
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { GestureDetector, useExclusiveGestures, useLongPressGesture, useTapGesture } from 'react-native-gesture-handler';
+import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { GestureDetector, Touchable, useExclusiveGestures, useLongPressGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, {
   type SharedValue,
   Easing,
-  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { sounds } from '../lib/sounds';
 import type { KeyRunState } from '../state/live';
 import type { KeyIcon } from '../state/model';
-import type { CapTone } from '../theme/colorways';
+import { type CapTone, paleTone } from '../theme/colorways';
 import { LONG_PRESS_MS, springs, timings } from '../theme/motion';
 import { fonts } from '../theme/type';
 import { appIconSize, KeyIconView } from './Icon';
@@ -38,11 +36,11 @@ import { isArrow } from './direction';
 import { focusNeighbour, ON_WEB, webProps } from './keyboard';
 import { layoutKeyFace } from './keyLabel';
 import { bottomPad, keyMetrics, type KeyMetrics } from './keySize';
-import { Dot, Frame, MENU_FRAME, Outline, Plate, RADIUS } from './paper';
+import { Dot, LINE, Outline, RADIUS } from './paper';
 import { Text } from './Text';
-import { useColorway } from './theme';
+import { useColorway, useScreen } from './theme';
+import { buttonProps, NATIVE_TOUCH, PRESS_SHADE } from './touch';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
 // Plain functions rather than the sounds object, so the gesture worklets capture only these.
 const playKeyDown = sounds.keyDown;
 const playKeyUp = sounds.keyUp;
@@ -66,15 +64,15 @@ export interface KeycapProps {
   /** Custom content in place of the sublegend, on keys big enough for one (see keyMetrics). */
   foot?: ReactNode;
   state?: KeyRunState | null;
-  /** Increment to shake the key once. */
+  /** Increment to have the key turn red for a moment. */
   failTick?: number;
   /** The computer is offline: the plate's colours step back. */
   dimmed?: boolean;
   /** Delay before the colours return when the computer does, for a wave across the deck. */
   wave?: number;
+  /** False for a key on a page nobody sees: its colours change at once. */
+  onScreen?: { readonly current: boolean };
   selected?: boolean;
-  /** Picked up while being dragged. */
-  lifted?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
   /** The menu of the key, asked for with the right mouse button (`at` the pointer) or the menu key. */
@@ -96,34 +94,22 @@ function faceRoom(m: KeyMetrics, icon: KeyIcon, fontScale: number) {
   return { width: m.w - 2 * m.pad, height, iconHeight, gap: LABEL_GAP, fontSize: m.label, fontScale };
 }
 
+/** A look the key had or has for a moment: over the plate, and going. */
+interface Passing {
+  n: number;
+  fill: string;
+  line: string;
+  wait: number;
+  ms: number;
+}
+
 export const Keycap = memo(function Keycap(props: KeycapProps) {
-  const {
-    width,
-    height,
-    tone,
-    label,
-    sublegend,
-    sublegendCode,
-    icon,
-    centerLegend,
-    face,
-    foot,
-    state,
-    failTick = 0,
-    dimmed,
-    wave = 0,
-    selected,
-    lifted,
-    onPress,
-    onLongPress,
-    onMenu,
-    silent,
-  } = props;
+  const { width, height, tone, label, sublegend, sublegendCode, icon, centerLegend, face, foot, state, failTick = 0, dimmed = false, wave = 0, onScreen, selected = false } = props;
   const cw = useColorway();
   const reduce = useReducedMotion();
   const m = keyMetrics(width, height, !!sublegend || !!foot);
   // Text grows with the system font size; the label is fitted in unscaled units, so its room shrinks to match.
-  const { fontScale } = useWindowDimensions();
+  const { fontScale } = useScreen();
   const faceLayout = useMemo(
     () => layoutKeyFace(label, faceRoom(m, icon, fontScale)),
     // The metrics follow from the key's box.
@@ -131,100 +117,153 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
     [label, m.w, m.capH, icon.kind, fontScale],
   );
   const fitted = faceLayout.label;
+  const plate = dimmed ? paleTone(tone, cw) : tone;
 
-  const press = useSharedValue(0);
-  const hover = useSharedValue(0);
-  const flat = useSharedValue(dimmed ? 1 : 0);
-  const shake = useSharedValue(0);
-  const nudge = useSharedValue(0);
-  const light = useSharedValue(0);
-  const flash = useSharedValue(0);
-  const ring = useSharedValue(selected ? 1 : 0);
-  const drag = useSharedValue(lifted ? 1 : 0);
+  // The colours change at once, and the ones from before lie over them and go: nothing is left on the key then.
+  const [passing, setPassing] = useState<Passing | null>(null);
+  const [wasDimmed, setWasDimmed] = useState(dimmed);
+  if (wasDimmed !== dimmed) {
+    setWasDimmed(dimmed);
+    if (onScreen?.current !== false) {
+      const { fill, line } = dimmed ? tone : paleTone(tone, cw);
+      setPassing((p) => ({ n: (p?.n ?? 0) + 1, fill, line, wait: dimmed || reduce ? 0 : wave, ms: 200 }));
+    }
+  }
+  const seenFail = useRef(failTick);
+  useEffect(() => {
+    if (seenFail.current === failTick) return;
+    seenFail.current = failTick;
+    setPassing((p) => ({ n: (p?.n ?? 0) + 1, fill: cw.dangerTint, line: cw.danger, wait: 60, ms: 480 }));
+  }, [failTick, cw]);
+  const passed = useCallback((n: number) => setPassing((p) => (p?.n === n ? null : p)), []);
 
-  const prevState = useRef(state);
-  // Layers that are invisible at rest exist only while they show, which keeps a deck light.
-  const offLayer = useTransientLayer(!!dimmed);
-  const lightLayer = useTransientLayer(state === 'ok' || state === 'fail');
-  const ringLayer = useTransientLayer(!!selected);
-  const [flashing, setFlashing] = useState(false);
-  const hideFlash = useCallback(() => setFlashing(false), []);
   // How the last run went, kept while its dot fades.
   const lastResult = useRef<'ok' | 'fail'>('ok');
   if (state === 'ok' || state === 'fail') lastResult.current = state;
 
-  // Shared values start at their props' values, so a first run with nothing to animate is skipped:
-  // a page mounting dozens of keys shouldn't start animations that go nowhere.
-  const firstRun = useRef(true);
+  const ink = dimmed ? cw.textFaint : tone.ink;
+  const sub = dimmed ? cw.textFaint : tone.sub;
+  // Counted from inside the plate's line.
+  const inner = { left: m.pad - LINE, right: m.pad - LINE, top: m.pad - LINE, bottom: m.footH + bottomPad(m) - LINE };
 
-  useEffect(() => {
-    if (failTick <= 0) return;
-    setFlashing(true);
-    flash.value = withSequence(
-      withTiming(1, { duration: 60 }),
-      withTiming(0, { duration: 520 }, (finished) => {
-        if (finished) scheduleOnRN(hideFlash);
-      }),
+  const inside = (
+    <>
+      {passing ? <PassingLook key={passing.n} look={passing} onGone={passed} /> : null}
+
+      {centerLegend ? (
+        <View style={[StyleSheet.absoluteFill, styles.center]}>{centerLegend}</View>
+      ) : face ? (
+        <View style={[styles.abs, inner]}>{face}</View>
+      ) : (
+        // Too small for the icon and two lines: the label alone, in the middle of the plate.
+        <View style={[styles.abs, inner, faceLayout.showIcon ? styles.apart : styles.center]}>
+          {faceLayout.showIcon ? (
+            <View style={dimmed && icon.kind === 'app' ? styles.faded : null}>
+              <KeyIconView icon={icon} size={m.icon} color={ink} />
+            </View>
+          ) : null}
+          {fitted ? (
+            // One Text per line, laid out by fitLabel: lines break only at spaces, never inside a word.
+            <View style={faceLayout.showIcon ? null : { alignItems: 'center' }}>
+              {fitted.lines.map((line, i) => (
+                <Text
+                  key={i}
+                  numberOfLines={1}
+                  ellipsizeMode="clip"
+                  style={{
+                    fontFamily: fonts.sans.medium,
+                    fontSize: fitted.fontSize,
+                    lineHeight: fitted.lineHeight,
+                    letterSpacing: fitted.fontSize * LABEL_TRACKING,
+                    color: ink,
+                    textAlign: faceLayout.showIcon ? 'left' : 'center',
+                  }}
+                >
+                  {line}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      )}
+
+      {m.foot ? (
+        <View style={[styles.abs, styles.foot, { left: m.pad - LINE, right: m.pad - LINE, height: m.footH, bottom: Math.round(m.pad * 0.35) - LINE }]}>
+          {foot ?? (
+            <Text
+              variant="caption"
+              family={sublegendCode ? 'mono' : 'sans'}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{ fontSize: 12, lineHeight: 16 }}
+              color={sub}
+            >
+              {sublegend}
+            </Text>
+          )}
+        </View>
+      ) : null}
+
+      <Sometimes on={state === 'ok' || state === 'fail'} style={[styles.abs, { top: m.pad - LINE, right: m.pad - LINE }]}>
+        <Dot size={m.dot} color={lastResult.current === 'fail' ? cw.danger : cw.ok} />
+      </Sometimes>
+      {state === 'run' ? <RunLine w={m.w} h={m.faceH} color={cw.link} still={reduce} /> : null}
+      <Sometimes on={selected} style={styles.over}>
+        <Outline color={cw.pen} gap={3} width={1.5} />
+      </Sometimes>
+    </>
+  );
+
+  const box: ViewStyle = { width: m.boxW, height: m.boxH, backgroundColor: plate.fill, borderColor: plate.line };
+  const name = props.accessibilityLabel ?? [label, sublegend].filter(Boolean).join(', ');
+  if (!props.onPress && !props.onLongPress) {
+    return (
+      <View style={[styles.plate, box]} accessibilityLabel={name}>
+        {inside}
+      </View>
     );
-    if (!reduce) {
-      shake.value = withSequence(
-        withTiming(-5, { duration: 40 }),
-        withRepeat(withTiming(4, { duration: 60 }), 3, true),
-        withSpring(0, springs.snappy),
-      );
-    }
-  }, [failTick, reduce, shake, flash, hideFlash]);
+  }
+  const Button = NATIVE_TOUCH ? SystemKey : DrawnKey;
+  return (
+    <Button box={box} name={name} busy={state === 'run'} {...props}>
+      {inside}
+    </Button>
+  );
+});
 
-  const hideLight = lightLayer.hide;
-  useEffect(() => {
-    const was = prevState.current;
-    prevState.current = state;
-    if (state === 'ok' || state === 'fail') {
-      light.value = withTiming(1, timings.fade);
-      if (state === 'ok' && was !== 'ok' && !reduce) nudge.value = withSequence(withTiming(1, timings.press), withSpring(0, springs.pressOut));
-    } else if (!firstRun.current) {
-      light.value = withTiming(0, { duration: 320 }, (finished) => {
-        if (finished) scheduleOnRN(hideLight);
-      });
-    }
-  }, [state, reduce, light, nudge, hideLight]);
+type ButtonProps = KeycapProps & { box: ViewStyle; name: string; busy: boolean; children: ReactNode };
 
-  const hideRing = ringLayer.hide;
-  useEffect(() => {
-    if (firstRun.current) return;
-    ring.value = withTiming(selected ? 1 : 0, timings.fade, (finished) => {
-      if (finished) scheduleOnRN(hideRing);
-    });
-  }, [selected, ring, hideRing]);
-  useEffect(() => {
-    if (firstRun.current) return;
-    drag.value = withSpring(lifted ? 1 : 0, springs.arrive);
-  }, [lifted, drag]);
-  const showColours = offLayer.hide;
-  useEffect(() => {
-    if (firstRun.current) return;
-    if (dimmed) {
-      flat.value = withTiming(1, { duration: 200, easing: Easing.out(Easing.quad) });
-      return;
-    }
-    const done = (finished?: boolean) => {
-      'worklet';
-      if (finished) scheduleOnRN(showColours);
-    };
-    flat.value = reduce ? withTiming(0, timings.fade, done) : withDelay(wave, withSpring(0, springs.pressOut, done));
-    // `wave` only matters at the moment the computer returns.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dimmed, reduce, flat, showColours]);
-  useEffect(() => {
-    firstRun.current = false;
-  }, []);
+/** The key as a button of the system: nothing is worked out or drawn anew here when a finger comes down. */
+function SystemKey({ box, name, busy, children, onPress, onLongPress, silent, selected, accessibilityHint }: ButtonProps) {
+  const cw = useColorway();
+  return (
+    <Touchable
+      {...buttonProps({ onPress, onLongPress })}
+      // Two keys can be down at a time, as on every keyboard.
+      exclusive={false}
+      onPressIn={silent ? undefined : playKeyDown}
+      onPressOut={silent ? undefined : playKeyUp}
+      underlayColor={cw.text}
+      activeUnderlayOpacity={PRESS_SHADE}
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ selected: !!selected, busy }}
+      style={[styles.plate, box]}
+    >
+      {children}
+    </Touchable>
+  );
+}
 
-  const keyStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.value }] }));
-  const plateStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(press.value, nudge.value * 0.6) }] }));
-  const shade = useAnimatedStyle(() => ({ opacity: Math.max(press.value * 0.09, hover.value * 0.045) }));
-  const lift = useAnimatedStyle(() => ({ opacity: drag.value }));
+/** The key where the app draws its press itself: the plate is shaded and moves one point down. */
+function DrawnKey({ box, name, busy, children, onPress, onLongPress, onMenu, silent, selected, accessibilityHint }: ButtonProps) {
+  const cw = useColorway();
+  const press = useSharedValue(0);
+  const hover = useSharedValue(0);
+  const travel = useAnimatedStyle(() => ({ transform: [{ translateY: press.value }] }));
+  const shade = useAnimatedStyle(() => ({ opacity: PRESS_SHADE * Math.max(press.value, hover.value / 2) }));
 
-  const interactive = !!onPress || !!onLongPress;
   const tap = useTapGesture({
     enabled: !!onPress,
     maxDistance: 14,
@@ -273,119 +312,27 @@ export const Keycap = memo(function Keycap(props: KeycapProps) {
       if (!silent) playKeyUp();
     },
   ];
-  const desk = ON_WEB && interactive ? deskProps({ hover: (on) => (hover.value = withTiming(on ? 1 : 0, timings.fade)), down, up, onPress, onMenu }) : null;
+  const desk = ON_WEB ? deskProps({ hover: (on) => (hover.value = withTiming(on ? 1 : 0, timings.fade)), down, up, onPress, onMenu }) : null;
 
-  const ink = dimmed ? cw.textFaint : tone.ink;
-  const sub = dimmed ? cw.textFaint : tone.sub;
-  const inner = { left: m.pad, right: m.pad, top: m.pad, bottom: m.footH + bottomPad(m) };
-
-  const body = (
-    <Animated.View
-      style={[{ width: m.boxW, height: m.boxH }, keyStyle]}
-      accessible={interactive}
-      accessibilityRole={interactive ? 'button' : undefined}
-      accessibilityLabel={props.accessibilityLabel ?? [label, sublegend].filter(Boolean).join(', ')}
-      accessibilityHint={props.accessibilityHint}
-      accessibilityState={{ selected: !!selected, busy: state === 'run' }}
-      // The browser reads only this name of it.
-      aria-busy={state === 'run'}
-      {...desk}
-    >
-      {lifted ? (
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, lift]}>
-          <Frame strip={MENU_FRAME} />
-        </Animated.View>
-      ) : null}
-
-      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, width: m.w, height: m.faceH }, plateStyle]}>
-        <Plate fill={tone.fill} line={tone.line} />
-        {interactive ? <Animated.View style={[StyleSheet.absoluteFill, styles.shade, { backgroundColor: cw.text }, shade]} /> : null}
-        {offLayer.shown ? (
-          <FadeLayer opacity={flat}>
-            <Plate fill={offFill(cw.soft)} line={cw.lineQuiet} />
-          </FadeLayer>
-        ) : null}
-        {flashing ? (
-          <FadeLayer opacity={flash}>
-            <Plate fill={cw.dangerTint} line={cw.danger} />
-          </FadeLayer>
-        ) : null}
-
-        {centerLegend ? (
-          <View style={[StyleSheet.absoluteFill, styles.center]}>{centerLegend}</View>
-        ) : face ? (
-          <View style={[styles.abs, inner]}>{face}</View>
-        ) : (
-          // Too small for the icon and two lines: the label alone, in the middle of the plate.
-          <View style={[styles.abs, inner, faceLayout.showIcon ? styles.apart : styles.center]}>
-            {faceLayout.showIcon ? (
-              <View style={dimmed && icon.kind === 'app' ? styles.faded : null}>
-                <KeyIconView icon={icon} size={m.icon} color={ink} />
-              </View>
-            ) : null}
-            {fitted ? (
-              // One Text per line, laid out by fitLabel: lines break only at spaces, never inside a word.
-              <View style={faceLayout.showIcon ? null : { alignItems: 'center' }}>
-                {fitted.lines.map((line, i) => (
-                  <Text
-                    key={i}
-                    numberOfLines={1}
-                    ellipsizeMode="clip"
-                    style={{
-                      fontFamily: fonts.sans.medium,
-                      fontSize: fitted.fontSize,
-                      lineHeight: fitted.lineHeight,
-                      letterSpacing: fitted.fontSize * LABEL_TRACKING,
-                      color: ink,
-                      textAlign: faceLayout.showIcon ? 'left' : 'center',
-                    }}
-                  >
-                    {line}
-                  </Text>
-                ))}
-              </View>
-            ) : null}
-          </View>
-        )}
-
-        {m.foot ? (
-          <View style={[styles.abs, styles.foot, { left: m.pad, right: m.pad, height: m.footH, bottom: Math.round(m.pad * 0.35) }]}>
-            {foot ?? (
-              <Text
-                variant="caption"
-                family={sublegendCode ? 'mono' : 'sans'}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                style={{ fontSize: 12, lineHeight: 16 }}
-                color={sub}
-              >
-                {sublegend}
-              </Text>
-            )}
-          </View>
-        ) : null}
-
-        {lightLayer.shown ? (
-          <View style={{ position: 'absolute', top: m.pad, right: m.pad }}>
-            <FadeBox opacity={light}>
-              <Dot size={m.dot} color={lastResult.current === 'fail' ? cw.danger : cw.ok} />
-            </FadeBox>
-          </View>
-        ) : null}
-        {state === 'run' ? <RunLine w={m.w} h={m.faceH} color={cw.link} still={reduce} /> : null}
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        style={[styles.plate, box, travel]}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={name}
+        accessibilityHint={accessibilityHint}
+        accessibilityState={{ selected: !!selected, busy }}
+        // The browser reads only this name of it.
+        aria-busy={busy}
+        {...desk}
+      >
+        <Animated.View pointerEvents="none" style={[styles.over, { backgroundColor: cw.text }, shade]} />
+        {children}
       </Animated.View>
-
-      {ringLayer.shown ? (
-        <FadeLayer opacity={ring}>
-          <Outline color={cw.pen} gap={3} width={1.5} />
-        </FadeLayer>
-      ) : null}
-    </Animated.View>
+    </GestureDetector>
   );
-
-  if (!interactive) return body;
-  return <GestureDetector gesture={gesture}>{body}</GestureDetector>;
-});
+}
 
 const KEYS_OF_PAGE = '[data-deck-key]';
 
@@ -433,40 +380,50 @@ function deskProps({ hover, down, up, onPress, onMenu }: { hover: (on: boolean) 
 /** The label is measured at the font's full width and drawn slightly tighter, so it always fits. */
 const LABEL_TRACKING = -0.006;
 
-/** An offline key keeps a breath of its own colour under the paper laid over it. */
-export function offFill(soft: string): string {
-  return `${soft}A6`;
-}
-
-/**
- * Mount state for a layer that shows while `on` and fades out after: it stays mounted until
- * its exit animation calls `hide`.
- */
-function useTransientLayer(on: boolean) {
-  const [lingering, setLingering] = useState(on);
-  if (on && !lingering) setLingering(true);
-  const onRef = useRef(on);
-  onRef.current = on;
-  const hide = useCallback(() => {
-    if (!onRef.current) setLingering(false);
-  }, []);
-  return { shown: on || lingering, hide };
-}
-
-/** Fills its parent and fades with `opacity`; the animated style exists only while it's mounted. */
-function FadeLayer({ opacity, children }: { opacity: SharedValue<number>; children: ReactNode }) {
+/** Lies over the plate as it was, or red after a failure, and goes. */
+function PassingLook({ look, onGone }: { look: Passing; onGone: (n: number) => void }) {
+  const opacity = useSharedValue(1);
+  const { n, wait, ms } = look;
+  useEffect(() => {
+    opacity.value = withDelay(
+      wait,
+      withTiming(0, { duration: ms, easing: Easing.out(Easing.quad) }, (finished) => {
+        if (finished) scheduleOnRN(onGone, n);
+      }),
+    );
+  }, [opacity, wait, ms, n, onGone]);
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return <Animated.View pointerEvents="none" style={[styles.over, styles.plate, { backgroundColor: look.fill, borderColor: look.line }, style]} />;
+}
+
+/** Something on a key that comes and goes with a fade. While it is away nothing of it exists. */
+function Sometimes({ on, style, children }: { on: boolean; style: ViewStyle | ViewStyle[]; children: ReactNode }) {
+  const [there, setThere] = useState(on);
+  // What was there from the beginning doesn't fade in.
+  const [fromStart] = useState(on);
+  if (on && !there) setThere(true);
+  const gone = useCallback(() => setThere(false), []);
+  if (!there) return null;
   return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, style]}>
+    <Fading on={on} atOnce={fromStart} style={style} onGone={gone}>
       {children}
-    </Animated.View>
+    </Fading>
   );
 }
 
-/** The same around something with a size of its own. */
-function FadeBox({ opacity, children }: { opacity: SharedValue<number>; children: ReactNode }) {
-  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return <Animated.View style={style}>{children}</Animated.View>;
+function Fading({ on, atOnce, style, onGone, children }: { on: boolean; atOnce: boolean; style: ViewStyle | ViewStyle[]; onGone: () => void; children: ReactNode }) {
+  const opacity: SharedValue<number> = useSharedValue(atOnce ? 1 : 0);
+  useEffect(() => {
+    opacity.value = withTiming(on ? 1 : 0, on ? timings.fade : { duration: 260 }, (finished) => {
+      if (finished && !on) scheduleOnRN(onGone);
+    });
+  }, [on, opacity, onGone]);
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View pointerEvents="none" style={[style, fade]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 /** Thickness of the line that walks around a running key, and the share of the way it covers. */
@@ -475,36 +432,60 @@ const RUN_SHARE = 0.24;
 /** Once around takes this long, whatever the key's size. */
 const RUN_MS = 1700;
 
-/** A thin line walking around the key while its command runs; all the way round when motion is reduced. */
+/**
+ * A thin line walking around the key while its command runs; all the way round when motion is reduced.
+ * Each side shows the same line at its own place on the way, cut off at the corners, so all that moves
+ * are four small bars.
+ */
 function RunLine({ w, h, color, still }: { w: number; h: number; color: string; still: boolean }) {
-  const way = 2 * (w + h - 2 * RUN_LINE);
-  const offset = useSharedValue(0);
+  const way = 2 * (w + h);
+  const at = useSharedValue(0);
   useEffect(() => {
     if (still) return;
-    offset.value = 0;
-    offset.value = withRepeat(withTiming(-way, { duration: RUN_MS, easing: Easing.linear }), -1, false);
-  }, [still, way, offset]);
-  const animatedProps = useAnimatedProps(() => ({ strokeDashoffset: offset.value }));
-  const a = RUN_LINE / 2;
+    at.value = 0;
+    at.value = withRepeat(withTiming(1, { duration: RUN_MS, easing: Easing.linear }), -1, false);
+  }, [still, at]);
+  if (still) return <View pointerEvents="none" style={[styles.over, { borderWidth: RUN_LINE, borderColor: color }]} />;
+  const sides = [
+    { side: styles.top, from: 0, across: true, back: false },
+    { side: styles.right, from: w, across: false, back: false },
+    { side: styles.bottom, from: w + h, across: true, back: true },
+    { side: styles.left, from: 2 * w + h, across: false, back: true },
+  ];
   return (
-    <Svg width={w} height={h} style={StyleSheet.absoluteFill} pointerEvents="none">
-      <AnimatedPath
-        d={`M${a} ${a}H${w - a}V${h - a}H${a}Z`}
-        stroke={color}
-        strokeWidth={RUN_LINE}
-        strokeDasharray={still ? undefined : [way * RUN_SHARE, way * (1 - RUN_SHARE)]}
-        fill="none"
-        animatedProps={animatedProps}
-      />
-    </Svg>
+    <View pointerEvents="none" style={styles.over}>
+      {sides.map(({ side, from, across, back }) => (
+        <View key={from} style={side}>
+          <RunBar at={at} way={way} from={from} across={across} back={back} color={color} />
+        </View>
+      ))}
+    </View>
   );
+}
+
+function RunBar({ at, way, from, across, back, color }: { at: SharedValue<number>; way: number; from: number; across: boolean; back: boolean; color: string }) {
+  const length = way * RUN_SHARE;
+  const style = useAnimatedStyle(() => {
+    // How far the line's tail is along this side. It is out of sight where it starts over.
+    const tail = ((((at.value * way - from + length) % way) + way) % way) - length;
+    const d = back ? -tail : tail;
+    return { transform: across ? [{ translateX: d }] : [{ translateY: d }] };
+  });
+  const end: ViewStyle = across ? { top: 0, bottom: 0, width: length, [back ? 'right' : 'left']: 0 } : { left: 0, right: 0, height: length, [back ? 'bottom' : 'top']: 0 };
+  return <Animated.View style={[styles.abs, end, { backgroundColor: color }, style]} />;
 }
 
 const styles = StyleSheet.create({
   abs: { position: 'absolute' },
-  shade: { borderRadius: RADIUS },
+  plate: { borderRadius: RADIUS, borderWidth: LINE },
+  // Children count from inside the plate's line; what covers the plate covers the line too.
+  over: { position: 'absolute', left: -LINE, right: -LINE, top: -LINE, bottom: -LINE, borderRadius: RADIUS },
   center: { alignItems: 'center', justifyContent: 'center' },
   apart: { justifyContent: 'space-between' },
   foot: { justifyContent: 'center' },
   faded: { opacity: 0.55 },
+  top: { position: 'absolute', overflow: 'hidden', left: 0, right: 0, top: 0, height: RUN_LINE },
+  right: { position: 'absolute', overflow: 'hidden', right: 0, top: 0, bottom: 0, width: RUN_LINE },
+  bottom: { position: 'absolute', overflow: 'hidden', left: 0, right: 0, bottom: 0, height: RUN_LINE },
+  left: { position: 'absolute', overflow: 'hidden', left: 0, top: 0, bottom: 0, width: RUN_LINE },
 });

@@ -2,34 +2,50 @@
  * Adaptive sheet. Phones: a sheet of paper rising from the bottom, with a line of ink on top, that
  * swipes down to dismiss. Tablets and computers: a centred panel inside a double frame. In the window of
  * the computer deck it is always that panel, however narrow the window, and it stays where it is.
+ *
+ * On a phone one finger moves what is in the sheet and the sheet itself: the content first, and once
+ * that is at its top the sheet comes along. It can be caught at any moment, and let go of it goes on
+ * with the speed of the finger.
  */
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler,
+  FlatList,
+  type FlatListProps,
   Keyboard,
-  KeyboardAvoidingView,
   type LayoutChangeEvent,
   Modal,
   Platform,
   ScrollView,
   type ScrollViewInstance,
+  type ScrollViewProps,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
 import { create } from 'zustand';
-import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { interpolate, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { GestureDetector, GestureHandlerRootView, useNativeGesture, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  scrollTo,
+  type SharedValue,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { IN_DECK } from '../platform/deviceNoun';
-import { rubberBand, springs, timings } from '../theme/motion';
+import { loose, timings, whenDrawn } from '../theme/motion';
 import { Backdrop } from './Backdrop';
 import { IconButton, TOUCH } from './controls';
-import { useKeyboardLayer, webProps } from './keyboard';
+import { ON_WEB, useKeyboardLayer, webProps } from './keyboard';
 import { KeyboardScrollMemory } from './keyboardScroll';
+import { carry, InLayer } from './layers';
 import { PanelFace } from './Panel';
+import { Standing, StandsContext } from './stands';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
 
@@ -46,26 +62,26 @@ interface SheetProps {
   maxWidth?: number;
   /** Fill most of the screen height (lists, pickers). */
   tall?: boolean;
-  /** Body handles its own scrolling (e.g. a FlatList). */
+  /** Body handles its own scrolling (a SheetList or a SheetScroll). */
   noScroll?: boolean;
+  /** False while the content is still being made ready. The sheet waits a moment for it before it sets out. */
+  ready?: boolean;
   /**
-   * Draw in the app's own window instead of a separate Modal window (SecureSheet sets this). Only
-   * for sheets rendered at the app root, as AuthHost's are, so the overlay covers the whole app.
+   * In a browser: draw in the page itself instead of a Modal (SecureSheet sets this). Only for sheets
+   * rendered at the app root, as AuthHost's are, so the overlay covers the whole app. On a phone every
+   * sheet is drawn in the app's own window (see layers.tsx).
    */
   inWindow?: boolean;
 }
 
 export type { SheetProps };
 
-/** True inside a sheet drawn in its own Modal window, which the app window's capture block doesn't cover. */
-export const InModalWindowContext = createContext(false);
-
 /** Something on screen that can say where it is, such as a View. */
 interface Measurable {
   measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
 }
 
-const RevealContext = createContext<(target: Measurable | null) => void>(() => undefined);
+const RevealContext = carry(createContext<(target: Measurable | null) => void>(() => undefined));
 
 /**
  * Scrolls the sheet's body so `target` is in view: for content that appears below the fold, like
@@ -76,10 +92,17 @@ export function useRevealInSheet(): (target: Measurable | null) => void {
 }
 
 /**
- * How many in-window (secure) sheets are open. While any is, Modal sheets are not drawn: a Modal
- * window would sit above the app window and hide the secure sheet. They come back when it closes.
+ * How many secure sheets are open. Messages wait while any is (see Toast.tsx). In a browser Modal sheets
+ * are not drawn either: they would lie above the page and hide the secure sheet. They come back when it closes.
  */
 export const useInWindowSheets = create<{ open: number }>(() => ({ open: 0 }));
+
+/** What `value` was last: a sheet on its way out still shows what it was about. */
+export function useLast<T>(value: T | null): T | null {
+  const last = useRef(value);
+  if (value !== null) last.current = value;
+  return last.current;
+}
 
 /** The sheet itself takes the focus when it opens, so Enter presses nothing until Tab has chosen something. */
 const TAKES_FOCUS = webProps({ tabIndex: -1 });
@@ -89,11 +112,101 @@ const OWN_DIALOG = webProps({ tabIndex: -1, role: 'dialog', 'aria-modal': true }
 /** Below this window height (a phone on its side) sheets and the pickers in them keep their chrome tight. */
 export const SHORT_WINDOW = 480;
 
-export function Sheet({ visible, onClose, title, subtitle, children, footer, maxWidth = 680, tall, noScroll, inWindow: inWindowProp = false }: SheetProps) {
-  // A sheet opened while a secure sheet is open (its "are you sure?" question, say) belongs to that
-  // flow: it is drawn in the app window too, above the secure sheet, so it can't be hidden under
+/** How far a panel rises while it comes, and falls while it goes. */
+const PANEL_RISE = 14;
+/** A sheet let go of below this closes; one thrown faster than THROW (dp a second) closes from anywhere. */
+const LET_GO = 140;
+const THROW = 600;
+/** The longest a sheet waits for content that is not ready. */
+const READY_WAIT_MS = 120;
+/** The strip of paper under the lower end of a sheet, for the moment it has become shorter and glides down. */
+const UNDER = 400;
+
+/** What the body of a sheet and the sheet share, so that one finger can move both. */
+interface Held {
+  pan: ReturnType<typeof usePanGesture>;
+  /** How far the finger has moved the sheet down from its place, in dp. */
+  pull: SharedValue<number>;
+  /** How far the body is scrolled. */
+  scrolled: SharedValue<number>;
+  /** The finger has the sheet, or its body. */
+  held: SharedValue<boolean>;
+}
+/** Null where a sheet stays in its place: in a window, and in a browser. */
+const HeldContext = createContext<Held | null>(null);
+
+/** The scrolling part of a sheet: while the finger moves the sheet, what is in it keeps still. */
+function useHeldScroll({ pan, pull, scrolled, held }: Held) {
+  const ref = useAnimatedRef<any>();
+  const gesture = useNativeGesture({ simultaneousWith: pan });
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      const at = e.contentOffset.y;
+      if (held.value && pull.value > 0 && at > 0) {
+        scrollTo(ref, 0, 0, false);
+        scrolled.value = 0;
+      } else {
+        scrolled.value = at;
+      }
+    },
+  });
+  return { ref, gesture, onScroll };
+}
+
+function HeldScroll({ held, scroll, children, ...props }: ScrollViewProps & { held: Held; scroll?: RefObject<ScrollViewInstance | null> }) {
+  const { ref, gesture, onScroll } = useHeldScroll(held);
+  useEffect(() => {
+    if (scroll) scroll.current = ref.current;
+  });
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.ScrollView {...props} ref={ref} onScroll={onScroll} scrollEventThrottle={16} bounces={false} overScrollMode="never">
+        {children}
+      </Animated.ScrollView>
+    </GestureDetector>
+  );
+}
+
+const AnimatedList = Animated.createAnimatedComponent(FlatList) as unknown as typeof FlatList;
+
+function HeldList<T>({ held, ...props }: FlatListProps<T> & { held: Held }) {
+  const { ref, gesture, onScroll } = useHeldScroll(held);
+  return (
+    <GestureDetector gesture={gesture}>
+      <AnimatedList {...props} ref={ref} onScroll={onScroll as never} scrollEventThrottle={16} bounces={false} overScrollMode="never" />
+    </GestureDetector>
+  );
+}
+
+/** The list of a sheet that scrolls by itself (`noScroll`). At its top a pull takes the whole sheet along. */
+export function SheetList<T>(props: FlatListProps<T>) {
+  const held = useContext(HeldContext);
+  return held ? <HeldList {...props} held={held} /> : <FlatList {...props} />;
+}
+
+/** The same for a part that is no list. */
+export function SheetScroll(props: ScrollViewProps) {
+  const held = useContext(HeldContext);
+  return held ? <HeldScroll {...props} held={held} /> : <ScrollView {...props} />;
+}
+
+export function Sheet({
+  visible,
+  onClose,
+  title,
+  subtitle,
+  children,
+  footer,
+  maxWidth = 680,
+  tall,
+  noScroll,
+  ready = true,
+  inWindow: inWindowProp = false,
+}: SheetProps) {
+  // In a browser a sheet opened while a secure sheet is open (its "are you sure?" question, say) belongs
+  // to that flow: it is drawn in the page too, above the secure sheet, so it can't be hidden under
   // it. Sheets that were already open before stay hidden until the secure sheet closes.
-  const secureOpen = useInWindowSheets((st) => st.open > 0);
+  const secureOpen = useInWindowSheets((st) => ON_WEB && st.open > 0);
   const openedOverSecure = useRef(false);
   const wasVisible = useRef(false);
   if (visible && !wasVisible.current) openedOverSecure.current = secureOpen && !inWindowProp;
@@ -103,105 +216,182 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const screen = useScreen();
   const insets = useSafeAreaInsets();
   const [mounted, setMounted] = useState(visible);
-  const progress = useSharedValue(0);
-  const drag = useSharedValue(0);
   const bottomSheet = screen.compact && !IN_DECK;
+
+  /** 0: out of sight. 1: open. */
+  const shown = useSharedValue(0);
+  /** How far a finger has moved it down from there, in dp. */
+  const pull = useSharedValue(0);
+  /** The way from open to out of sight, in dp: the height of the sheet. */
+  const way = useSharedValue(screen.height);
+  const scrolled = useSharedValue(0);
+  const held = useSharedValue(false);
+  /** Where the sheet and the finger were when the finger got hold of it, and when it last moved. */
+  const from = useSharedValue(0);
+  const base = useSharedValue(0);
+  const movedAt = useSharedValue(0);
+  /** Thrown: it goes, and a finger can't catch it any more. The owner hears of it a moment later. */
+  const thrown = useSharedValue(false);
+
+  // With edge-to-edge Android doesn't make the window smaller for the keyboard, and neither does an
+  // iPhone: the sheet makes room for it itself.
+  const keyboard = useKeyboardOverlap(mounted);
+  const visibleNow = useRef(visible);
+  visibleNow.current = visible;
+  /** It has begun to come. */
+  const came = useRef(false);
+  /** It leaves by the finger that threw it, not by the animation for a close button. */
+  const left = useRef(false);
+  const [standing] = useState(() => new Standing());
+
+  const unmount = useCallback(() => {
+    if (visibleNow.current) return;
+    came.current = false;
+    setMounted(false);
+  }, []);
+
+  const come = useCallback(() => {
+    if (came.current || !visibleNow.current) return;
+    came.current = true;
+    const stand = () => standing.stand();
+    scheduleOnUI(() => {
+      'worklet';
+      whenDrawn(() => {
+        shown.value = withTiming(1, timings.open, () => {
+          scheduleOnRN(stand);
+        });
+      });
+    });
+  }, [shown, standing]);
+
+  const comeBack = useCallback(() => {
+    left.current = false;
+    thrown.value = false;
+    pull.value = withTiming(0, timings.open);
+  }, [thrown, pull]);
 
   useEffect(() => {
     if (visible) {
-      setMounted(true);
-      drag.value = 0;
-    } else if (mounted) {
-      progress.value = withTiming(0, timings.leave, (done) => {
-        if (done) scheduleOnRN(setMounted, false);
-      });
+      if (mounted) {
+        // It was on its way out: it turns around where it is.
+        if (came.current) shown.value = withTiming(1, timings.open);
+        comeBack();
+      } else {
+        shown.value = 0;
+        pull.value = 0;
+        scrolled.value = 0;
+        thrown.value = false;
+        left.current = false;
+        standing.reset();
+        setMounted(true);
+      }
+      // The page's own keyboard goes; what is in the sheet asks for it again if it wants it.
+      if (!ON_WEB) Keyboard.dismiss();
+      return;
     }
+    if (!mounted) return;
+    // The keyboard goes together with the sheet, not after it.
+    if (keyboard.overlap > 0) Keyboard.dismiss();
+    if (left.current) return;
+    shown.value = withTiming(0, timings.leave, (done) => {
+      if (done) scheduleOnRN(unmount);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // Opening starts once the sheet is mounted, so the time spent building its content
-  // isn't taken out of the animation.
+  // It sets out once its height is known and its content is there, or after a moment without it.
+  const measured = useRef(false);
+  if (!mounted) measured.current = false;
+  const readyNow = useRef(ready);
+  readyNow.current = ready;
   useEffect(() => {
-    if (!visible || !mounted) return;
-    progress.value = withSpring(1, springs.smooth);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, mounted]);
+    if (!mounted || !visible) return;
+    if (ready) {
+      if (measured.current) come();
+      return;
+    }
+    const timer = setTimeout(come, READY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [mounted, visible, ready, come]);
 
-  // While the sheet moves it is drawn from a cached texture instead of re-rendering every frame.
-  const [moving, setMoving] = useState(false);
-  useAnimatedReaction(
-    () => progress.value > 0 && progress.value < 1,
-    (now, before) => {
-      if (now !== before) scheduleOnRN(setMoving, now);
-    },
-  );
-
-  const sheetH = screen.height;
   // A swipe asks to close; the owner may ask "are you sure?" first and keep the sheet open. Then
-  // the sheet settles back instead of staying where the finger left it.
-  const visibleNow = useRef(visible);
-  visibleNow.current = visible;
+  // the sheet comes back instead of staying away.
   const closeFromSwipe = useCallback(() => {
+    left.current = true;
     onClose();
     setTimeout(() => {
-      if (!visibleNow.current) return;
-      drag.value = withSpring(0, springs.smooth);
+      if (visibleNow.current) comeBack();
     }, 50);
-  }, [onClose, drag]);
+  }, [onClose, comeBack]);
+
   const pan = usePanGesture({
-    enabled: !IN_DECK,
-    activeOffsetY: [-8, 8],
+    enabled: !IN_DECK && visible,
+    // Down only: what goes up belongs to the content.
+    activeOffsetY: [-10000, 8],
+    failOffsetX: [-24, 24],
+    onActivate: (e) => {
+      'worklet';
+      if (thrown.value) return;
+      // Also while it is still moving: the finger has it at once, where it is.
+      const at = bottomSheet ? (1 - shown.value) * way.value + pull.value : pull.value;
+      cancelAnimation(pull);
+      if (bottomSheet && shown.value < 1) {
+        cancelAnimation(shown);
+        shown.value = 1;
+      }
+      pull.value = Math.max(0, at);
+      from.value = pull.value;
+      base.value = e.translationY;
+      held.value = true;
+    },
     onUpdate: (e) => {
       'worklet';
-      const dy = e.translationY;
-      drag.value = dy > 0 ? dy : rubberBand(dy, 300, 0.4);
+      movedAt.value = Date.now();
+      if (!held.value) return;
+      if (scrolled.value > 0 && pull.value <= 0) {
+        // The content still has some way to its top: from there on the sheet follows.
+        from.value = 0;
+        base.value = e.translationY;
+        return;
+      }
+      pull.value = Math.max(0, from.value + e.translationY - base.value);
     },
     onDeactivate: (e) => {
       'worklet';
-      if (e.translationY > 140 || e.velocityY > 900) {
-        scheduleOnRN(closeFromSwipe);
-      } else {
-        drag.value = withSpring(0, { ...springs.smooth, velocity: e.velocityY });
+      if (!held.value) return;
+      held.value = false;
+      if (pull.value <= 0) return;
+      // A finger that rested before it let go throws nothing.
+      const speed = Date.now() - movedAt.value > 90 ? 0 : e.velocityY;
+      const goes = speed > THROW || (pull.value > Math.min(LET_GO, way.value * 0.35) && speed > -200);
+      if (!goes) {
+        pull.value = loose(0, speed);
+        return;
       }
+      thrown.value = true;
+      scheduleOnRN(closeFromSwipe);
+      pull.value = loose(way.value, Math.max(0, speed), (done) => {
+        'worklet';
+        if (done) scheduleOnRN(unmount);
+      });
     },
   });
 
-  const backdrop = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const card = useAnimatedStyle(() => {
-    if (bottomSheet) {
-      return { transform: [{ translateY: (1 - progress.value) * sheetH + drag.value }] };
-    }
-    return {
-      opacity: Math.min(1, progress.value * 1.6),
-      transform: [
-        { translateY: interpolate(progress.value, [0, 1], [14, 0]) + drag.value },
-      ],
-    };
-  });
+  const backdrop = useAnimatedStyle(() => ({ opacity: shown.value * (1 - Math.min(1, Math.max(0, pull.value) / way.value)) }));
+  const card = useAnimatedStyle(() =>
+    bottomSheet
+      ? { transform: [{ translateY: (1 - shown.value) * way.value + pull.value }] }
+      : { opacity: Math.min(1, shown.value * 1.6), transform: [{ translateY: (1 - shown.value) * PANEL_RISE + pull.value }] },
+  );
 
   const coveredBySecureSheet = secureOpen && !inWindow;
   const keyboardLayer = useKeyboardLayer(mounted && visible, inWindow, onClose);
 
-  // In the app window there is no Modal to take the back button: the sheet takes it while open.
-  useEffect(() => {
-    if (!inWindow || !mounted) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => sub.remove();
-  }, [inWindow, mounted, onClose]);
-
-  // In the app window there is no Modal for the keyboard to resize, and with edge-to-edge Android
-  // doesn't resize the app window either: the sheet makes room for the keyboard itself. In a Modal
-  // the KeyboardAvoidingView lifts the sheet; the overlap is still measured so its height fits.
-  const keyboard = useKeyboardOverlap(true);
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const scrollY = useRef(0);
   const scrollMemory = useRef(new KeyboardScrollMemory());
   useEffect(() => {
-    if (!inWindow) return;
-    const back = scrollMemory.current.overlapChanged(keyboard.overlap, scrollY.current);
+    if (ON_WEB) return;
+    const back = scrollMemory.current.overlapChanged(keyboard.overlap, scrolled.value);
     // The keyboard hid: put the body back where it was before it came up (usually the top).
     if (back) {
       const timer = setTimeout(() => scrollRef.current?.scrollTo({ y: back.restoreTo, animated: true }), 80);
@@ -209,12 +399,11 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
     }
     if (keyboard.overlap === 0) return;
     // After the sheet has shrunk above the keyboard, bring the focused field into view.
-    const timer = setTimeout(() => scrollFocusedIntoView(scrollRef.current, scrollY.current), 80);
+    const timer = setTimeout(() => scrollFocusedIntoView(scrollRef.current, scrolled.value), 80);
     return () => clearTimeout(timer);
-  }, [inWindow, keyboard.overlap]);
-  // The height the sheet may use: its layer (the window, or what the system left of it) above the keyboard.
-  const room = (keyboard.layerHeight || screen.height) - keyboard.overlap;
-  const reveal = useCallback((target: Measurable | null) => scrollIntoSight(scrollRef.current, target, scrollY.current), []);
+  }, [keyboard.overlap, scrolled]);
+  const reveal = useCallback((target: Measurable | null) => scrollIntoSight(scrollRef.current, target, scrolled.value), [scrolled]);
+
   // A phone on its side: less space kept above the sheet and in its header.
   const short = screen.height < SHORT_WINDOW;
   const topGap = short ? 8 : 24;
@@ -226,101 +415,144 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer, max
   const above = IN_DECK ? Math.max(around, insets.top + 12) : around;
   const sides = bottomSheet ? { paddingLeft: sidePad + insets.left, paddingRight: sidePad + insets.right } : { paddingHorizontal: sidePad };
 
+  // The keyboard lifts the whole sheet by its transform, as far as there is room above it. What still lies
+  // behind the keyboard then stays empty. So nothing is laid out anew for a sheet that fits, and the
+  // upper edge of a tall one never moves.
+  const layerHeight = keyboard.layerHeight || screen.height;
+  const tallest = bottomSheet ? layerHeight - insets.top - topGap : Math.min(layerHeight * 0.88, layerHeight - around - above);
+  const covered = bottomSheet ? Math.max(0, keyboard.overlap - insets.bottom) : keyboard.overlap;
+  /** Its height without the keyboard. */
+  const stood = useRef(0);
+  const room = covered > 0 ? Math.max(120, tallest - covered) : tallest;
+  const behind = bottomSheet && covered > 0 ? Math.max(0, Math.min(stood.current, tallest) - room) : 0;
+  const lift = bottomSheet ? covered - behind : covered / 2;
+  const lifted = useSharedValue(0);
+  useEffect(() => {
+    lifted.value = withTiming(-lift, timings.open);
+  }, [lift, lifted]);
+  const place = useAnimatedStyle(() => ({ transform: [{ translateY: lifted.value }] }));
+
+  const share = useMemo<Held>(() => ({ pan, pull, scrolled, held }), [pan, pull, scrolled, held]);
+
   if (!mounted || coveredBySecureSheet) return null;
 
+  const onCardLayout = (e: LayoutChangeEvent) => {
+    const { height } = e.nativeEvent.layout;
+    if (keyboard.overlap === 0) stood.current = height;
+    way.value = height;
+    measured.current = true;
+    if (readyNow.current) come();
+  };
+
   const header = (
-    <GestureDetector gesture={pan}>
-      <View style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
-        {bottomSheet ? (
-          <View style={{ alignSelf: 'center', width: 32, height: 3, borderRadius: 1.5, backgroundColor: cw.lineQuiet, marginBottom: short ? 6 : 12 }} />
-        ) : null}
-        {title ? (
-          // The close sign has no plate, so its own margin reaches into the sheet's.
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginRight: -10 }}>
-            <View style={{ flex: 1, gap: IN_DECK ? 2 : 4, minHeight: TOUCH, justifyContent: 'center' }}>
-              <Text variant="title" accessibilityRole="header">
-                {title}
-              </Text>
-              {subtitle ? <Text tone="dim">{subtitle}</Text> : null}
-            </View>
-            <IconButton icon="x" label="Close" onPress={onClose} />
+    <View style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
+      {bottomSheet ? (
+        <View style={{ alignSelf: 'center', width: 32, height: 3, borderRadius: 1.5, backgroundColor: cw.lineQuiet, marginBottom: short ? 6 : 12 }} />
+      ) : null}
+      {title ? (
+        // The close sign has no plate, so its own margin reaches into the sheet's.
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginRight: -10 }}>
+          <View style={{ flex: 1, gap: IN_DECK ? 2 : 4, minHeight: TOUCH, justifyContent: 'center' }}>
+            <Text variant="title" accessibilityRole="header">
+              {title}
+            </Text>
+            {subtitle ? <Text tone="dim">{subtitle}</Text> : null}
           </View>
-        ) : null}
-      </View>
-    </GestureDetector>
+          <IconButton icon="x" label="Close" onPress={onClose} />
+        </View>
+      ) : null}
+    </View>
   );
 
   const bodyPad = sides;
+  const scrolling: ScrollViewProps = {
+    style: { flexGrow: tall ? 1 : 0, flexShrink: 1 },
+    contentContainerStyle: [bodyPad, { paddingTop: 2, paddingBottom: 8, gap: IN_DECK ? 18 : 22 }],
+    keyboardShouldPersistTaps: 'handled',
+    // A mouse needs to see that there is more, and something to drag.
+    showsVerticalScrollIndicator: IN_DECK,
+  };
+  const content = <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>;
+
+  const paper = (
+    <Animated.View
+      ref={keyboardLayer}
+      onLayout={onCardLayout}
+      accessibilityViewIsModal
+      {...(inWindow ? OWN_DIALOG : TAKES_FOCUS)}
+      style={[
+        bottomSheet
+          ? {
+              maxHeight: room + behind,
+              height: tall ? room + behind : undefined,
+              paddingBottom: insets.bottom + 12 + behind,
+            }
+          : {
+              width: '100%',
+              maxWidth,
+              maxHeight: room,
+              height: tall ? Math.min(layerHeight * 0.84, room, IN_DECK ? 860 : Infinity) : undefined,
+              paddingBottom: IN_DECK ? sidePad - 4 : 24,
+            },
+        styles.quietFocus,
+        card,
+      ]}
+    >
+      <PanelFace attached={bottomSheet} />
+      {bottomSheet ? <View pointerEvents="none" style={[styles.under, { backgroundColor: cw.card }]} /> : null}
+      {ON_WEB ? <GestureDetector gesture={pan}>{header}</GestureDetector> : header}
+      {noScroll ? (
+        <View style={[{ flex: 1 }, bodyPad]}>{children}</View>
+      ) : ON_WEB ? (
+        <ScrollView
+          ref={scrollRef}
+          onScroll={(e) => {
+            scrolled.value = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={32}
+          {...scrolling}
+        >
+          {content}
+        </ScrollView>
+      ) : (
+        <HeldScroll held={share} scroll={scrollRef} {...scrolling}>
+          {content}
+        </HeldScroll>
+      )}
+      {footer ? <View style={[bodyPad, { paddingTop: 16 }]}>{footer}</View> : null}
+    </Animated.View>
+  );
 
   const layer = (
-    <GestureHandlerRootView style={inWindow ? [StyleSheet.absoluteFill, styles.inWindow] : { flex: 1 }} onLayout={keyboard.onLayout}>
-      <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
-        <Backdrop color={cw.veil} label="Close" onClose={onClose} />
-      </Animated.View>
-      <KeyboardAvoidingView
-        // In the app window the sheet makes room for the keyboard itself (useKeyboardOverlap).
-        enabled={!inWindow}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={[
-          StyleSheet.absoluteFill,
-          bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: around, paddingTop: above },
-          inWindow && keyboard.overlap > 0 ? { paddingBottom: keyboard.overlap + (bottomSheet ? 0 : around) } : null,
-        ]}
-        pointerEvents="box-none"
-      >
-        <Animated.View
-          ref={keyboardLayer}
-          accessibilityViewIsModal
-          {...(inWindow ? OWN_DIALOG : TAKES_FOCUS)}
-          renderToHardwareTextureAndroid={moving}
-          shouldRasterizeIOS={moving}
-          style={[
-            bottomSheet
-              ? {
-                  maxHeight: room - insets.top - topGap,
-                  height: tall ? room - insets.top - topGap : undefined,
-                  paddingBottom: keyboard.overlap > 0 ? 12 : insets.bottom + 12,
-                }
-              : {
-                  width: '100%',
-                  maxWidth,
-                  maxHeight: Math.min(screen.height * 0.88, room - around - above),
-                  height: tall ? Math.min(screen.height * 0.84, room - around - above, IN_DECK ? 860 : Infinity) : undefined,
-                  paddingBottom: IN_DECK ? sidePad - 4 : 24,
-                },
-            styles.quietFocus,
-            card,
-          ]}
-        >
-          <PanelFace attached={bottomSheet} />
-          {header}
-          {noScroll ? (
-            <View style={[{ flex: 1 }, bodyPad]}>{children}</View>
-          ) : (
-            <ScrollView
-              ref={scrollRef}
-              onScroll={(e) => {
-                scrollY.current = e.nativeEvent.contentOffset.y;
-              }}
-              scrollEventThrottle={32}
-              style={{ flexGrow: tall ? 1 : 0, flexShrink: 1 }}
-              contentContainerStyle={[bodyPad, { paddingTop: 2, paddingBottom: 8, gap: IN_DECK ? 18 : 22 }]}
-              keyboardShouldPersistTaps="handled"
-              // A mouse needs to see that there is more, and something to drag.
-              showsVerticalScrollIndicator={IN_DECK}
-            >
-              <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
-            </ScrollView>
-          )}
-          {footer ? <View style={[bodyPad, { paddingTop: 16 }]}>{footer}</View> : null}
-        </Animated.View>
-      </KeyboardAvoidingView>
-    </GestureHandlerRootView>
+    <StandsContext.Provider value={standing}>
+      <HeldContext.Provider value={ON_WEB ? null : share}>
+        <View style={styles.layer} onLayout={keyboard.onLayout}>
+          <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
+            <Backdrop color={cw.veil} label="Close" onClose={onClose} />
+          </Animated.View>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              bottomSheet ? { justifyContent: 'flex-end' } : { alignItems: 'center', justifyContent: 'center', padding: around, paddingTop: above },
+              place,
+            ]}
+            pointerEvents="box-none"
+          >
+            {ON_WEB ? paper : <GestureDetector gesture={pan}>{paper}</GestureDetector>}
+          </Animated.View>
+          {/* On its way out it takes no more orders, and the second tap of a double one doesn't fall through to what is below. */}
+          {visible ? null : <View style={StyleSheet.absoluteFill} />}
+        </View>
+      </HeldContext.Provider>
+    </StandsContext.Provider>
   );
-  if (inWindow) return layer;
+  if (!ON_WEB) return <InLayer onBack={visible ? onClose : null}>{layer}</InLayer>;
+  // A browser's gestures need a root of their own inside a Modal.
+  const root = <GestureHandlerRootView style={inWindow ? [StyleSheet.absoluteFill, styles.inWindow] : styles.layer}>{layer}</GestureHandlerRootView>;
+  if (inWindow) return root;
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <InModalWindowContext.Provider value={true}>{layer}</InModalWindowContext.Provider>
+    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+      {root}
     </Modal>
   );
 }
@@ -334,12 +566,13 @@ function useKeyboardOverlap(active: boolean): { overlap: number; layerHeight: nu
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const [layerHeight, setLayerHeight] = useState(0);
   useEffect(() => {
-    if (!active) return;
+    if (!active || ON_WEB) return;
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKeyboardTop(e.endCoordinates.screenY));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardTop(null));
     return () => {
       show.remove();
       hide.remove();
+      setKeyboardTop(null);
     };
   }, [active]);
   const onLayout = useCallback((e: LayoutChangeEvent) => setLayerHeight(e.nativeEvent.layout.height), []);
@@ -366,8 +599,10 @@ function scrollIntoSight(scroll: ScrollViewInstance | null, input: Measurable | 
 }
 
 const styles = StyleSheet.create({
-  // Above the app's other root views; toasts and notices are drawn after AuthHost and stay on top.
+  layer: { flex: 1 },
+  // In a browser: above the app's other root views; toasts and notices are drawn after AuthHost and stay on top.
   inWindow: { zIndex: 1000, elevation: 1000 },
   // It is the place to start from, not something to press: no ring.
   quietFocus: { outlineWidth: 0 },
+  under: { position: 'absolute', left: 0, right: 0, top: '100%', height: UNDER },
 });

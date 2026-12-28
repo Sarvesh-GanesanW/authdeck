@@ -1,12 +1,15 @@
 /**
- * One clock for every 2FA key on screen. It ticks on the second boundary, so all codes and
- * countdowns change together, and it runs only while something on screen subscribes to it:
- * a deck with no visible 2FA keys (or a locked vault) has no timer at all.
+ * One clock for every 2FA key on screen. It ticks on the second boundary, and it runs only while
+ * something on screen subscribes to it: a deck with no visible 2FA keys (or a locked vault) has no
+ * timer at all. A key asks it which code it is time for and whether that code runs out, so it draws
+ * itself anew twice in a code's life. What moves every second moves on the UI thread (countdown.tsx).
  */
 import { useCallback, useSyncExternalStore } from 'react';
 
-import type { CodeView } from '../../auth/contract';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions } from '../../auth/useVault';
+
+/** The ring and the code turn copper this many seconds before the code changes. */
+export const WARN_SECONDS = 5;
 
 const listeners = new Set<() => void>();
 let second = currentSecond();
@@ -45,24 +48,44 @@ function subscribe(notify: () => void): () => void {
 }
 
 const noSubscription = () => () => {};
-const getSecond = () => second;
+
+/** What `read` makes of the current second, re-rendering when that changes, while `running`. */
+function useClock(running: boolean, read: (second: number) => number): number {
+  const subscribeIfRunning = useCallback((notify: () => void) => (running ? subscribe(notify) : noSubscription()), [running]);
+  const get = () => read(second);
+  const ticked = useSyncExternalStore(subscribeIfRunning, get, get);
+  // Stopped, the shared value may be stale from the last time the clock ran.
+  return running ? ticked : read(currentSecond());
+}
+
+const itself = (s: number) => s;
 
 /** The current second (Unix time), re-rendering on each new second while `running`. */
 export function useSecond(running: boolean): number {
-  const subscribeIfRunning = useCallback((notify: () => void) => (running ? subscribe(notify) : noSubscription()), [running]);
-  const ticked = useSyncExternalStore(subscribeIfRunning, getSecond, getSecond);
-  // Stopped, the shared value may be stale from the last time the clock ran.
-  return running ? ticked : currentSecond();
+  return useClock(running, itself);
+}
+
+export interface KeyTime {
+  /** Seconds per code; 0 for a HOTP code, which stays until it is used, and while the vault is shut. */
+  period: number;
+  /** When the code to show began, in ms. */
+  from: number;
+  /** The code changes within WARN_SECONDS. */
+  runsOut: boolean;
 }
 
 /**
- * An account's live code for a key face. `ticking` is false for keys nobody can see (pages
- * waiting off screen); they keep the code they last showed until they come into view.
- * HOTP codes never tick: they stay until used.
+ * Which code of an account it is time for. `ticking` is false for keys nobody can see (pages waiting
+ * off screen); they keep the code they last showed until they come into view.
  */
-export function useKeyCode(accountId: string, ticking: boolean): CodeView | null {
-  const vault = useVault();
-  const counts = vault.accounts.find((a) => a.id === accountId)?.type !== 'hotp';
-  const at = useSecond(ticking && counts && vault.status === 'open');
-  return vault.status === 'open' ? vault.code(accountId, at * 1000) : null;
+export function useKeyTime(accountId: string, ticking: boolean): KeyTime {
+  const period = useVaultPart((v) => (v.status === 'open' ? (v.accounts.find((a) => a.id === accountId)?.period ?? 0) : 0));
+  // Which code it is and whether it runs out, in one number that changes twice in a code's life.
+  const at = useClock(ticking && period > 0, (s) => (period > 0 ? 2 * Math.floor(s / period) + (period - (s % period) <= WARN_SECONDS ? 1 : 0) : 0));
+  return { period, from: Math.floor(at / 2) * period * 1000, runsOut: at % 2 === 1 };
+}
+
+/** An account's code for a key face, or null while the vault is shut. It also changes when the vault does: a HOTP code after its use. */
+export function useKeyCode(accountId: string, { period, from }: KeyTime): string | null {
+  return useVaultPart((v) => (v.status === 'open' ? (vaultActions.code(accountId, period > 0 ? from : undefined)?.code ?? null) : null));
 }

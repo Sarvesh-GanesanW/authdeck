@@ -1,6 +1,6 @@
 /** Browse folders (and optionally files) on the computer, and a path field that opens it. */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, ScrollView, TextInput, View } from 'react-native';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, type ListRenderItemInfo, ScrollView, TextInput, View } from 'react-native';
 
 import { haptics } from '../../lib/haptics';
 import { RequestError } from '../../net/client';
@@ -10,7 +10,7 @@ import { fonts } from '../../theme/type';
 import { Choice, GhostButton, IconButton, Press, PrimaryButton, TOUCH, useFieldText } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
-import { SHORT_WINDOW, Sheet } from '../../ui/Sheet';
+import { SHORT_WINDOW, Sheet, SheetList } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { LINE, Plate } from '../../ui/paper';
@@ -237,54 +237,70 @@ function Entries({
   onOpenDir: (path: string) => void;
   onSelectFile: (f: FsEntry | null) => void;
 }) {
-  const cw = useColorway();
   const rowH = useScreen().height < SHORT_WINDOW ? SHORT_ROW_H : ROW_H;
+  const chosen = selectedFile?.path;
+  const row = useCallback(
+    ({ item }: ListRenderItemInfo<FsEntry>) => <EntryRow entry={item} height={rowH} on={item.path === chosen} onOpenDir={onOpenDir} onSelectFile={onSelectFile} />,
+    [rowH, chosen, onOpenDir, onSelectFile],
+  );
   if (listing.entries.length === 0) {
     return <Notice title="This folder is empty" detail="Use it as it is, or go up a level." />;
   }
   return (
     <Well style={{ flex: 1, opacity: loading ? 0.5 : 1, padding: LINE }}>
-      <FlatList
+      <SheetList
+        // Another folder starts at its top.
+        key={listing.path}
         data={listing.entries}
         keyExtractor={(e) => e.path}
         accessibilityRole="list"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        windowSize={7}
         getItemLayout={(_, i) => ({ length: rowH, offset: rowH * i, index: i })}
-        renderItem={({ item }) => {
-          const dir = item.kind === 'dir';
-          const on = selectedFile?.path === item.path;
-          return (
-            <Press
-              onPress={() => (dir ? onOpenDir(item.path) : onSelectFile(on ? null : item))}
-              accessibilityRole={dir ? 'button' : 'radio'}
-              accessibilityState={dir ? undefined : { selected: on }}
-              accessibilityLabel={dir ? `Folder ${item.name}. Open` : `File ${item.name}`}
-              style={{
-                height: rowH,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingHorizontal: 12,
-              }}
-            >
-              {on ? <Plate fill={cw.tint} /> : null}
-              <Glyph name={dir ? 'folder' : 'file'} size={20} color={dir ? cw.link : cw.textDim} />
-              <Text style={{ flex: 1 }} numberOfLines={1}>
-                {item.name}
-              </Text>
-              {dir ? (
-                <Glyph name="chevron-right" size={20} color={cw.textFaint} />
-              ) : on ? (
-                <Glyph name="check" size={20} color={cw.link} />
-              ) : null}
-            </Press>
-          );
-        }}
+        renderItem={row}
       />
     </Well>
   );
 }
+
+const EntryRow = memo(function EntryRow({
+  entry,
+  height,
+  on,
+  onOpenDir,
+  onSelectFile,
+}: {
+  entry: FsEntry;
+  height: number;
+  on: boolean;
+  onOpenDir: (path: string) => void;
+  onSelectFile: (f: FsEntry | null) => void;
+}) {
+  const cw = useColorway();
+  const dir = entry.kind === 'dir';
+  return (
+    <Press
+      onPress={() => (dir ? onOpenDir(entry.path) : onSelectFile(on ? null : entry))}
+      accessibilityRole={dir ? 'button' : 'radio'}
+      accessibilityState={dir ? undefined : { selected: on }}
+      accessibilityLabel={dir ? `Folder ${entry.name}. Open` : `File ${entry.name}`}
+      style={{ height, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12 }}
+    >
+      {on ? <Plate fill={cw.tint} /> : null}
+      <Glyph name={dir ? 'folder' : 'file'} size={20} color={dir ? cw.link : cw.textDim} />
+      <Text style={{ flex: 1 }} numberOfLines={1}>
+        {entry.name}
+      </Text>
+      {dir ? (
+        <Glyph name="chevron-right" size={20} color={cw.textFaint} />
+      ) : on ? (
+        <Glyph name="check" size={20} color={cw.link} />
+      ) : null}
+    </Press>
+  );
+});
 
 /**
  * A path the user can type, with Browse to pick it on the computer.

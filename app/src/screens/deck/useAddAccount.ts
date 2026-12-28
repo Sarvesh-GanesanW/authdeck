@@ -8,10 +8,11 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import type { AccountView } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart } from '../../auth/useVault';
 
 export function useAddAccount(onAdded: (added: AccountView[]) => void): () => void {
-  const vault = useVault();
+  const status = useVaultPart((v) => v.status);
+  const accounts = useVaultPart((v) => v.accounts);
   const surface = useAuthUi((s) => s.surface);
   /** Account ids before the sheet opened; null when not waiting on the sheet. */
   const known = useRef<Set<string> | null>(null);
@@ -22,11 +23,10 @@ export function useAddAccount(onAdded: (added: AccountView[]) => void): () => vo
     if (!known.current || surface !== null) return;
     const before = known.current;
     known.current = null;
-    const added = vault.accounts.filter((a) => !before.has(a.id));
+    const added = accounts.filter((a) => !before.has(a.id));
     if (added.length > 0) report.current(added);
-  }, [surface, vault.accounts]);
+  }, [surface, accounts]);
 
-  const { accounts, status } = vault;
   return useCallback(() => {
     // Without a vault there is nowhere to add an account yet: set one up first.
     if (status === 'none') {

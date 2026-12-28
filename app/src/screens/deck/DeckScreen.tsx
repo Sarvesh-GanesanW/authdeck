@@ -3,14 +3,14 @@
  * reaches to every edge of the screen. Pages swipe; Edit lets the keys be changed, added, dragged and
  * removed; holding a key opens a menu. When the computer drops, the keys lose their colours.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import { useSharedValue, withSpring } from 'react-native-reanimated';
+import { type SharedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { AccountView } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions, vaultNow } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { sounds } from '../../lib/sounds';
 import { connection } from '../../net/connection';
@@ -19,7 +19,7 @@ import { type Deck, type DeckKey, MAX_SLOTS, type Page, newId } from '../../stat
 import { entryFor, needsRepair, useActiveComputer, useActiveDeck, useStore } from '../../state/store';
 import { withAccountKeys } from '../../state/templates';
 import { useUi } from '../../state/ui';
-import { springs } from '../../theme/motion';
+import { timings } from '../../theme/motion';
 import { IN_DECK } from '../../platform/deviceNoun';
 import { ContextMenu, type MenuItem, type Point, type Rect } from '../../ui/ContextMenu';
 import { useInert, webProps } from '../../ui/keyboard';
@@ -28,6 +28,7 @@ import { PrimaryButton } from '../../ui/controls';
 import { Keycap } from '../../ui/Keycap';
 import { Art, Pictured, Sign } from '../../ui/art';
 import { Panel } from '../../ui/Panel';
+import { useLast } from '../../ui/Sheet';
 import { DottedPaper, LINE } from '../../ui/paper';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
@@ -35,6 +36,7 @@ import { KeyInspectorPane, KeyInspectorSheet } from '../edit/KeyInspector';
 import { PageSettingsSheet } from '../edit/PageSettingsSheet';
 import { ComputerSheet } from '../settings/ComputerSheet';
 import { SettingsSheet } from '../settings/SettingsSheet';
+import { CountdownMoves } from './countdown';
 import { Fill, HeaderButton, HeaderPlateButton, headerMetrics } from './HeaderButton';
 import { MoveKeySheet } from './MoveKeySheet';
 import { otpFaces } from './OtpFace';
@@ -106,14 +108,11 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
   const computer = useActiveComputer();
   const platform = computer?.platform ?? 'macos';
-  const settings = useStore((s) => s.settings);
+  const sublegends = useStore((s) => s.settings.sublegends);
   const storedIndex = useStore((s) => entryFor(s.pageIndex, agentId) ?? 0);
   const status = useLive((s) => s.status);
-  const frontAppId = useLive((s) => s.focus?.appId ?? null);
-  const vault = useVault();
-  const vaultRef = useRef(vault);
-  vaultRef.current = vault;
-  useTwoFaPage(agentId, deck, vault.status, vault.accounts);
+  const vaultStatus = useVaultPart((v) => v.status);
+  const appLock = useVaultPart((v) => v.appLock);
 
   const pages = deck.pages;
   const index = clampIndex(storedIndex, pages.length);
@@ -136,6 +135,10 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const [showSettings, setShowSettings] = useState(false);
   const [showComputers, setShowComputers] = useState(false);
 
+  // Their sheets are still there while they leave.
+  const lastMoving = useLast(moving);
+  const lastPageOptions = useLast(pageOptions);
+
   const deckRef = useRef(deck);
   deckRef.current = deck;
   const editingRef = useRef(editing);
@@ -147,7 +150,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       const to = clampIndex(i, (entryFor(useStore.getState().decks, agentId) ?? deckRef.current).pages.length);
       // The slide starts first, so the re-render the new index causes runs while it moves.
       target.value = to;
-      pos.value = withSpring(to, springs.smooth);
+      pos.value = withTiming(to, timings.open);
       useStore.getState().setPageIndex(agentId, to);
     },
     [agentId, pos, target],
@@ -158,16 +161,9 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     if (storedIndex !== index) useStore.getState().setPageIndex(agentId, index);
     if (target.value !== index) {
       target.value = index;
-      pos.value = withSpring(index, springs.smooth);
+      pos.value = withTiming(index, timings.open);
     }
   }, [agentId, index, storedIndex, pos, target]);
-
-  // Bring a page forward when its linked app comes to the front on the computer.
-  useEffect(() => {
-    if (!settings.autoSwitch || editingRef.current || !frontAppId) return;
-    const found = deckRef.current.pages.findIndex((p) => p.focusApp?.appId === frontAppId);
-    if (found >= 0 && found !== target.value) goTo(found);
-  }, [frontAppId, settings.autoSwitch, goTo, target]);
 
   const selected = findKey(deck, editing ? selectedId : null);
   // A selection that no longer exists (removed, undone elsewhere) is dropped.
@@ -185,12 +181,12 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
   /** Runs a change to the deck's keys once app lock (if on) has been passed; see editGate.ts. */
   const guarded = useCallback((change: () => void) => {
-    void afterEditUnlock(vaultRef.current.requireUnlock, change, (message) =>
+    void afterEditUnlock(vaultActions.requireUnlock, change, (message) =>
       useLive.getState().showToast({ tone: 'info', title: 'The deck stays as it is', detail: message }),
     );
   }, []);
   // Page settings can be open outside edit mode (a long press on a tab), so they close on lock too.
-  const leaveEditing = mustLeaveEditing(editing || pageOptions !== null, vault);
+  const leaveEditing = mustLeaveEditing(editing || pageOptions !== null, { appLock, status: vaultStatus });
   useEffect(() => {
     if (!leaveEditing) return;
     stopEditing();
@@ -214,7 +210,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       if (!p || !key) return;
       haptics.tick();
       useStore.getState().setKey(agentId, pageId, index, null);
-      if (selectedId === key.id) setSelectedId(null);
+      setSelectedId((id) => (id === key.id ? null : id));
       useLive.getState().showToast({
         tone: 'info',
         title: `Removed ${key.label || 'the key'}`,
@@ -233,7 +229,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         },
       });
     },
-    [agentId, selectedId],
+    [agentId],
   );
 
   const duplicateKey = useCallback(
@@ -271,7 +267,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         return;
       }
       haptics.press();
-      if (key.otp) void typeOtpCode(key, vaultRef.current, name);
+      if (key.otp) void typeOtpCode(key, vaultNow(), name);
       else void connection.runKey(key, p);
     },
     [name],
@@ -393,7 +389,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
 
   const paneOpen = wide && editing && !!selected;
   const dimmed = status !== 'online';
-  const showSublegend = settings.sublegends && !compact;
+  const showSublegend = sublegends && !compact;
   const onPlateLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     const shown = Dimensions.get('window');
@@ -420,7 +416,10 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const gridH = Math.max(0, plate.height - trayPad.top - trayPad.bottom);
 
   // A 2FA page before there is a vault says what it is for; the deck's refusal panel stands alone.
-  const offerSetup = vault.status === 'none' && status !== 'unauthorized';
+  const offerSetup = vaultStatus === 'none' && status !== 'unauthorized';
+  // The page on screen changes first. The ones beside it follow when there is time.
+  const editingAside = useDeferredValue(editing);
+  const dimmedAside = useDeferredValue(dimmed);
   const renderPage = useCallback(
     (i: number, current: boolean) => {
       const p = deckRef.current.pages[i];
@@ -431,10 +430,9 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
           page={p}
           width={gridW}
           height={gridH}
-          editing={editing}
-          current={current}
+          editing={current ? editing : editingAside}
           selectedId={selectedId}
-          dimmed={dimmed}
+          dimmed={current ? dimmed : dimmedAside}
           platform={platform}
           showSublegend={showSublegend}
           onKeyPress={onKeyPress}
@@ -454,7 +452,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     },
     // `deck` is listed so pages re-render when their keys change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [agentId, deck, gridW, gridH, editing, selectedId, dimmed, platform, showSublegend, onKeyPress, onKeyMenu, removeKey, onSocketPress, onAddAccount, offerSetup],
+    [agentId, deck, gridW, gridH, editing, editingAside, selectedId, dimmed, dimmedAside, platform, showSublegend, onKeyPress, onKeyMenu, removeKey, onSocketPress, onAddAccount, offerSetup],
   );
 
   // The one-row header: every control keeps its size and only the page tabs give up width; the
@@ -497,7 +495,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   }, [twoRowHeader, compact]);
 
   // VaultControls draws nothing until there is a vault.
-  const vaultShown = hasOtp(pages[index]) && (vault.status === 'open' || vault.status === 'locked');
+  const vaultShown = hasOtp(pages[index]) && (vaultStatus === 'open' || vaultStatus === 'locked');
   const tabs = (
     <PageTabs
       pages={pages}
@@ -516,7 +514,6 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
       compact={compact}
       stretch={twoRowHeader}
       grow={compact}
-      frontAppId={frontAppId}
       onRoom={twoRowHeader ? undefined : onTabsRoom}
     />
   );
@@ -548,6 +545,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
   const unseen = useInert(true);
 
   return (
+    <CountdownMoves pos={pos}>
     <View
       ref={covered}
       {...webProps({ onContextMenu: onDeckMenu })}
@@ -652,7 +650,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
               tone={cw.caps[menu.key.color] ?? cw.caps.alpha}
               label={menu.key.label}
               icon={menu.key.icon}
-              {...(menu.key.otp ? otpFaces(menu.key, cw.caps[menu.key.color] ?? cw.caps.alpha, menu.rect.width, menu.rect.height, true) : null)}
+              {...(menu.key.otp ? otpFaces(menu.key, cw.caps[menu.key.color] ?? cw.caps.alpha, menu.rect.width, menu.rect.height) : null)}
             />
           ) : null
         }
@@ -666,14 +664,15 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         onClose={() => setPageMenu(null)}
       />
 
-      {moving ? (
+      {lastMoving ? (
         <MoveKeySheet
-          visible
-          keyLabel={moving.label}
+          visible={moving !== null}
+          keyLabel={lastMoving.label}
           pages={pages}
-          fromPageId={moving.pageId}
+          fromPageId={lastMoving.pageId}
           onClose={() => setMoving(null)}
           onPick={(toPageId) => {
+            if (!moving) return;
             const ok = useStore.getState().moveKeyToPage(agentId, moving.pageId, moving.index, toPageId);
             const to = deckRef.current.pages.find((p) => p.id === toPageId);
             setMoving(null);
@@ -686,14 +685,50 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         />
       ) : null}
 
-      {pageOptions ? (
-        <PageSettingsSheet visible agentId={agentId} pageId={pageOptions} onClose={() => setPageOptions(null)} />
+      {lastPageOptions ? (
+        <PageSettingsSheet visible={pageOptions !== null} agentId={agentId} pageId={lastPageOptions} onClose={() => setPageOptions(null)} />
       ) : null}
       <SettingsSheet visible={showSettings} onClose={() => setShowSettings(false)} />
       <ComputerSheet visible={showComputers} onClose={() => setShowComputers(false)} />
       <OutputSheet />
+      <Followers agentId={agentId} deck={deck} deckRef={deckRef} editingRef={editingRef} target={target} goTo={goTo} />
     </View>
+    </CountdownMoves>
   );
+}
+
+/**
+ * What follows the vault and the computer to change the deck by itself. It draws nothing, and the deck
+ * isn't drawn anew each time another window comes to the front on the computer.
+ */
+function Followers({
+  agentId,
+  deck,
+  deckRef,
+  editingRef,
+  target,
+  goTo,
+}: {
+  agentId: string;
+  deck: Deck;
+  deckRef: RefObject<Deck>;
+  editingRef: RefObject<boolean>;
+  target: SharedValue<number>;
+  goTo: (page: number) => void;
+}) {
+  const status = useVaultPart((v) => v.status);
+  const accounts = useVaultPart((v) => v.accounts);
+  useTwoFaPage(agentId, deck, status, accounts);
+
+  const autoSwitch = useStore((s) => s.settings.autoSwitch);
+  const frontAppId = useLive((s) => s.focus?.appId ?? null);
+  // Bring a page forward when its linked app comes to the front on the computer.
+  useEffect(() => {
+    if (!autoSwitch || editingRef.current || !frontAppId) return;
+    const found = deckRef.current.pages.findIndex((p) => p.focusApp?.appId === frontAppId);
+    if (found >= 0 && found !== target.value) goTo(found);
+  }, [frontAppId, autoSwitch, goTo, target, deckRef, editingRef]);
+  return null;
 }
 
 /**

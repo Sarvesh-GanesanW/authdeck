@@ -200,7 +200,7 @@ function PreviewAndLabel({ keyData, onLabel }: { keyData: DeckKey; onLabel: (lab
           sublegend={sub || undefined}
           sublegendCode={sublegendIsCode(keyData.action)}
           icon={keyData.icon}
-          {...(keyData.otp ? otpFaces(keyData, cw.caps[keyData.color], capW, capH, true) : null)}
+          {...(keyData.otp ? otpFaces(keyData, cw.caps[keyData.color], capW, capH) : null)}
         />
       </View>
       <View style={{ flex: 1 }}>

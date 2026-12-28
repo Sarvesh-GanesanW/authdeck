@@ -1,14 +1,14 @@
 /** Full output of a background command, opened from the result banner. */
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 
 import { formatDuration } from '../../lib/describe';
 import { type CommandOutput, useLive } from '../../state/live';
 import { GhostButton } from '../../ui/controls';
 import { Glyph } from '../../ui/Icon';
 import { Well } from '../../ui/Panel';
-import { Sheet } from '../../ui/Sheet';
+import { Sheet, SheetScroll } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway } from '../../ui/theme';
 
@@ -63,7 +63,7 @@ export function OutputSheet() {
           </Text>
         </View>
         <Well style={{ flex: 1 }}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14 }}>
+          <SheetScroll style={{ flex: 1 }} contentContainerStyle={{ padding: 14 }}>
             {shown?.output ? (
               <Text variant="mono" selectable>
                 {shown.output}
@@ -71,7 +71,7 @@ export function OutputSheet() {
             ) : (
               <Text tone="dim">The command printed nothing.</Text>
             )}
-          </ScrollView>
+          </SheetScroll>
         </Well>
         {shown && shown.output.length >= OUTPUT_TAIL_CHARS ? (
           <Text variant="caption" tone="faint">

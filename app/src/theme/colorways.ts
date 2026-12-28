@@ -21,6 +21,19 @@ export interface CapTone extends PlateTone {
   sub: string;
 }
 
+/** How much of an offline key is pale paper; the rest is a breath of its own colour. */
+const PALE_SHARE = 0.65;
+
+/** The plate of a key while its computer is away. */
+export function paleTone(tone: Pick<PlateTone, 'fill' | 'line'>, cw: Pick<Colorway, 'soft' | 'lineQuiet'>): { fill: string; line: string } {
+  const [paper, own] = [cw.soft, tone.fill].map((c) => Number.parseInt(c.slice(1), 16)) as [number, number];
+  let mixed = 0;
+  for (const shift of [16, 8, 0]) {
+    mixed |= Math.round(((paper >> shift) & 255) * PALE_SHARE + ((own >> shift) & 255) * (1 - PALE_SHARE)) << shift;
+  }
+  return { fill: `#${mixed.toString(16).padStart(6, '0')}`, line: cw.lineQuiet };
+}
+
 export type ColorwayId = 'graphite' | 'paper' | 'tide';
 
 export interface Colorway {

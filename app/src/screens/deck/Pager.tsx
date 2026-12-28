@@ -3,9 +3,9 @@
  * spring that carries the release velocity, like the iOS home screen.
  * The pages within KEEP_AROUND of the one at rest stay mounted, so a switch to a nearby page only
  * slides views that already exist. Pages joining that range are built after the pages come to
- * rest, as a low-priority transition that a swipe or a tap interrupts.
+ * rest, one after the other in quiet moments, as a low-priority transition that a swipe or a tap interrupts.
  */
-import { type ReactNode, startTransition, useEffect, useState } from 'react';
+import { type ReactNode, startTransition, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -14,12 +14,13 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { rubberBand, springs } from '../../theme/motion';
+import { whenIdle } from '../../lib/idle';
+import { loose, rubberBand } from '../../theme/motion';
 import { useInert } from '../../ui/keyboard';
+import { OnScreen, PageNear, PageShown } from './pageSeen';
 
 const PAGE_GAP = 48;
 /**
@@ -72,14 +73,14 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
       to = Math.max(from - 1, Math.min(from + 1, to));
       to = Math.max(0, Math.min(count - 1, to));
       target.value = to;
-      pos.value = withSpring(to, { ...springs.smooth, velocity: v });
+      pos.value = loose(to, v);
       if (to !== from) scheduleOnRN(onIndex, to);
     },
     onFinalize: (e) => {
       'worklet';
       // A cancelled swipe (e.g. a key drag took over) must still come to rest on a page.
       if (e.canceled && Math.abs(pos.value - Math.round(pos.value)) > 0.001) {
-        pos.value = withSpring(Math.max(0, Math.min(count - 1, Math.round(pos.value))), springs.smooth);
+        pos.value = loose(Math.max(0, Math.min(count - 1, Math.round(pos.value))), 0);
       }
     },
   });
@@ -92,8 +93,7 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
   const [reach, setReach] = useState(0);
   useEffect(() => {
     if (reach >= KEEP_AROUND) return;
-    const frame = requestAnimationFrame(() => startTransition(() => setReach((r) => Math.min(KEEP_AROUND, r + 1))));
-    return () => cancelAnimationFrame(frame);
+    return whenIdle(() => startTransition(() => setReach((r) => Math.min(KEEP_AROUND, r + 1))));
   }, [reach]);
   useAnimatedReaction(
     () => (pos.value === target.value ? target.value : null),
@@ -111,7 +111,7 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
     <GestureDetector gesture={pan}>
       <View style={{ width, height }}>
         {mounted.map((i) => (
-          <PageSlot key={pageKey(i)} i={i} current={i === index} pos={pos} stride={stride} width={width} height={height}>
+          <PageSlot key={pageKey(i)} i={i} away={Math.abs(i - index)} pos={pos} stride={stride} width={width} height={height}>
             {renderPage(i, i === index)}
           </PageSlot>
         ))}
@@ -122,7 +122,7 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
 
 function PageSlot({
   i,
-  current,
+  away,
   pos,
   stride,
   width,
@@ -130,7 +130,8 @@ function PageSlot({
   children,
 }: {
   i: number;
-  current: boolean;
+  /** Pages between this one and the one on screen. */
+  away: number;
   pos: SharedValue<number>;
   stride: number;
   width: number;
@@ -138,6 +139,9 @@ function PageSlot({
   children: ReactNode;
 }) {
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: (i - pos.value) * stride }] }));
+  const current = away === 0;
+  const onScreen = useRef(current);
+  onScreen.current = current;
   // In a window the Tab key would otherwise walk through the pages off to the side.
   const aside = useInert(!current);
   return (
@@ -147,7 +151,11 @@ function PageSlot({
       importantForAccessibility={current ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!current}
     >
-      {children}
+      <OnScreen.Provider value={onScreen}>
+        <PageNear.Provider value={away <= 1}>
+          <PageShown.Provider value={current}>{children}</PageShown.Provider>
+        </PageNear.Provider>
+      </OnScreen.Provider>
     </Animated.View>
   );
 }

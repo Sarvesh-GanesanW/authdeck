@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CAP_COLORS, COLORWAY_LIST, COLORWAYS, type Colorway } from '../src/theme/colorways';
+import { CAP_COLORS, COLORWAY_LIST, COLORWAYS, type Colorway, paleTone } from '../src/theme/colorways';
 
 type Rgb = [number, number, number];
 
@@ -26,9 +26,6 @@ function ratio(a: Rgb, b: Rgb): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
   return (hi + 0.05) / (lo + 0.05);
 }
-
-/** `over` laid on `under` with an opacity. */
-const blend = (over: Rgb, under: Rgb, alpha: number): Rgb => over.map((v, i) => v * alpha + under[i]! * (1 - alpha)) as Rgb;
 
 function readable(cw: Colorway, what: string, ink: string, paper: string | Rgb, least: number) {
   const r = ratio(rgb(ink), typeof paper === 'string' ? rgb(paper) : paper);
@@ -90,8 +87,7 @@ describe('colour schemes', () => {
           for (const [what, ink] of Object.entries({ 'running line': cw.link, 'green dot': cw.ok, 'red dot': cw.danger, 'copper time': cw.warn })) {
             readable(cw, `${what} on ${tone.name}`, ink, tone.fill, 3);
           }
-          // An offline key has pale paper laid over it, 65 in 100 (offFill in ui/Keycap).
-          readable(cw, `offline label on ${tone.name}`, cw.textFaint, blend(rgb(cw.soft), rgb(tone.fill), 0xa6 / 255), 4.5);
+          readable(cw, `offline label on ${tone.name}`, cw.textFaint, paleTone(tone, cw).fill, 4.5);
           // The outline carries the shape of the key.
           readable(cw, `line around ${tone.name}`, tone.line, cw.page, 3);
         }

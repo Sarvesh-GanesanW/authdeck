@@ -4,24 +4,21 @@
  * point down; nothing else moves.
  */
 import { type ReactNode, useEffect, useState } from 'react';
-import { Pressable, type StyleProp, StyleSheet, TextInput, type TextInputProps, View, type ViewStyle } from 'react-native';
-import Animated, { interpolate, interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { type StyleProp, StyleSheet, TextInput, type TextInputProps, View, type ViewStyle } from 'react-native';
+import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { IN_DECK } from '../platform/deviceNoun';
 import { haptics } from '../lib/haptics';
 import { sounds } from '../lib/sounds';
 import { CAP_COLORS, type CapColor, type PlateTone } from '../theme/colorways';
-import { springs, timings } from '../theme/motion';
+import { springs } from '../theme/motion';
 import { fonts } from '../theme/type';
 import { Glyph, type GlyphName } from './Icon';
-import { Outline, Plate, RADIUS } from './paper';
+import { Outline, Plate } from './paper';
 import { Text } from './Text';
 import { ON_WEB, useFirstFocus } from './keyboard';
 import { useColorway } from './theme';
-
-const APressable = Animated.createAnimatedComponent(Pressable);
-
-type Role = 'button' | 'radio' | 'switch' | 'link' | 'tab' | 'checkbox' | 'menuitem';
+import { type Role, Touch, TouchPlate } from './touch';
 
 /** The smallest side of anything pressed with a finger. In the computer deck a mouse presses it. */
 export const TOUCH = IN_DECK ? 36 : 44;
@@ -30,34 +27,7 @@ const BUTTON = IN_DECK ? 40 : 48;
 /** Height of a button that belongs to one row. */
 const SMALL_BUTTON = IN_DECK ? 32 : TOUCH;
 
-const HOVER_SHADE = 0.045;
-const PRESS_SHADE = 0.09;
-
-/** How far a control is pressed (0 to 1) and shaded: a little under a mouse, more while pressed. */
-function useShade() {
-  const press = useSharedValue(0);
-  const hover = useSharedValue(0);
-  const shade = useAnimatedStyle(() => ({ opacity: Math.max(press.value * PRESS_SHADE, hover.value * HOVER_SHADE) }));
-  return {
-    press,
-    shade,
-    hovers: {
-      onHoverIn: () => {
-        hover.value = withTiming(1, timings.fade);
-      },
-      onHoverOut: () => {
-        hover.value = withTiming(0, timings.fade);
-      },
-    },
-  };
-}
-
-/** The same state under the names the browser reads; it passes over `accessibilityState`. */
-function ariaState(state?: { selected?: boolean; checked?: boolean }, busy?: boolean) {
-  return { 'aria-selected': state?.selected, 'aria-checked': state?.checked, 'aria-busy': busy };
-}
-
-/** Pressable that steps back a little under the finger, for things without a plate (rows, links, tiles). */
+/** Steps back a little under the finger, for things without a plate (rows, links, tiles). */
 export function Press({
   onPress,
   disabled,
@@ -77,33 +47,21 @@ export function Press({
   accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
   hitSlop?: number;
 }) {
-  const cw = useColorway();
-  const { press: p, shade, hovers } = useShade();
-  const anim = useAnimatedStyle(() => ({ opacity: interpolate(p.value, [0, 1], [1, 0.6]) }));
   return (
-    <APressable
+    <Touch
       onPress={onPress}
       disabled={disabled}
       hitSlop={hitSlop}
-      {...hovers}
-      onPressIn={() => {
-        p.value = withTiming(1, timings.press);
-      }}
-      onPressOut={() => {
-        p.value = withTiming(0, timings.fade);
-      }}
+      dim={0.6}
+      // A link says so by its line; everything else shades.
+      shade={accessibilityRole === 'link' ? 0 : undefined}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled, ...accessibilityState }}
-      {...ariaState(accessibilityState)}
-      style={[style, anim, disabled ? { opacity: 0.5 } : null]}
+      accessibilityState={accessibilityState}
+      style={style}
     >
-      {/* A link says so by its line; everything else shades where the mouse rests. */}
-      {accessibilityRole === 'link' ? null : (
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text, borderRadius: RADIUS }, shade]} />
-      )}
       {children}
-    </APressable>
+    </Touch>
   );
 }
 
@@ -135,33 +93,22 @@ export function PressPlate({
   hitSlop?: number;
 }) {
   const cw = useColorway();
-  const { press: p, shade, hovers } = useShade();
-  const travel = useAnimatedStyle(() => ({ transform: [{ translateY: p.value }] }));
   return (
-    <Pressable
+    <TouchPlate
+      fill={disabled ? cw.soft : tone.fill}
+      line={disabled ? cw.lineQuiet : tone.line}
       onPress={onPress}
+      onPressIn={sounds.tick}
       disabled={disabled || busy}
       hitSlop={hitSlop}
-      {...hovers}
-      onPressIn={() => {
-        p.value = withTiming(1, timings.press);
-        sounds.tick();
-      }}
-      onPressOut={() => {
-        p.value = withTiming(0, timings.fade);
-      }}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: disabled || busy, busy, ...accessibilityState }}
-      {...ariaState(accessibilityState, busy)}
+      accessibilityState={{ busy, ...accessibilityState }}
       style={style}
+      contentStyle={contentStyle}
     >
-      <Animated.View style={[{ flexGrow: 1 }, travel]}>
-        <Plate fill={disabled ? cw.soft : tone.fill} line={disabled ? cw.lineQuiet : tone.line} />
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text, borderRadius: RADIUS }, shade]} />
-        <View style={[{ flexGrow: 1 }, contentStyle]}>{children}</View>
-      </Animated.View>
-    </Pressable>
+      {children}
+    </TouchPlate>
   );
 }
 
@@ -264,28 +211,19 @@ export function IconButton({
   disabled?: boolean;
 }) {
   const cw = useColorway();
-  const { press: p, shade, hovers } = useShade();
   return (
-    <Pressable
+    <Touch
       onPress={onPress}
+      onPressIn={sounds.tick}
       disabled={disabled}
-      {...hovers}
-      onPressIn={() => {
-        p.value = withTiming(1, timings.press);
-        sounds.tick();
-      }}
-      onPressOut={() => {
-        p.value = withTiming(0, timings.fade);
-      }}
+      off={1}
       hitSlop={4}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      style={[styles.center, { width: TOUCH, height: TOUCH, borderRadius: RADIUS }]}
+      style={[styles.center, { width: TOUCH, height: TOUCH }]}
     >
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.text, borderRadius: RADIUS }, shade]} />
       <Glyph name={icon} size={IN_DECK ? 18 : 20} color={disabled ? cw.lineQuiet : (tint ?? cw.text)} />
-    </Pressable>
+    </Touch>
   );
 }
 
@@ -321,7 +259,8 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
     transform: [{ translateX: v.value * SWITCH_TRAVEL }],
   }));
   return (
-    <Pressable
+    <Touch
+      shade={0}
       onPress={() => {
         haptics.tick();
         onChange(!value);
@@ -331,7 +270,6 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: value }}
-      {...ariaState({ checked: value })}
       hitSlop={4}
       style={{ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center' }}
     >
@@ -340,7 +278,7 @@ export function Switch({ value, onChange, label }: { value: boolean; onChange: (
       >
         <Animated.View style={[{ marginLeft: SWITCH.inset, width: SWITCH.knob, height: SWITCH.knob, borderRadius: SWITCH.knob / 2 }, knob]} />
       </Animated.View>
-    </Pressable>
+    </Touch>
   );
 }
 

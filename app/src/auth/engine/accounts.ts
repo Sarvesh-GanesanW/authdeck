@@ -84,6 +84,19 @@ export function toAccountView(account: OpenAccount, team: string | null): Accoun
   };
 }
 
+/**
+ * The accounts as the screens have them already, where nothing about them changed: the vault is published
+ * after every sync, and a list that is the same one is not drawn again.
+ */
+export function keptViews(was: AccountView[], now: AccountView[]): AccountView[] {
+  const known = new Map(was.map((a) => [a.id, a]));
+  const kept = now.map((a) => {
+    const before = known.get(a.id);
+    return before && (Object.keys(a) as (keyof AccountView)[]).every((k) => a[k] === before[k]) ? before : a;
+  });
+  return kept.length === was.length && kept.every((a, i) => a === was[i]) ? was : kept;
+}
+
 /** The user's order: deck position first, then name, so accounts without one sort predictably. */
 export function sortAccounts(accounts: OpenAccount[]): OpenAccount[] {
   const position = (a: OpenAccount) => a.record.position ?? Number.MAX_SAFE_INTEGER;

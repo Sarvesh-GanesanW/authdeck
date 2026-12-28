@@ -37,11 +37,12 @@ import { fontAssets } from './theme/type';
 import { useBrowserLook } from './ui/browserLook';
 import { GhostButton, LinkButton, PrimaryButton } from './ui/controls';
 import { KeyWords } from './ui/KeyWords';
+import { LayerHost, useCovered } from './ui/layers';
 import { Text } from './ui/Text';
 import { ToastHost } from './ui/Toast';
 import { WindowBar } from './ui/WindowBar';
 import { PanelFace } from './ui/Panel';
-import { useColorway } from './ui/theme';
+import { LookProvider, useColorway } from './ui/theme';
 
 /** Samples stay out of release builds: they are required only where the condition can be true. */
 const TransferShots =
@@ -52,6 +53,14 @@ const TransferShots =
 const KEEP_AWAKE_TAG = 'authdeck';
 
 export default function App() {
+  return (
+    <LookProvider>
+      <Shell />
+    </LookProvider>
+  );
+}
+
+function Shell() {
   // A font that fails to load falls back to the system font rather than holding the splash.
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
@@ -323,6 +332,16 @@ function ConnectNotice() {
   );
 }
 
+/** Everything a sheet or a menu lies over. A screen reader leaves it alone meanwhile. */
+function UnderLayers({ children }: { children: ReactNode }) {
+  const covered = useCovered();
+  return (
+    <View style={styles.fill} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}>
+      {children}
+    </View>
+  );
+}
+
 function Root() {
   const cw = useColorway();
   // Pairing never switches computers on its own, so a saved computer may not be the active one yet.
@@ -371,14 +390,17 @@ function Root() {
   return (
     <View style={styles.fill}>
       <StatusBar style={cw.dark ? 'light' : 'dark'} />
-      <View style={[styles.fill, { backgroundColor: cw.page }]}>
-        {showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}
-      </View>
-      <AuthHost />
-      {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
-      <ConnectNotice />
-      {TransferShots ? <TransferShots /> : null}
-      <ToastHost />
+      <UnderLayers>
+        <View style={[styles.fill, { backgroundColor: cw.page }]}>
+          {showPair ? deckBridge ? <DeckPairing bridge={deckBridge} /> : <PairScreen /> : <DeckScreen />}
+        </View>
+        <AuthHost />
+        {deckBridge ? <DeckHost bridge={deckBridge} /> : <TransferHost />}
+        <ConnectNotice />
+        {TransferShots ? <TransferShots /> : null}
+        <ToastHost />
+      </UnderLayers>
+      <LayerHost />
     </View>
   );
 }

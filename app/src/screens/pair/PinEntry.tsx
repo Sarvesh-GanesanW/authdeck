@@ -7,7 +7,7 @@ import { Platform, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import type { KeyIcon } from '../../state/model';
-import { springs } from '../../theme/motion';
+import { springs, timings } from '../../theme/motion';
 import { fonts } from '../../theme/type';
 import { Glyph, type GlyphName } from '../../ui/Icon';
 import { Keycap } from '../../ui/Keycap';
@@ -119,7 +119,7 @@ function PinSlots({
   }, [shakeTick, shake]);
 
   useEffect(() => {
-    pulse.value = busy ? withSequence(withTiming(0.55, { duration: 380 }), withSpring(1, springs.smooth)) : withSpring(1, springs.smooth);
+    pulse.value = busy ? withSequence(withTiming(0.55, { duration: 380 }), withTiming(1, timings.open)) : withTiming(1, timings.open);
   }, [busy, pulse]);
 
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: shake.value }], opacity: pulse.value }));

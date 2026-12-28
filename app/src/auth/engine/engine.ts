@@ -43,7 +43,7 @@ import { buildRecoverySetFromPhrase, generateRecoveryPhrase, recoveryKeysFromPhr
 import { replayVault, type ReplayOptions, type VaultState } from '../../vault/replay';
 import { ownSealProofs, sealProofShapeProblem, type SealProof, type SealVerdicts } from '../../vault/sealProof';
 import { checkRollback, findForks, type RememberedHeads } from '../../vault/rollback';
-import { accountProblems, accountTitle, nextPosition, toAccountRecord, toAccountView } from './accounts';
+import { accountProblems, accountTitle, keptViews, nextPosition, toAccountRecord, toAccountView } from './accounts';
 import { listCaughtChanges, reapplyActions } from './caught';
 import { scanQr } from './importer';
 import { JoinController, JoinIntercepted, JoinNotApproved, type ApproverOffer } from './join';
@@ -561,34 +561,33 @@ class VaultEngine {
   private publish(): void {
     const live = useLive.getState();
     const { warnings, secretsPaused } = this.warnings();
-    useEngineVault.setState(
-      buildSnapshot({
-        loaded: this.loaded,
-        prefs: this.prefs,
-        state: this.state,
-        open: this.session?.vault ?? null,
-        thisDevice: this.prefs.deviceId,
-        folderRejections: this.folderRejections,
-        readAt: this.readAt,
-        phrasePending: this.phrasePending,
-        replacing: this.replacing,
-        rollbackWarning: this.rollbackWarning,
-        lockAt: this.lockAt,
-        computerName: live.agent?.name ?? null,
-        computerOnline: live.status === 'online',
-        heardAt: this.beacons?.heardAt ?? {},
-        forked: new Set(Object.keys(this.state?.forked ?? {})),
-        warnings,
-        secretsPaused,
-        removed: this.removedText(),
-        appLockBlocked: this.lockBlocked,
-        heldRemoval: this.heldRemoval() !== null,
-        logs: this.logs,
-        handledCaught: this.handledCaught,
-        sealProofs: this.sealProofs,
-        sealVerdicts: this.sealVerdicts,
-      }),
-    );
+    const next = buildSnapshot({
+      loaded: this.loaded,
+      prefs: this.prefs,
+      state: this.state,
+      open: this.session?.vault ?? null,
+      thisDevice: this.prefs.deviceId,
+      folderRejections: this.folderRejections,
+      readAt: this.readAt,
+      phrasePending: this.phrasePending,
+      replacing: this.replacing,
+      rollbackWarning: this.rollbackWarning,
+      lockAt: this.lockAt,
+      computerName: live.agent?.name ?? null,
+      computerOnline: live.status === 'online',
+      heardAt: this.beacons?.heardAt ?? {},
+      forked: new Set(Object.keys(this.state?.forked ?? {})),
+      warnings,
+      secretsPaused,
+      removed: this.removedText(),
+      appLockBlocked: this.lockBlocked,
+      heldRemoval: this.heldRemoval() !== null,
+      logs: this.logs,
+      handledCaught: this.handledCaught,
+      sealProofs: this.sealProofs,
+      sealVerdicts: this.sealVerdicts,
+    });
+    useEngineVault.setState({ ...next, accounts: keptViews(useEngineVault.getState().accounts, next.accounts) });
   }
 
   /** A background failure (sync, auto-open) the person should know about. */

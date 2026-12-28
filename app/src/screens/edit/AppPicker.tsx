@@ -1,15 +1,18 @@
 /** Choose one of the apps installed on the computer: a searchable grid with the apps' own icons. */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, type ListViewToken, StyleSheet, TextInput, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, type ListRenderItemInfo, type ListViewToken, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { haptics } from '../../lib/haptics';
 import { connection } from '../../net/connection';
 import { TAP, TAP_START } from '../../platform/deviceNoun';
 import type { AppEntry } from '../../protocol';
 import { useLive } from '../../state/live';
+import { arriving, SHORT } from '../../theme/motion';
 import { GhostButton, Press, PrimaryButton, TOUCH, useFieldText } from '../../ui/controls';
 import { AppIcon, Glyph } from '../../ui/Icon';
-import { SHORT_WINDOW, Sheet } from '../../ui/Sheet';
+import { SHORT_WINDOW, Sheet, SheetList } from '../../ui/Sheet';
+import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { Plate } from '../../ui/paper';
@@ -31,6 +34,8 @@ function useTileHeight(): number {
 }
 const TILE_GAP = 8;
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
+/** Enough tiles for the first look into the grid of a phone. */
+const FIRST_TILES = 15;
 
 interface AppPickerProps {
   visible: boolean;
@@ -111,7 +116,11 @@ function AppPickerSheet({ visible, onClose, onPick, title = 'Choose an app', sel
           />
         </View>
         <AppListState online={online} hasApps={!!apps} error={appsError} computerName={computerName} />
-        {apps ? <AppGrid apps={shown} chosen={chosen} onChoose={setChosen} query={query} /> : null}
+        {apps ? (
+          <Later>
+            <AppGrid apps={shown} chosen={chosen} onChoose={setChosen} query={query} />
+          </Later>
+        ) : null}
       </View>
     </Sheet>
   );
@@ -173,6 +182,13 @@ function AppGrid({ apps, chosen, onChoose, query }: { apps: AppEntry[]; chosen?:
     if (ids.length) void connection.loadIcons(ids);
   }).current;
 
+  const tileW = (width - TILE_GAP * (columns - 1)) / columns;
+  // Only the tiles whose mark changes are drawn again.
+  const tile = useCallback(
+    ({ item }: ListRenderItemInfo<AppEntry>) => <AppTile app={item} width={tileW} on={item.id === chosen} onChoose={onChoose} />,
+    [tileW, chosen, onChoose],
+  );
+
   if (apps.length === 0) {
     return (
       <Notice
@@ -184,9 +200,9 @@ function AppGrid({ apps, chosen, onChoose, query }: { apps: AppEntry[]; chosen?:
     );
   }
   return (
-    <View style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <Animated.View entering={arriving(FadeIn.duration(SHORT))} style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {width > 0 ? (
-        <FlatList
+        <SheetList
           key={columns}
           data={apps}
           numColumns={columns}
@@ -200,29 +216,25 @@ function AppGrid({ apps, chosen, onChoose, query }: { apps: AppEntry[]; chosen?:
           getItemLayout={(_, i) => ({ length: tileH + TILE_GAP, offset: (tileH + TILE_GAP) * i, index: i })}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABILITY}
-          renderItem={({ item }) => (
-            <AppTile
-              app={item}
-              width={(width - TILE_GAP * (columns - 1)) / columns}
-              on={item.id === chosen}
-              onPress={() => {
-                if (item.id !== chosen) haptics.tick();
-                onChoose(item.id);
-              }}
-            />
-          )}
+          initialNumToRender={Math.ceil(FIRST_TILES / columns)}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          renderItem={tile}
         />
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
-function AppTile({ app, width, on, onPress }: { app: AppEntry; width: number; on: boolean; onPress: () => void }) {
+const AppTile = memo(function AppTile({ app, width, on, onChoose }: { app: AppEntry; width: number; on: boolean; onChoose: (id: string) => void }) {
   const cw = useColorway();
   const tileH = useTileHeight();
   return (
     <Press
-      onPress={onPress}
+      onPress={() => {
+        if (!on) haptics.tick();
+        onChoose(app.id);
+      }}
       accessibilityRole="radio"
       accessibilityState={{ selected: on }}
       accessibilityLabel={app.detail ? `${app.name}, ${app.detail}` : app.name}
@@ -237,7 +249,7 @@ function AppTile({ app, width, on, onPress }: { app: AppEntry; width: number; on
       </Text>
     </Press>
   );
-}
+});
 
 export function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   const cw = useColorway();

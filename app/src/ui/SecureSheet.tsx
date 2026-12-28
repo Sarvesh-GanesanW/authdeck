@@ -1,13 +1,13 @@
 /**
  * A sheet for screens that show or take a secret: the recovery phrase, a 2FA setup key, an
- * account import. It looks and moves like Sheet, but draws in the app's own window rather than a
- * Modal window. On Android, blocking screenshots (FLAG_SECURE) applies to the app window only; a
- * Modal is a separate window the block doesn't reach, so a secret drawn there could be captured
- * by a screenshot or the recents thumbnail. One path on iOS too.
+ * account import. It looks and moves like Sheet, but blocks screenshots before it shows anything. On
+ * Android that block (FLAG_SECURE) covers the app's own window only, where every sheet of a phone is
+ * drawn (layers.tsx); one of React Native's Modals would be a window of its own, and a secret in it
+ * could be captured by a screenshot or the recents thumbnail.
  *
- * Render it only where AuthHost renders its surfaces, at the app root: the sheet covers the app
- * from there. While it is open, Modal sheets step aside (see useInWindowSheets in Sheet.tsx), so
- * none can sit above it.
+ * Render it only where AuthHost renders its surfaces, at the app root: in a browser the sheet covers
+ * the page from there. While it is open there, Modal sheets step aside (see useInWindowSheets in
+ * Sheet.tsx), so none can sit above it.
  */
 import * as ScreenCapture from 'expo-screen-capture';
 import { useEffect, useState } from 'react';
@@ -19,7 +19,7 @@ import { captureTestModes, type CaptureApi, SecureCapture, windowCaptureApi, wit
 import { Sheet, type SheetProps, useInWindowSheets } from './Sheet';
 import { Text } from './Text';
 
-/** Longer than the sheet's closing spring. */
+/** Longer than a sheet needs to leave. */
 const RELEASE_AFTER_CLOSE_MS = 800;
 
 /**
@@ -66,9 +66,10 @@ export function SecureSheet(props: Omit<SheetProps, 'inWindow'>) {
     return () => useInWindowSheets.setState((s) => ({ open: Math.max(0, s.open - 1) }));
   }, [props.visible]);
 
-  // The secret is drawn only once capture is blocked, or the person chose to see it anyway.
+  // The secret is drawn only once capture is blocked, or the person chose to see it anyway. The sheet sets
+  // out when that is decided, which takes a moment nobody notices, so it comes with everything in it.
   if (state.value === 'blocked' || state.value === 'shownAnyway') return <Sheet {...props} inWindow />;
-  if (state.value === 'pending') return <Sheet {...props} footer={undefined} inWindow>{null}</Sheet>;
+  if (state.value === 'pending') return <Sheet {...props} footer={undefined} inWindow ready={false}>{null}</Sheet>;
   return (
     <Sheet
       {...props}
