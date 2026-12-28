@@ -22,7 +22,7 @@ import { Later } from '../../ui/stands';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
 import { MacroEditor, StepEditor } from './ActionEditors';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart } from '../../auth/useVault';
 import { otpFaces } from '../deck/OtpFace';
 import {
   type ActionKind,
@@ -289,7 +289,7 @@ function WhenPressed({
 }) {
   const { action } = keyData;
   const kind = keyKind(keyData);
-  const accounts = useVault().accounts;
+  const accounts = useVaultPart((v) => v.accounts);
   // Remember what was typed for each kind, so switching back and forth loses nothing.
   const drafts = useRef<Partial<Record<ActionKind, Action>>>({});
   const onAction = (next: Action) => onKey((k) => ({ ...k, action: next }));

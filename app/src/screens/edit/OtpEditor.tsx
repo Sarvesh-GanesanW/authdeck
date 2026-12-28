@@ -7,7 +7,7 @@ import { View } from 'react-native';
 
 import type { AccountView } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { TAP } from '../../platform/deviceNoun';
 import { GhostButton, Press, PrimaryButton } from '../../ui/controls';
@@ -25,7 +25,8 @@ import { Notice } from './parts';
 const SEARCH_FROM = 6;
 
 export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (account: AccountView) => void }) {
-  const vault = useVault();
+  const status = useVaultPart((v) => v.status);
+  const accounts = useVaultPart((v) => v.accounts);
   const [query, setQuery] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
@@ -36,12 +37,12 @@ export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (a
 
   const shown = useMemo(() => {
     const q = searchable(query);
-    if (!q) return vault.accounts;
-    return vault.accounts.filter((a) => searchable(`${a.issuer} ${a.label} ${a.team ?? ''}`).includes(q));
-  }, [vault.accounts, query]);
+    if (!q) return accounts;
+    return accounts.filter((a) => searchable(`${a.issuer} ${a.label} ${a.team ?? ''}`).includes(q));
+  }, [accounts, query]);
 
-  if (vault.status === 'loading') return <Text tone="dim">Opening the vault…</Text>;
-  if (vault.status === 'none') {
+  if (status === 'loading') return <Text tone="dim">Opening the vault…</Text>;
+  if (status === 'none') {
     return (
       <View style={{ gap: 14 }}>
         <Notice
@@ -54,12 +55,12 @@ export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (a
       </View>
     );
   }
-  if (vault.status === 'locked') {
+  if (status === 'locked') {
     const unlock = async () => {
       setUnlocking(true);
       setUnlockError(null);
       try {
-        await vault.unlock();
+        await vaultActions.unlock();
       } catch (e) {
         setUnlockError(e instanceof Error ? e.message : 'The vault stayed locked.');
       } finally {
@@ -79,8 +80,8 @@ export function OtpEditor({ accountId, onPick }: { accountId: string; onPick: (a
 
   return (
     <View style={{ gap: 12 }}>
-      {vault.accounts.length > SEARCH_FROM ? <SearchField value={query} onChange={setQuery} placeholder="Search accounts" /> : null}
-      {vault.accounts.length === 0 ? (
+      {accounts.length > SEARCH_FROM ? <SearchField value={query} onChange={setQuery} placeholder="Search accounts" /> : null}
+      {accounts.length === 0 ? (
         <Notice title="No accounts yet" detail="Add one from the site's 2FA setup page; the key then shows its code." />
       ) : shown.length === 0 ? (
         <Notice title={`No accounts match “${query}”`} detail="Check the spelling, or add the account." />

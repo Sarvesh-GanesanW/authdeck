@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { useAuthUi } from '../../auth/ui';
-import { useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
 import { MAX_SLOTS, MIN_SLOTS, type Page } from '../../state/model';
 import { entryFor, useStore } from '../../state/store';
@@ -189,11 +189,12 @@ const DEFAULT_PAGE_NAME = /^Page \d+$/;
  * fills in accounts added since. Without a vault it offers to set one up.
  */
 function TwoFactorSection({ page, onChange }: { page: Page; onChange: (fn: (p: Page) => Page) => void }) {
-  const vault = useVault();
+  const status = useVaultPart((v) => v.status);
+  const accounts = useVaultPart((v) => v.accounts);
   const [fillWhenOpen, setFillWhenOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [unlockError, setUnlockError] = useState<string | null>(null);
-  const missing = vault.accounts.filter((a) => !page.slots.some((k) => k?.otp?.accountId === a.id)).length;
+  const missing = accounts.filter((a) => !page.slots.some((k) => k?.otp?.accountId === a.id)).length;
 
   const fill = () => {
     let added = 0;
@@ -201,7 +202,7 @@ function TwoFactorSection({ page, onChange }: { page: Page; onChange: (fn: (p: P
     onChange((p) => {
       // A page still on its default name is named for what it now holds.
       const name = DEFAULT_PAGE_NAME.test(p.name) ? '2FA' : p.name;
-      const placed = withAccountKeys({ ...p, name, otp: true }, vault.accounts);
+      const placed = withAccountKeys({ ...p, name, otp: true }, accounts);
       added = placed.added;
       left = placed.left;
       return placed.page;
@@ -218,32 +219,32 @@ function TwoFactorSection({ page, onChange }: { page: Page; onChange: (fn: (p: P
 
   // A locked vault lists no accounts: unlock, then fill once the accounts are readable.
   useEffect(() => {
-    if (!fillWhenOpen || vault.status !== 'open') return;
+    if (!fillWhenOpen || status !== 'open') return;
     setFillWhenOpen(false);
     fill();
     // `fill` reads the accounts this render has; it runs once, right after unlocking.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fillWhenOpen, vault.status]);
+  }, [fillWhenOpen, status]);
 
   const unlockThenFill = async () => {
     setUnlockError(null);
     try {
-      await vault.unlock();
+      await vaultActions.unlock();
       setFillWhenOpen(true);
     } catch (e) {
       setUnlockError(e instanceof Error ? e.message : 'The vault stayed locked.');
     }
   };
 
-  if (vault.status === 'loading') return null;
-  if (vault.status === 'none') {
+  if (status === 'loading') return null;
+  if (status === 'none') {
     return (
       <SettingRow title="2FA page" detail="Set up the authenticator to put live 2FA codes on a page.">
         <GhostButton small label="Set up the authenticator" onPress={() => useAuthUi.getState().open('intro')} />
       </SettingRow>
     );
   }
-  const locked = vault.status === 'locked';
+  const locked = status === 'locked';
   const run = () => (locked ? void unlockThenFill() : fill());
   return (
     <View style={{ gap: 10 }}>
