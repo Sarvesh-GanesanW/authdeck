@@ -395,8 +395,10 @@ class Tour {
       const list = [...document.querySelectorAll('[role="tablist"]')].find((e) => e.checkVisibility());
       const from = list.getBoundingClientRect();
       const tabs = [...list.querySelectorAll('[role="tab"]')].map((e) => ({ name: e.textContent, current: e.getAttribute('aria-selected') === 'true', left: e.getBoundingClientRect().left - from.left, right: e.getBoundingClientRect().right - from.right }));
-      // The tinted plate behind the current page: the first thing in the row the pages stand in.
-      const plate = list.querySelector('[role="tab"]').parentElement.firstElementChild.getBoundingClientRect();
+      // The tinted plate behind the current page: what comes before the pages in the row they stand in, two ends and a middle.
+      const parts = [];
+      for (let e = list.querySelector('[role="tab"]').parentElement.firstElementChild; e && e.getAttribute('role') !== 'tab'; e = e.nextElementSibling) parts.push(e.getBoundingClientRect());
+      const plate = { left: Math.min(...parts.map((r) => r.left)), right: Math.max(...parts.map((r) => r.right)) };
       const on = list.querySelector('[role="tab"][aria-selected="true"]').getBoundingClientRect();
       const plateOff = Math.max(Math.abs(plate.left - on.left), Math.abs(plate.right - on.right));
       return { cut: tabs.filter((tab) => tab.left < -2 && tab.left + from.left + 2 < from.left && tab.right + from.right > from.left + 2), current: tabs.find((tab) => tab.current), plate: plateOff };
