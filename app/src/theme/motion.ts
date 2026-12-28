@@ -9,6 +9,9 @@
  * - Nothing swings back and forth, and nothing moves for ever while nobody waits for it.
  * - What appears on a page does so by `Appear`, and rows that change places by `Glide` (ui/moves.tsx), never by
  *   Reanimated's `entering` and `layout`: the first can leave a page blank, the second lays out in every frame.
+ * - On Android what moves is drawn at its new place without React hearing of it in every frame (the switch in
+ *   package.json, under "reanimated"). React hears of it about a second after the movement. So never ask with
+ *   `measureInWindow` where something is that has just moved: ask something around it that never moves.
  *
  * On a device set to less motion Reanimated puts everything at its end at once.
  */

@@ -4,7 +4,7 @@
  * nudges it, one that failed shakes it once. In edit mode it has a sign to remove it.
  */
 import { memo, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { type HostInstance, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { sublegend, sublegendIsCode, summary } from '../../lib/describe';
@@ -31,8 +31,8 @@ const BADGE = 22;
 
 export interface KeyHandlers {
   onPress: (index: number) => void;
-  /** `at`: where the mouse asked for it. */
-  onMenu: (index: number, rect: Rect, at?: Point) => void;
+  /** `box`: where the key lies on its page. `at`: where the mouse asked for it. */
+  onMenu: (index: number, box: Rect, at?: Point) => void;
   onRemove: (index: number) => void;
 }
 
@@ -60,9 +60,8 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
   const runState = useLive((s) => s.keyStates[data.id] ?? null);
   const failTick = useLive((s) => s.failTicks[data.id] ?? 0);
   const onScreen = useContext(OnScreen);
-  const ref = useRef<HostInstance>(null);
-  const handlers = useRef<KeyHandlers>(props);
-  handlers.current = props;
+  const now = useRef(props);
+  now.current = props;
 
   const { x: homeX, y: homeY } = slotOrigin(geo, slot);
   useMoveHome(place, homeX, homeY, geo, held);
@@ -80,19 +79,15 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
   const otp = useMemo(() => (data.otp ? otpFaces(data, tone, geo.cellW, geo.cellH) : null), [data, tone, geo.cellW, geo.cellH]);
 
   // Stable, so the memoised Keycap skips re-rendering while other keys shuffle during a drag.
-  const press = useCallback(() => handlers.current.onPress(index), [index]);
-  const openMenu = useCallback(
-    (point?: Point) => {
-      ref.current?.measureInWindow((mx: number, my: number, width: number, height: number) => {
-        handlers.current.onMenu(index, { x: mx, y: my, width, height }, point);
-      });
-    },
-    [index],
-  );
+  const press = useCallback(() => now.current.onPress(index), [index]);
+  const openMenu = useCallback((point?: Point) => {
+    const { index: i, slot: s, geo: g, onMenu } = now.current;
+    onMenu(i, { ...slotOrigin(g, s), width: g.cellW, height: g.cellH }, point);
+  }, []);
   const holdMenu = useCallback(() => openMenu(), [openMenu]);
 
   return (
-    <Animated.View ref={ref} style={[styles.key, { width: geo.cellW, height: geo.cellH }, at]}>
+    <Animated.View style={[styles.key, { width: geo.cellW, height: geo.cellH }, at]}>
       {held ? <Frame strip={MENU_FRAME} /> : null}
       <Keycap
         width={geo.cellW}
@@ -122,7 +117,7 @@ export const DeckKeyView = memo(function DeckKeyView(props: Props) {
         }
         accessibilityHint={editing ? 'Opens the key editor. Hold and drag to move it.' : IN_DECK ? 'The right mouse button shows more options' : 'Hold for more options'}
       />
-      {signs ? <RemoveSign label={data.label || 'key'} geo={geo} style={signs} disabled={!editing} onPress={() => handlers.current.onRemove(index)} /> : null}
+      {signs ? <RemoveSign label={data.label || 'key'} geo={geo} style={signs} disabled={!editing} onPress={() => now.current.onRemove(index)} /> : null}
     </Animated.View>
   );
 });

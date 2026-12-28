@@ -38,7 +38,7 @@ interface Props {
   platform: Platform;
   showSublegend: boolean;
   onKeyPress: (pageId: string, index: number) => void;
-  onKeyMenu: KeyHandlers['onMenu'];
+  onKeyMenu: (pageId: string, ...of: Parameters<KeyHandlers['onMenu']>) => void;
   onKeyRemove: (pageId: string, index: number) => void;
   onSocketPress: (pageId: string, index: number) => void;
   /** An empty spot on a 2FA page was tapped. */
@@ -56,6 +56,7 @@ export const PageGrid = memo(function PageGrid(props: Props) {
   const { onKeyPress, onKeyRemove, onSocketPress, onAddAccount, onKeyMenu } = props;
   const pageId = page.id;
   const onPress = useCallback((i: number) => onKeyPress(pageId, i), [onKeyPress, pageId]);
+  const onMenu = useCallback<KeyHandlers['onMenu']>((...of) => onKeyMenu(pageId, ...of), [onKeyMenu, pageId]);
   const onRemove = useCallback((i: number) => onKeyRemove(pageId, i), [onKeyRemove, pageId]);
   const isOtpPage = !!page.otp;
   // A 2FA page always offers one "Add account" spot, the first empty one; its other empty spots show only while editing.
@@ -101,7 +102,7 @@ export const PageGrid = memo(function PageGrid(props: Props) {
               platform={platform}
               showSublegend={showSublegend}
               onPress={onPress}
-              onMenu={onKeyMenu}
+              onMenu={onMenu}
               onRemove={onRemove}
             />
           ) : null,

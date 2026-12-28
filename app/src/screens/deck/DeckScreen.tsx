@@ -4,7 +4,7 @@
  * removed; holding a key opens a menu. When the computer drops, the keys lose their colours.
  */
 import { Fragment, type RefObject, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
-import { Dimensions, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
+import { Dimensions, type HostInstance, type LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { type SharedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -332,12 +332,16 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     [startAddAccount, guarded],
   );
 
+  // Only the tray is asked where it is: it never moves. Of what has just moved, such as a page that was
+  // swiped, React still believes the old place for a second or so.
+  const tray = useRef<HostInstance>(null);
   const onKeyMenu = useCallback(
-    (i: number, rect: Rect, at?: Point) => {
+    (pageId: string, i: number, box: Rect, at?: Point) => {
       const p = deckRef.current.pages[clampIndex(entryFor(useStore.getState().pageIndex, agentId) ?? 0, deckRef.current.pages.length)];
       const key = p?.slots[i];
-      if (!p || !key) return;
-      setMenu({ pageId: p.id, index: i, rect, at, key });
+      // A key that was held on a page that is just leaving goes with it.
+      if (p?.id !== pageId || !key) return;
+      tray.current?.measureInWindow((x, y) => setMenu({ pageId: p.id, index: i, rect: { ...box, x: x + box.x, y: y + box.y }, at, key }));
     },
     [agentId],
   );
@@ -621,7 +625,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
           {/* Clipped so neighbouring pages never show outside the tray. */}
           <View style={{ flex: 1, overflow: 'hidden' }} onLayout={onPlateLayout}>
             {gridW > 0 && gridH > 0 ? (
-              <View style={{ position: 'absolute', left: trayPad.left, top: trayPad.top, opacity: plateCurrent ? 1 : 0 }}>
+              <View ref={tray} style={{ position: 'absolute', left: trayPad.left, top: trayPad.top, opacity: plateCurrent ? 1 : 0 }}>
                 <Pager
                   count={pages.length}
                   index={index}

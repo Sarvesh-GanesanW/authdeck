@@ -64,6 +64,11 @@
     "test": "tsx --import ../agent/test/setup/ownPipe.ts --test \"test/**/*.test.ts\" && node --test licences.test.mjs"
   },
   "private": true,
+  "reanimated": {
+    "staticFeatureFlags": {
+      "ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS": true
+    }
+  },
   "expo": {
     "autolinking": {
       "android": {
