@@ -75,8 +75,13 @@ const isMark = (cp: number): boolean => rangeOf(loaded().marks, cp) !== null;
 const isPunctuation = (char: string): boolean => rangeOf(loaded().punctuation, char.codePointAt(0)!) !== null;
 const isSpace = (char: string): boolean => /\s/.test(char);
 
+/** Letters, digits and signs from the space to the tilde, which all draw something. */
+const PLAIN = /^[ -~]*$/;
+
 /** `text` without the characters that draw nothing. */
 export function withoutInvisible(text: string): string {
+  // Most names are plain, and for those nobody has to wait for the tables.
+  if (PLAIN.test(text)) return text;
   return Array.from(text)
     .filter((char) => !drawsNothing(char.codePointAt(0)!))
     .join('');

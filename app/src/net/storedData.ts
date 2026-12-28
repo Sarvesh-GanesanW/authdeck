@@ -3,9 +3,9 @@
  * fine when it arrived may come back damaged, or from a build with weaker checks. Each check keeps
  * every good entry and drops only the bad ones, so one bad entry never costs the whole cache.
  */
-import { parseLinkPublicKey } from '../link/keys';
 import type { AppIcon, Platform } from '../protocol';
 import type { Computer, Deck, DeckKey, Page, Slot } from '../state/model';
+import { fromBase64Url } from '../vault/bytes';
 import { isAllowedHost } from './discovery';
 import { LIMITS, isAppIcon, isSafeAgentId } from './messages';
 import { cleanName } from './trust';
@@ -29,11 +29,16 @@ export function checkedIconCache(saved: unknown): Record<string, AppIcon | null>
   return Object.fromEntries(entriesOf(saved).filter((entry): entry is [string, AppIcon | null] => entry[1] === null || isAppIcon(entry[1])));
 }
 
-function isLinkKey(value: unknown): value is string {
+const LINK_KEY_BYTES = 32;
+
+/**
+ * The same rule as parseLinkPublicKey (link/keys.ts). That file comes with all the arithmetic of the link, which a
+ * slow phone needs a tenth of a second to read, and the saved computers are looked at before the first page.
+ */
+export function isLinkKey(value: unknown): value is string {
   if (!isString(value)) return false;
   try {
-    parseLinkPublicKey(value);
-    return true;
+    return fromBase64Url(value).length === LINK_KEY_BYTES;
   } catch {
     return false;
   }

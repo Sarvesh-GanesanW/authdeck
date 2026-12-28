@@ -369,8 +369,14 @@ class VaultEngine {
   private syncRetry: ReturnType<typeof setTimeout> | null = null;
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
   private syncFailures = 0;
-  /** Verified prefixes of each log, so a replay after a sync checks signatures only on new lines. */
-  private readonly verified = new VerifyCache();
+  private lines: VerifyCache | null = null;
+  /**
+   * Verified prefixes of each log, so a replay after a sync checks signatures only on new lines. Made when it is
+   * first needed: all the arithmetic of the vault is read with it, and the first page doesn't have to wait for that.
+   */
+  private get verified(): VerifyCache {
+    return (this.lines ??= new VerifyCache());
+  }
   /** The proofs each state was replayed with (givesSameState). */
   private readonly replayedWith = new WeakMap<VaultState, { forks: readonly ForkProof[]; sealProofs: readonly SealProof[] }>();
   /** States whose seals to this device were all looked at and found right (proveOwnBadSeals). */
