@@ -403,9 +403,9 @@ export function Sheet({
       if (!held.value) return;
       held.value = false;
       if (pull.value <= 0) return;
-      // A finger that rested before it let go throws nothing.
-      const speed = Date.now() - movedAt.value > 90 ? 0 : e.velocityY;
-      const goes = speed > THROW || (pull.value > Math.min(LET_GO, way.value * 0.35) && speed > -200);
+      // A finger that rested before it let go throws nothing, nor does one that the system took away.
+      const speed = e.canceled || Date.now() - movedAt.value > 90 ? 0 : e.velocityY;
+      const goes = !e.canceled && (speed > THROW || (pull.value > Math.min(LET_GO, way.value * 0.35) && speed > -200));
       if (!goes) {
         pull.value = loose(0, speed);
         return;

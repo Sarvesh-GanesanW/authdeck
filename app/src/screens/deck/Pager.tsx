@@ -34,10 +34,11 @@ interface Props {
   index: number;
   /** Continuous position in pages; shared with the page tabs. */
   pos: SharedValue<number>;
-  /** Page the pager is settling on (set by the pager and by goTo). */
+  /** The page it is on or on its way to (set by the pager and by goTo). */
   target: SharedValue<number>;
   width: number;
   height: number;
+  /** A swipe turned to another page. The pager is on its way there already. */
   onIndex: (i: number) => void;
   pageKey: (i: number) => string;
   /** Draws page `i`; `current` is false for the neighbours waiting off-screen. */
@@ -67,8 +68,10 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
     },
     onDeactivate: (e) => {
       'worklet';
+      if (e.canceled) return;
       const v = -e.velocityX / stride;
-      const from = Math.round(start.value);
+      // From the page it was on its way to, so that two quick swipes go two pages far.
+      const from = target.value;
       let to = Math.round(pos.value + v * 0.18);
       to = Math.max(from - 1, Math.min(from + 1, to));
       to = Math.max(0, Math.min(count - 1, to));
@@ -78,10 +81,9 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
     },
     onFinalize: (e) => {
       'worklet';
-      // A cancelled swipe (e.g. a key drag took over) must still come to rest on a page.
-      if (e.canceled && Math.abs(pos.value - Math.round(pos.value)) > 0.001) {
-        pos.value = loose(Math.max(0, Math.min(count - 1, Math.round(pos.value))), 0);
-      }
+      // A finger that only touched it on its way, or a swipe that something else took over (a key that is
+      // dragged), changes nothing about where it goes.
+      if (e.canceled && pos.value !== target.value) pos.value = loose(target.value, 0);
     },
   });
 

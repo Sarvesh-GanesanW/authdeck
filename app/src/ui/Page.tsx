@@ -186,7 +186,7 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
     },
     onDeactivate: (e) => {
       'worklet';
-      const goes = e.velocityX > THROW || (cover.value < 1 - LET_GO && e.velocityX > -200);
+      const goes = !e.canceled && (e.velocityX > THROW || (cover.value < 1 - LET_GO && e.velocityX > -200));
       scheduleOnRN(letGo, goes);
       cover.value = loose(goes ? 0 : 1, -e.velocityX / width, (done) => {
         'worklet';

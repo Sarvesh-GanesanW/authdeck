@@ -107,6 +107,11 @@ export function ToastHost() {
     onDeactivate: (e) => {
       'worklet';
       const sideways = Math.abs(e.translationX) > Math.abs(e.translationY);
+      if (e.canceled) {
+        dragX.value = loose(0, 0);
+        dragY.value = loose(0, 0);
+        return;
+      }
       if (sideways && (Math.abs(e.translationX) > SWIPE_SIDE_DISTANCE || Math.abs(e.velocityX) > SWIPE_VELOCITY)) {
         dragX.value = loose(Math.sign(e.translationX || e.velocityX) * width, e.velocityX);
         scheduleOnRN(dismiss, id);

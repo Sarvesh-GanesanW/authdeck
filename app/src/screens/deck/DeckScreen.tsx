@@ -164,6 +164,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     },
     [agentId, pos, target],
   );
+  const onSwiped = useCallback((i: number) => useStore.getState().setPageIndex(agentId, i), [agentId]);
 
   // Pages removed or reordered elsewhere: keep the stored index and the pager in range.
   useEffect(() => {
@@ -633,7 +634,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
                   target={target}
                   width={gridW}
                   height={gridH}
-                  onIndex={goTo}
+                  onIndex={onSwiped}
                   pageKey={(i) => pages[i]?.id ?? String(i)}
                   renderPage={renderPage}
                 />
