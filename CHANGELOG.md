@@ -3,6 +3,34 @@
 What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
 [authdeck.in/authdeck](https://authdeck.in/authdeck#download).
 
+## 0.7.0
+
+This one is for your phone or tablet. Install it over the version you have; your keys, settings, codes
+and paired devices stay. AuthDeck Agent on your computer stays at 0.6.1.
+
+**Sheets and pages follow your finger.** You can pull a sheet down from anywhere on it, catch it while it
+still moves, and change your mind. The pages of the deck stay closer to your finger. The vault and the
+pairing page slide in over the deck and slide out again. Menus, messages and new keys come and go softly.
+
+**Quicker on older and cheaper phones.** On Android the start picture stays until your deck is drawn, so
+you no longer look at an empty page in between. The app also listens to you much sooner after that.
+Before, it could stand still for some seconds while it checked a vault with many accounts. Swiping
+between pages, unlocking the vault and going through long lists take much less work now. Your keys
+answer quickly while the vault is open too. Before, the app went through the whole vault again every
+time you pressed one.
+
+**Codes run evenly.** The ring beside a code empties without jumps, and a code makes room softly for the
+next one.
+
+**Files on their way.** The line of a file runs on evenly, and its numbers change once a second, so you
+can read them.
+
+**Also better.** You can press two keys at the same time. If you touch the deck right after a swipe, it
+stays on the new page. The key of an account you just added no longer looks pale, and a key that failed
+once no longer flashes again whenever you come back to its page. On Android 15 and later the last word
+of a text no longer goes missing. App lock now holds from the very first moment after the app starts. If
+you turned animations off on your device, everything is in its place at once.
+
 ## 0.6.2
 
 This one is for your phone or tablet. Install it over the version you have; your keys, settings, codes

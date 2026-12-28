@@ -92,7 +92,7 @@ QR codes are now read without Google's reader.
 
 ## Version
 
-0.6.2 (iOS build 13, Android versionCode 13).
+0.7.0 (iOS build 14, Android versionCode 14).
 
 ## Support URL / website, privacy policy and contact
 
