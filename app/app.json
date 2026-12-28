@@ -154,6 +154,7 @@
       "./plugins/withReleaseSigning",
       "./plugins/withHighRefreshRate",
       "./plugins/withHotCode",
+      "./plugins/withWholeLines",
       "./plugins/withAsyncStorageSize",
       "./plugins/withoutPlayServices",
       "./plugins/withoutPrivatePaths"
