@@ -12,7 +12,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import type { AccountView, CodeView, ImportPreview, NewAccount, VaultActions, VaultWarning } from '../contract';
 import type { VaultEntry, VaultHead, VaultReadResult } from '../../protocol';
-import { whenIdle } from '../../lib/idle';
+import { onceShown, whenIdle } from '../../lib/idle';
 import { RequestError } from '../../net/client';
 import { connection } from '../../net/connection';
 import { useLive } from '../../state/live';
@@ -462,7 +462,8 @@ class VaultEngine {
         this.forks = await loadForks(vaultId);
         this.sealProofs = await loadSealProofs(vaultId);
         const logs = await loadLogs(vaultId);
-        // The long part of the replay, in pieces; the replay itself then has nothing left to check.
+        // The long part of the replay, in pieces, once the first page is there; the replay itself then has nothing left to check.
+        await onceShown();
         await checkInSteps(vaultId, logs, this.verified, breaks());
         this.logs = logs;
         this.state = this.replay(vaultId, logs);
