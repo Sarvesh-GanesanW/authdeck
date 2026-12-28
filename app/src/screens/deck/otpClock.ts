@@ -1,69 +1,12 @@
 /**
- * One clock for every 2FA key on screen. It ticks on the second boundary, and it runs only while
- * something on screen subscribes to it: a deck with no visible 2FA keys (or a locked vault) has no
- * timer at all. A key asks it which code it is time for and whether that code runs out, so it draws
- * itself anew twice in a code's life. What moves every second moves on the UI thread (countdown.tsx).
+ * Which code a 2FA key shows, and whether it runs out. A key follows the clock only while it is on screen,
+ * and draws itself anew twice in a code's life. What moves every second moves on the UI thread (countdown.tsx).
  */
-import { useCallback, useSyncExternalStore } from 'react';
-
 import { useVaultPart, vaultActions } from '../../auth/useVault';
+import { useClock } from '../../lib/clock';
 
 /** The ring and the code turn copper this many seconds before the code changes. */
 export const WARN_SECONDS = 5;
-
-const listeners = new Set<() => void>();
-let second = currentSecond();
-let timer: ReturnType<typeof setTimeout> | null = null;
-
-function currentSecond(): number {
-  return Math.floor(Date.now() / 1000);
-}
-
-function scheduleTick(): void {
-  // A few ms past the boundary, so the new second has surely begun when the tick reads it.
-  timer = setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
-}
-
-function tick(): void {
-  second = currentSecond();
-  listeners.forEach((notify) => notify());
-  if (listeners.size > 0) scheduleTick();
-  else timer = null;
-}
-
-function subscribe(notify: () => void): () => void {
-  listeners.add(notify);
-  if (!timer) {
-    // The clock may have been idle: catch up before the first scheduled tick.
-    second = currentSecond();
-    scheduleTick();
-  }
-  return () => {
-    listeners.delete(notify);
-    if (listeners.size === 0 && timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-  };
-}
-
-const noSubscription = () => () => {};
-
-/** What `read` makes of the current second, re-rendering when that changes, while `running`. */
-function useClock(running: boolean, read: (second: number) => number): number {
-  const subscribeIfRunning = useCallback((notify: () => void) => (running ? subscribe(notify) : noSubscription()), [running]);
-  const get = () => read(second);
-  const ticked = useSyncExternalStore(subscribeIfRunning, get, get);
-  // Stopped, the shared value may be stale from the last time the clock ran.
-  return running ? ticked : read(currentSecond());
-}
-
-const itself = (s: number) => s;
-
-/** The current second (Unix time), re-rendering on each new second while `running`. */
-export function useSecond(running: boolean): number {
-  return useClock(running, itself);
-}
 
 export interface KeyTime {
   /** Seconds per code; 0 for a HOTP code, which stays until it is used, and while the vault is shut. */

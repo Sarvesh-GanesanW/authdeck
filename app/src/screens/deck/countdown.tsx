@@ -11,7 +11,6 @@ import { PixelRatio, StyleSheet, Text as RNText, View } from 'react-native';
 import Animated, {
   type SharedValue,
   makeMutable,
-  useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
   useReducedMotion,
@@ -19,7 +18,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnUI } from 'react-native-worklets';
-import Svg, { Circle } from 'react-native-svg';
 
 import type { AccountView } from '../../auth/contract';
 import { useVaultPart } from '../../auth/useVault';
@@ -27,40 +25,69 @@ import type { DeckKey } from '../../state/model';
 import { type FadeStyle, timings } from '../../theme/motion';
 import { fonts } from '../../theme/type';
 import { carry } from '../../ui/layers';
+import { usePageCovered } from '../../ui/Page';
 import { useScreen } from '../../ui/theme';
 import { WARN_SECONDS } from './otpClock';
-import { beatOf, codeShown, secondRows, secondsGone, usedShare } from './otpTime';
+import { beatOf, changes, codeShown, secondRows, secondsGone, untilNext, usedShare } from './otpTime';
 import { PageShown } from './pageSeen';
+import { STEP_MS, useRing } from './ring';
 
 /** The moment every countdown is drawn for, in ms. */
 const beat = makeMutable(0);
-/** The periods of the codes on screen; the clock runs while there are any. */
+/** The periods of the codes on screen. */
 const periods = makeMutable<number[]>([]);
-const running = makeMutable(false);
+const changing = makeMutable(false);
 
-function run(list: number[]) {
+/** One look at the clock. While a code changes it looks again with every picture; otherwise the phone rests until the next step. */
+function look() {
   'worklet';
-  periods.value = list;
-  if (list.length === 0 || running.value) return;
-  running.value = true;
-  const step = () => {
-    if (periods.value.length === 0) {
-      running.value = false;
-      return;
-    }
-    beat.value = beatOf(Date.now(), periods.value);
-    requestAnimationFrame(step);
+  const now = Date.now();
+  beat.value = beatOf(now, periods.value, STEP_MS);
+  if (changing.value || !changes(now, periods.value)) return;
+  changing.value = true;
+  const again = () => {
+    const at = Date.now();
+    beat.value = beatOf(at, periods.value, STEP_MS);
+    if (changes(at, periods.value)) requestAnimationFrame(again);
+    else changing.value = false;
   };
-  step();
+  requestAnimationFrame(again);
 }
 
-/** How many countdowns on screen have which period. */
+/** How many countdowns on screen have which period. The clock runs while there are any. */
 const followed = new Map<number, number>();
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+function wait(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (followed.size === 0) return;
+  timer = setTimeout(
+    () => {
+      scheduleOnUI(look);
+      wait();
+    },
+    // A moment past it, so that it has surely come.
+    untilNext(Date.now(), [...followed.keys()], STEP_MS) + 2,
+  );
+}
+
+function tell(): void {
+  scheduleOnUI(
+    (list: number[]) => {
+      'worklet';
+      periods.value = list;
+      look();
+    },
+    [...followed.keys()],
+  );
+  wait();
+}
 
 function follow(period: number): () => void {
   const before = followed.get(period) ?? 0;
   followed.set(period, before + 1);
-  if (before === 0) scheduleOnUI(run, [...followed.keys()]);
+  if (before === 0) tell();
   return () => {
     const left = (followed.get(period) ?? 1) - 1;
     if (left > 0) {
@@ -68,20 +95,26 @@ function follow(period: number): () => void {
       return;
     }
     followed.delete(period);
-    scheduleOnUI(run, [...followed.keys()]);
+    tell();
   };
 }
 
 /** Keeps the clock going for the codes on a page while that page is on screen. It draws nothing. */
 export function PageClock({ slots }: { slots: readonly (DeckKey | null)[] }) {
-  const seen = useContext(PageShown);
+  const covered = usePageCovered();
+  const seen = useContext(PageShown) && !covered;
   const shown = useVaultPart((v) => (v.status === 'open' ? periodsOf(slots, v.accounts) : ''));
+  useClockFor(seen ? shown : '');
+  return null;
+}
+
+/** Keeps the clock going for codes with these periods: seconds, with a space between them. */
+function useClockFor(shown: string): void {
   useEffect(() => {
-    if (!seen || !shown) return;
+    if (!shown) return;
     const stops = shown.split(' ').map((period) => follow(Number(period)));
     return () => stops.forEach((stop) => stop());
-  }, [seen, shown]);
-  return null;
+  }, [shown]);
 }
 
 /** The periods of the accounts whose codes are on a page, as one word that stays the same while they do. */
@@ -90,10 +123,6 @@ function periodsOf(slots: readonly (DeckKey | null)[], accounts: AccountView[]):
   return [...new Set(accounts.filter((a) => a.period > 0 && ids.has(a.id)).map((a) => a.period))].join(' ');
 }
 
-/** The ring is drawn in a square of 16 and scaled from there, so one movement fits every size. */
-const RING_BOX = 16;
-const RING_R = 7;
-const AROUND = 2 * Math.PI * RING_R;
 /** Height of a row of the seconds at the normal text size, whatever the size of its letters. */
 const ROW = 16;
 
@@ -107,7 +136,7 @@ function useMoves(period: number, open: SharedValue<number> | null) {
   const still = useReducedMotion();
   const { fontScale } = useScreen();
   const row = rowHeight(fontScale);
-  const ring = useAnimatedProps(() => ({ strokeDashoffset: AROUND * usedShare(beat.value, period, still) }));
+  const ring = useRing(beat, period);
   const seconds = useAnimatedStyle(() => ({ transform: [{ translateY: -row * secondsGone(beat.value, period) }] }));
   const code = useAnimatedStyle(() => ({ opacity: (open ? open.value : 1) * codeShown(beat.value, period, still) }));
   return useMemo(() => ({ ring, seconds, code }), [ring, seconds, code]);
@@ -133,7 +162,7 @@ export function CountdownMoves({ pos, children }: { pos: SharedValue<number>; ch
   useAnimatedReaction(
     () => pos.value,
     () => {
-      beat.value = beatOf(Date.now(), periods.value);
+      beat.value = beatOf(Date.now(), periods.value, STEP_MS);
     },
   );
   const usual = useMemo(() => ({ moves, open, opening }), [moves, open, opening]);
@@ -155,34 +184,18 @@ function Own({ period, open, children }: { period: number; open: SharedValue<num
   return children(useMoves(period, open));
 }
 
+/** A code by itself, away from the deck: how it makes room for the next one, and a bar that gets shorter until then. */
+export function useOwnCountdown(period: number) {
+  useClockFor(String(period));
+  const still = useReducedMotion();
+  const { code } = useMoves(period, null);
+  const bar = useAnimatedStyle(() => ({ transform: [{ scaleX: 1 - usedShare(beat.value, period, still) }] }));
+  return { code, bar };
+}
+
 /** Around what appears with the codes when the vault opens. */
 export function Opening({ children }: { children: ReactNode }) {
   return <Animated.View style={useContext(Usual)?.opening}>{children}</Animated.View>;
-}
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-/** A thin ring that is full at first and empties clockwise from the top. */
-export function TimeRing({ ring, size, color, track }: { ring: Moves['ring']; size: number; color: string; track: string }) {
-  const line = ((size >= 14 ? 2 : 1.5) * RING_BOX) / size;
-  const middle = RING_BOX / 2;
-  return (
-    <Svg width={size} height={size} viewBox={`0 0 ${RING_BOX} ${RING_BOX}`} pointerEvents="none">
-      <Circle cx={middle} cy={middle} r={RING_R} fill="none" stroke={track} strokeWidth={line} />
-      <AnimatedCircle
-        cx={middle}
-        cy={middle}
-        r={RING_R}
-        fill="none"
-        stroke={color}
-        strokeWidth={line}
-        strokeDasharray={[AROUND, AROUND]}
-        animatedProps={ring}
-        // From the top, and emptying the way a clock's hand moves.
-        transform={`translate(${RING_BOX} 0) scale(-1 1) rotate(-90 ${middle} ${middle})`}
-      />
-    </Svg>
-  );
 }
 
 /** A longer countdown than this is written anew each second: its numbers don't fit a strip. */
@@ -196,8 +209,10 @@ export function Seconds({ style, period, size, height, color, warn }: { style: M
   const rows = useMemo(() => secondRows(period), [period]);
   const calm = rows.slice(0, -WARN_SECONDS);
   return (
-    <View style={[styles.window, { height: shown }]}>
-      <Animated.View style={[{ marginTop: (shown - row) / 2 }, style]}>
+    // Only for the eye: how many are left is said by what this stands in.
+    <View aria-hidden style={[styles.window, { height: shown }]}>
+      {/* As high as all its rows: a text is never laid out higher than what it stands in. */}
+      <Animated.View style={[{ height: row * rows.length, marginTop: (shown - row) / 2 }, style]}>
         <RNText
           // The rows are as high as `row` says, so they grow with the text size here and not by themselves.
           allowFontScaling={false}

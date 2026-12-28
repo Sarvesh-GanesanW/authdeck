@@ -1,0 +1,10 @@
+{
+  "name": "authdeck-drawing",
+  "version": "0.1.0",
+  "license": "FSL-1.1-MIT",
+  "description": "Signs, the paper with dots and the rings of codes, drawn by Android itself",
+  "main": "index.ts",
+  "author": "AuthDeck",
+  "homepage": "https://github.com/Sarvesh-GanesanW/authdeck",
+  "private": true
+}

@@ -1,21 +1,22 @@
 /** One account up close: its live code, typing it on the computer, renaming and deleting. */
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import type { AccountView } from '../../auth/contract';
-import { useCode, useVault } from '../../auth/useVault';
+import { useVaultPart, vaultActions, vaultNow } from '../../auth/useVault';
+import { useSecond } from '../../lib/clock';
 import { Field, GhostButton, PrimaryButton } from '../../ui/controls';
 import { Well } from '../../ui/Panel';
 import { Sheet } from '../../ui/Sheet';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
+import { useOwnCountdown } from '../deck/countdown';
+import { useKeyCode, useKeyTime } from '../deck/otpClock';
 import { type ConfirmRequest, ConfirmSheet } from '../settings/ConfirmSheet';
 import { unheardNote } from './addFlow';
 import { showDone, showFailure } from './feedback';
 import { accountName, spacedCode } from './format';
-
-/** Codes this close to changing are drawn in the warning colour, so nobody types a stale one. */
-const SECONDS_RUNNING_OUT = 5;
 
 export function AccountSheet({ account, onClose }: { account: AccountView | null; onClose: () => void }) {
   // Keep showing the last account while the sheet animates away.
@@ -30,7 +31,6 @@ export function AccountSheet({ account, onClose }: { account: AccountView | null
 
 function AccountDetail({ account, onDeleted }: { account: AccountView; onDeleted: () => void }) {
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
-  const vault = useVault();
   const name = accountName(account);
 
   const askDelete = () =>
@@ -42,7 +42,7 @@ function AccountDetail({ account, onDeleted }: { account: AccountView; onDeleted
       confirmLabel: 'Delete',
       danger: true,
       onConfirm: () => {
-        vault
+        vaultActions
           .deleteAccount(account.id)
           .then(() => {
             onDeleted();
@@ -71,48 +71,72 @@ function AccountDetail({ account, onDeleted }: { account: AccountView; onDeleted
 }
 
 function LiveCode({ account }: { account: AccountView }) {
-  const cw = useColorway();
-  const { compact } = useScreen();
-  const code = useCode(account.id);
-  const runningOut = !!code && code.period > 0 && code.secondsLeft <= SECONDS_RUNNING_OUT;
-  const countdown = !code ? 'Unlock the vault to see the code.' : code.period === 0 ? 'Stays until you use it.' : `New code in ${code.secondsLeft} s`;
+  const time = useKeyTime(account.id, true);
+  const code = useKeyCode(account.id, time);
   return (
     <Well style={{ padding: 18, gap: 10 }}>
-      <Text
-        selectable
-        accessibilityLabel={code ? `Code ${code.code.split('').join(' ')}` : 'No code'}
-        style={{ fontSize: compact ? 40 : 48, lineHeight: compact ? 48 : 56, letterSpacing: 2, color: runningOut ? cw.warn : cw.text }}
-        weight="medium"
-        variant="mono"
-      >
-        {code ? spacedCode(code.code) : '– – –'}
-      </Text>
-      {code && code.period > 0 ? <CountdownBar fraction={code.secondsLeft / code.period} color={runningOut ? cw.warn : cw.ring} /> : null}
-      <Text variant="caption" tone="dim" accessibilityLiveRegion="polite">
-        {countdown}
-      </Text>
+      {code !== null && time.period > 0 ? (
+        <TimedCode key={time.period} code={code} period={time.period} runsOut={time.runsOut} />
+      ) : (
+        <>
+          <Digits code={code} />
+          <Note>{code === null ? 'Unlock the vault to see the code.' : 'Stays until you use it.'}</Note>
+        </>
+      )}
     </Well>
   );
 }
 
-/** Time left on the code. */
-function CountdownBar({ fraction, color }: { fraction: number; color: string }) {
+/** The code that is valid now and the time it has left. It turns copper before it changes, so nobody types a stale one. */
+function TimedCode({ code, period, runsOut }: { code: string; period: number; runsOut: boolean }) {
   const cw = useColorway();
+  const moves = useOwnCountdown(period);
+  const second = useSecond(true);
   return (
-    <View style={{ height: 4, borderRadius: 2, backgroundColor: cw.sel }}>
-      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`, height: '100%', borderRadius: 2, backgroundColor: color }} />
-    </View>
+    <>
+      <Animated.View style={moves.code}>
+        <Digits code={code} runsOut={runsOut} />
+      </Animated.View>
+      <View style={[styles.bar, { backgroundColor: cw.sel }]}>
+        <Animated.View style={[styles.left, { backgroundColor: runsOut ? cw.warn : cw.ring }, moves.bar]} />
+      </View>
+      <Note>{`New code in ${period - (second % period)} s`}</Note>
+    </>
+  );
+}
+
+function Digits({ code, runsOut }: { code: string | null; runsOut?: boolean }) {
+  const cw = useColorway();
+  const { compact } = useScreen();
+  return (
+    <Text
+      selectable
+      accessibilityLabel={code ? `Code ${code.split('').join(' ')}` : 'No code'}
+      style={{ fontSize: compact ? 40 : 48, lineHeight: compact ? 48 : 56, letterSpacing: 2, color: runsOut ? cw.warn : cw.text }}
+      weight="medium"
+      variant="mono"
+    >
+      {code ? spacedCode(code) : '– – –'}
+    </Text>
+  );
+}
+
+function Note({ children }: { children: string }) {
+  return (
+    <Text variant="caption" tone="dim" accessibilityLiveRegion="polite">
+      {children}
+    </Text>
   );
 }
 
 function TypeOnComputer({ account }: { account: AccountView }) {
-  const vault = useVault();
+  const online = useVaultPart((v) => v.computerOnline);
+  const computer = useVaultPart((v) => v.storage.computerName) ?? 'the computer';
   const [busy, setBusy] = useState(false);
-  const computer = vault.storage.computerName ?? 'the computer';
   const typeCode = async () => {
     setBusy(true);
     try {
-      await vault.typeCode(account.id);
+      await vaultActions.typeCode(account.id);
       showDone(`Typed the ${accountName(account)} code on ${computer}`);
     } catch (e) {
       showFailure(`Could not type the code on ${computer}`, e);
@@ -122,9 +146,9 @@ function TypeOnComputer({ account }: { account: AccountView }) {
   };
   return (
     <View style={{ gap: 8 }}>
-      <PrimaryButton label={`Type on ${computer}`} icon="keyboard" disabled={!vault.computerOnline} busy={busy} onPress={() => void typeCode()} />
+      <PrimaryButton label={`Type on ${computer}`} icon="keyboard" disabled={!online} busy={busy} onPress={() => void typeCode()} />
       <Text variant="caption" tone="dim">
-        {vault.computerOnline
+        {online
           ? 'Types only the digits where the cursor is on the computer.'
           : `${computer} is offline. Read the code from here, or connect it to type the code.`}
       </Text>
@@ -133,7 +157,6 @@ function TypeOnComputer({ account }: { account: AccountView }) {
 }
 
 function RenameForm({ account }: { account: AccountView }) {
-  const vault = useVault();
   const [issuer, setIssuer] = useState(account.issuer);
   const [label, setLabel] = useState(account.label);
   const [busy, setBusy] = useState(false);
@@ -142,14 +165,14 @@ function RenameForm({ account }: { account: AccountView }) {
   const named = !!(issuer.trim() || label.trim());
   // A rename writes the whole record, secret included, under the current key.
   const askThenSave = () => {
-    const unheard = unheardNote(vault.warnings);
+    const unheard = unheardNote(vaultNow().warnings);
     if (!unheard) return void save();
     setConfirm({ title: 'Save anyway?', message: unheard, confirmLabel: 'Save anyway', onConfirm: () => void save() });
   };
   const save = async () => {
     setBusy(true);
     try {
-      await vault.renameAccount(account.id, issuer.trim(), label.trim());
+      await vaultActions.renameAccount(account.id, issuer.trim(), label.trim());
       showDone('Saved the new name');
     } catch (e) {
       showFailure('Could not rename the account', e);
@@ -173,3 +196,8 @@ function RenameForm({ account }: { account: AccountView }) {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bar: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  left: { height: '100%', borderRadius: 2, transformOrigin: 'left' },
+});

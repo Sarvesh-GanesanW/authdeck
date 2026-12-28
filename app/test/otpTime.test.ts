@@ -1,22 +1,36 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { beatOf, codeShown, secondRows, secondsGone, STEP_MS, usedShare } from '../src/screens/deck/otpTime';
+import { beatOf, changes, codeShown, secondRows, secondsGone, untilNext, usedShare } from '../src/screens/deck/otpTime';
 
 /** The first moment of a period of thirty seconds. */
 const START = 1_790_000_010_000;
 const END = START + 30_000;
+/** A step of the ring that a browser draws. */
+const STEP_MS = 250;
 
 describe('the countdown of a code', () => {
   it('stands still between two steps, and moves with every picture around a change', () => {
-    assert.equal(beatOf(START + 10_010, [30]), START + 10_000);
-    assert.equal(beatOf(START + 10_010 + STEP_MS, [30]), START + 10_000 + STEP_MS);
-    for (const now of [END - 200, END - 16, END, END + 17, END + 480]) assert.equal(beatOf(now, [30]), now);
+    assert.equal(beatOf(START + 10_010, [30], STEP_MS), START + 10_000);
+    assert.equal(beatOf(START + 10_010 + STEP_MS, [30], STEP_MS), START + 10_000 + STEP_MS);
+    for (const now of [END - 200, END - 16, END, END + 17, END + 480]) assert.equal(beatOf(now, [30], STEP_MS), now);
     // A code of another length changes at other moments, and those count as well.
-    assert.equal(beatOf(START + 20_010, [30]), START + 20_000);
-    assert.equal(beatOf(START + 20_010, [30, 20]), START + 20_010 - (START + 20_010) % STEP_MS);
+    assert.equal(beatOf(START + 20_010, [30], STEP_MS), START + 20_000);
+    assert.equal(beatOf(START + 20_010, [30, 20], STEP_MS), START + 20_010 - (START + 20_010) % STEP_MS);
     const twenty = Math.ceil(START / 20_000) * 20_000;
-    assert.equal(beatOf(twenty + 33, [30, 20]), twenty + 33);
+    assert.equal(beatOf(twenty + 33, [30, 20], STEP_MS), twenty + 33);
+  });
+
+  it('sleeps until there is something to draw, and wakes before every change', () => {
+    for (const step of [250, 1000]) {
+      for (let now = START; now < END; now += 37) {
+        const next = now + untilNext(now, [30, 60], step);
+        assert.ok(next > now && next - now <= step, `${now - START} ms in`);
+        // Nothing is slept through: until then the picture is the same one.
+        assert.ok(next % step === 0 || changes(next, [30, 60]));
+        if (!changes(now, [30])) assert.ok(next <= END - 250);
+      }
+    }
   });
 
   it('empties the ring evenly and fills it softly for the next code', () => {

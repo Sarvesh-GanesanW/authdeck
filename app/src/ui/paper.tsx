@@ -5,10 +5,10 @@
  *
  * They fill their parent and lie behind its content.
  */
-import { memo, useId } from 'react';
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Svg, { Circle, Defs, Pattern, Rect } from 'react-native-svg';
 
+import { Dots } from './dots';
 import { useColorway } from './theme';
 
 /** Corner radius of everything. */
@@ -83,18 +83,9 @@ const DOT_STEP = 20;
 /** Paper with fine dots, for the places things lie on: the tray of keys, empty screens. */
 export const DottedPaper = memo(function DottedPaper() {
   const cw = useColorway();
-  // Pattern ids are shared by the whole page in a browser, and useId's colons don't work in url(#…).
-  const id = `dots${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: cw.page }]}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <Pattern id={id} width={DOT_STEP} height={DOT_STEP} patternUnits="userSpaceOnUse">
-            <Circle cx={DOT_STEP / 2} cy={DOT_STEP / 2} r={1} fill={cw.dot} />
-          </Pattern>
-        </Defs>
-        <Rect width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
+      <Dots step={DOT_STEP} radius={1} color={cw.dot} />
     </View>
   );
 });

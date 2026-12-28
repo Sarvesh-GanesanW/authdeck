@@ -14,6 +14,7 @@ import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { useVaultPart } from '../../auth/useVault';
+import { useSecond } from '../../lib/clock';
 import { formatOtpCode } from '../../lib/describe';
 import { useScreenReader } from '../../lib/screenReader';
 import type { DeckKey, KeyIcon } from '../../state/model';
@@ -23,10 +24,11 @@ import { Glyph, KeyIconView } from '../../ui/Icon';
 import { keyMetrics } from '../../ui/keySize';
 import { Text } from '../../ui/Text';
 import { useColorway, useScreen } from '../../ui/theme';
-import { MOST_ROWS, Moving, Opening, Seconds, TimeRing } from './countdown';
-import { useKeyCode, useKeyTime, useSecond } from './otpClock';
+import { MOST_ROWS, Moving, Opening, Seconds } from './countdown';
+import { useKeyCode, useKeyTime } from './otpClock';
 import { CODE_TRACKING, codeLineHeight, otpLayout } from './otpLayout';
 import { PageNear } from './pageSeen';
+import { TimeRing } from './ring';
 
 export interface OtpFaceProps {
   accountId: string;
@@ -223,11 +225,11 @@ const Countdown = memo(function Countdown({
       {(moves) =>
         ringOnly ? (
           <View accessible accessibilityLabel={spoken}>
-            <TimeRing ring={moves.ring} size={ringOnly} color={color} track={track} />
+            <TimeRing ring={moves.ring} period={period} size={ringOnly} color={color} track={track} />
           </View>
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 5 : 8 }} accessible accessibilityLabel={spoken}>
-            <TimeRing ring={moves.ring} size={small ? 11 : 16} color={color} track={track} />
+            <TimeRing ring={moves.ring} period={period} size={small ? 11 : 16} color={color} track={track} />
             {strip ? (
               <Seconds style={moves.seconds} period={period} size={size} height={height} color={tone.sub} warn={cw.warn} />
             ) : (

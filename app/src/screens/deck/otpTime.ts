@@ -3,8 +3,8 @@
  * time a ring or a number moves, so a second that passes costs no render at all.
  */
 
-/** While a code stands its ring goes on in steps of this length, each too small to be seen as one. */
-export const STEP_MS = 250;
+/** Around the change of a code everything is drawn in every picture: from this long before it until twice as long after. */
+const CHANGE_MS = 250;
 /** Before a code changes it fades, waits for the next one to be written, and comes back with it. */
 const FADE_OUT_MS = 130;
 const WRITE_MS = 120;
@@ -12,17 +12,30 @@ const FADE_IN_MS = 200;
 /** How long the ring takes to fill for the next code. */
 const FILL_MS = 320;
 
-/**
- * The moment everything is drawn for: every frame around the change of a code, a step otherwise.
- * `periods` are those of the codes on screen, in seconds.
- */
-export function beatOf(now: number, periods: readonly number[]): number {
+/** Whether one of the codes on screen changes about now. `periods` are theirs, in seconds. */
+export function changes(now: number, periods: readonly number[]): boolean {
   'worklet';
   for (const period of periods) {
     const into = now % (period * 1000);
-    if (into < 2 * STEP_MS || into >= period * 1000 - STEP_MS) return now;
+    if (into < 2 * CHANGE_MS || into >= period * 1000 - CHANGE_MS) return true;
   }
-  return now - (now % STEP_MS);
+  return false;
+}
+
+/** The moment everything is drawn for: this one around the change of a code, the last step otherwise. */
+export function beatOf(now: number, periods: readonly number[], step: number): number {
+  'worklet';
+  return changes(now, periods) ? now : now - (now % step);
+}
+
+/** In how many ms there is something to draw next: the next step, or the start of a change. */
+export function untilNext(now: number, periods: readonly number[], step: number): number {
+  let wait = step - (now % step);
+  for (const period of periods) {
+    const start = period * 1000 - CHANGE_MS - (now % (period * 1000));
+    if (start > 0) wait = Math.min(wait, start);
+  }
+  return wait;
 }
 
 /** The share of its time a code has used, 0 to 1. With less motion the ring moves once a second and fills at once. */

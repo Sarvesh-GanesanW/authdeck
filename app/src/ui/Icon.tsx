@@ -4,7 +4,6 @@
  */
 import { Component, memo, type ReactNode, useEffect, useMemo } from 'react';
 import { Image, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import { connection } from '../net/connection';
 import { drawableIcon } from '../net/iconData';
@@ -12,32 +11,13 @@ import { iconCanary, useIconCanary } from '../state/iconCanary';
 import { useLive } from '../state/live';
 import { useStore } from '../state/store';
 import type { KeyIcon } from '../state/model';
+import { Glyph } from './glyph';
 import { Plate } from './paper';
 import { resolveGlyph } from './resolveGlyph';
-import { type GlyphName, SIGNS } from './signs';
+import type { GlyphName } from './signs';
 import { useColorway } from './theme';
 
-export { resolveGlyph, type GlyphName };
-
-/** Line thickness in dp: 1.65 on a 24 dp sign, and only a little more on the large ones of a key. */
-const lineWidth = (size: number) => (size <= 24 ? (1.65 * size) / 24 : 1.65 + (size - 24) * 0.015);
-
-export const Glyph = memo(function Glyph({ name, size = 20, color }: { name: GlyphName; size?: number; color: string }) {
-  return (
-    // Positioned so it paints above plates drawn before it (browsers paint absolutely positioned
-    // layers over unpositioned content).
-    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none" style={{ position: 'relative' }}>
-      <Path
-        d={SIGNS[name]}
-        fill="none"
-        stroke={color}
-        strokeWidth={(Math.max(1.1, lineWidth(size)) * 24) / size}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-});
+export { Glyph, resolveGlyph, type GlyphName };
 
 interface AppIconProps {
   appId: string;
