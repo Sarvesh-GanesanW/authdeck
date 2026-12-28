@@ -3,7 +3,7 @@
  * small sheet with what can be done opens next to it. With a mouse it is a menu like any other program's:
  * small, at the pointer, over the page as it is, and the arrow keys walk through it.
  */
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { type HostInstance, Modal, StyleSheet, View } from 'react-native';
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,17 +69,25 @@ export function ContextMenu({
   const insets = useSafeAreaInsets();
   const [shown, setShown] = useState<{ rect: Rect; at: Point | null } | null>(anchor ? { rect: anchor, at: at ?? null } : null);
   const p = useSharedValue(0);
+  /** It is to be open. It may be closed again before it has set out. */
+  const meant = useSharedValue(false);
+  const open = useRef(false);
+  open.current = anchor !== null;
+  const gone = useCallback(() => {
+    if (!open.current) setShown(null);
+  }, []);
   const list = useRef<HostInstance>(null);
   // On its way out it still shows what it showed. By then it belongs to nothing, and it is given nothing.
   const { preview, items, label } = useLast(anchor ? given : null) ?? given;
 
   useEffect(() => {
+    meant.value = anchor !== null;
     if (anchor) {
       setShown({ rect: anchor, at: at ?? null });
       haptics.lift();
     } else if (shown) {
       p.value = withTiming(0, timings.leave, (done) => {
-        if (done) scheduleOnRN(setShown, null);
+        if (done) scheduleOnRN(gone);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -89,12 +97,13 @@ export function ContextMenu({
     if (!shown) return;
     scheduleOnUI(() => {
       'worklet';
+      if (!meant.value) return;
       p.value = 0;
-      whenDrawn(() => {
+      whenDrawn(meant, () => {
         p.value = withTiming(1, timings.come);
       });
     });
-  }, [shown, p]);
+  }, [shown, p, meant]);
 
   const backdrop = useAnimatedStyle(() => ({ opacity: p.value }));
 

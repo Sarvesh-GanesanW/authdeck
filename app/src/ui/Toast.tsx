@@ -2,7 +2,7 @@
  * Result banner: a slip in the page's opposite colours that comes in from the top.
  * Close it with its × button, or swipe it up or sideways; tap "Show output" for command results.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -52,6 +52,11 @@ export function ToastHost() {
   const reduce = useReducedMotion();
   // The banner on screen. It outlives the store's toast until its exit animation ends.
   const [shown, setShown] = useState<Toast | null>(toast);
+  const wanted = useRef(toast);
+  wanted.current = toast;
+  const gone = useCallback(() => {
+    if (!wanted.current) setShown(null);
+  }, []);
   /** 0 = hidden above the screen, 1 = in place. */
   const presence = useSharedValue(0);
   /** The words of a message that takes the place of another: 0 when they change, then 1. */
@@ -65,7 +70,7 @@ export function ToastHost() {
       inPlace.current = false;
       // Reassigning presence (a new toast) cancels this, so `finished` is false and the new one stays.
       presence.value = withTiming(0, timings.leave, (finished) => {
-        if (finished) scheduleOnRN(setShown, null);
+        if (finished) scheduleOnRN(gone);
       });
       return;
     }
@@ -82,7 +87,7 @@ export function ToastHost() {
     presence.value = withTiming(1, timings.open);
     const t = setTimeout(() => dismiss(toast.id), autoDismissMs(toast));
     return () => clearTimeout(t);
-  }, [toast, dismiss, presence, words, dragX, dragY]);
+  }, [toast, dismiss, gone, presence, words, dragX, dragY]);
 
   const id = shown?.id ?? 0;
   const fromX = useSharedValue(0);

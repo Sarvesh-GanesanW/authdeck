@@ -111,10 +111,18 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
   const [standing] = useState(() => new Standing());
   /** It has set out, or stands. */
   const came = useRef(false);
-  /** A finger threw it out: it is on its way already when `open` turns false. */
+  /** A finger threw it out: it is on its way already when `open` turns false, or out of sight. */
   const thrown = useRef(false);
+  const away = useRef(false);
+  const wentAway = useCallback(() => {
+    away.current = true;
+    onGone();
+  }, [onGone]);
+  /** It is to be open. It may be closed again before it has set out. */
+  const meant = useSharedValue(open);
 
   useEffect(() => {
+    meant.value = open;
     const stands = () => {
       standing.stand();
       setCovered(true);
@@ -127,6 +135,7 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
     };
     if (open) {
       thrown.current = false;
+      away.current = false;
       if (came.current) {
         // On its way out: it turns around where it is.
         scheduleOnUI(comeIn);
@@ -138,27 +147,31 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
         // It is drawn first, out of sight.
         scheduleOnUI(() => {
           'worklet';
-          whenDrawn(comeIn);
+          whenDrawn(meant, comeIn);
         });
       }
       came.current = true;
       return;
     }
     setCovered(false);
-    if (thrown.current) return;
+    if (thrown.current) {
+      if (away.current) onGone();
+      return;
+    }
     Keyboard.dismiss();
     cover.value = withTiming(0, timings.back, (done) => {
       if (done) scheduleOnRN(onGone);
     });
-  }, [open, atOnce, cover, standing, setCovered, onGone]);
+  }, [open, atOnce, cover, meant, standing, setCovered, onGone]);
 
   // Taken away at once, when the app starts over: the page below is there again.
   useEffect(
     () => () => {
+      meant.value = false;
       cover.value = 0;
       setCovered(false);
     },
-    [cover, setCovered],
+    [cover, meant, setCovered],
   );
 
   const hold = useCallback(() => setCovered(false), [setCovered]);
@@ -190,7 +203,7 @@ function Sliding({ open, atOnce, onClose, onGone, children }: { open: boolean; a
       scheduleOnRN(letGo, goes);
       cover.value = loose(goes ? 0 : 1, -e.velocityX / width, (done) => {
         'worklet';
-        if (done && goes) scheduleOnRN(onGone);
+        if (done && goes) scheduleOnRN(wentAway);
       });
     },
   });

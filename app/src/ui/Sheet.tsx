@@ -259,6 +259,8 @@ export function Sheet({
   const movedAt = useSharedValue(0);
   /** Thrown: it goes, and a finger can't catch it any more. The owner hears of it a moment later. */
   const thrown = useSharedValue(false);
+  /** It is to be open. It may be closed again before it has set out. */
+  const meant = useSharedValue(false);
 
   // With edge-to-edge Android doesn't make the window smaller for the keyboard, and neither does an
   // iPhone: the sheet makes room for it itself.
@@ -269,9 +271,13 @@ export function Sheet({
   const came = useRef(false);
   /** It leaves by the finger that threw it, not by the animation for a close button. */
   const left = useRef(false);
+  /** It is out of sight, and may be before its owner has said that it is closed. */
+  const away = useRef(false);
   const [standing] = useState(() => new Standing());
+  const stand = useCallback(() => standing.stand(), [standing]);
 
   const unmount = useCallback(() => {
+    away.current = true;
     if (visibleNow.current) return;
     came.current = false;
     setMounted(false);
@@ -280,28 +286,33 @@ export function Sheet({
   const come = useCallback(() => {
     if (came.current || !visibleNow.current) return;
     came.current = true;
-    const stand = () => standing.stand();
     scheduleOnUI(() => {
       'worklet';
-      whenDrawn(() => {
+      whenDrawn(meant, () => {
         shown.value = withTiming(1, timings.open, () => {
           scheduleOnRN(stand);
         });
       });
     });
-  }, [shown, standing]);
+  }, [shown, meant, stand]);
 
   const comeBack = useCallback(() => {
     left.current = false;
+    away.current = false;
     thrown.value = false;
     pull.value = withTiming(0, timings.open);
   }, [thrown, pull]);
 
   useEffect(() => {
+    meant.value = visible;
     if (visible) {
       if (mounted) {
         // It was on its way out: it turns around where it is.
-        if (came.current) shown.value = withTiming(1, timings.open);
+        if (came.current) {
+          shown.value = withTiming(1, timings.open, () => {
+            scheduleOnRN(stand);
+          });
+        }
         comeBack();
       } else {
         shown.value = 0;
@@ -309,6 +320,7 @@ export function Sheet({
         scrolled.value = 0;
         thrown.value = false;
         left.current = false;
+        away.current = false;
         standing.reset();
         setMounted(true);
       }
@@ -319,7 +331,10 @@ export function Sheet({
     if (!mounted) return;
     // The keyboard goes together with the sheet, not after it.
     if (keyboard.overlap > 0) Keyboard.dismiss();
-    if (left.current) return;
+    if (left.current) {
+      if (away.current) unmount();
+      return;
+    }
     shown.value = withTiming(0, timings.leave, (done) => {
       if (done) scheduleOnRN(unmount);
     });

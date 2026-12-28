@@ -15,7 +15,7 @@
  *
  * On a device set to less motion Reanimated puts everything at its end at once.
  */
-import { Easing, type useAnimatedStyle, withSpring, type WithSpringConfig, type WithTimingConfig } from 'react-native-reanimated';
+import { Easing, type SharedValue, type useAnimatedStyle, withSpring, type WithSpringConfig, type WithTimingConfig } from 'react-native-reanimated';
 
 /** Something small that leaves; a colour, a tick. */
 export const SHORT = 120;
@@ -69,14 +69,17 @@ export function loose(to: number, speed: number, done?: (finished?: boolean) => 
  * Runs `go` once the thread that draws has caught up. What has just been mounted is drawn first, out of
  * sight, so the time that takes isn't cut out of the movement. It waits no longer than a tenth of a second:
  * a phone that is slow with every picture never catches up.
+ *
+ * `meant` says whether it is still to come by then. Whoever sends it away in between sets that to false first,
+ * or it would come after all, with nobody left who takes it away again.
  */
-export function whenDrawn(go: () => void): void {
+export function whenDrawn(meant: SharedValue<boolean>, go: () => void): void {
   'worklet';
   let first = 0;
   let last = 0;
   const look = (now: number) => {
     if (last > 0 && (now - last < 25 || now - first > 100)) {
-      go();
+      if (meant.value) go();
       return;
     }
     if (last === 0) first = now;
