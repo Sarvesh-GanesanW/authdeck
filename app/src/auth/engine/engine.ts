@@ -118,6 +118,8 @@ import {
   heldProblem,
   readWholeFolder,
   restoreStep,
+  sameItems,
+  sameLogs,
   sendRestore,
   sendUpload,
   withOwnHead,
@@ -149,6 +151,8 @@ const BEACON_REFRESH_MS = 60 * 60_000;
 const RESTORE_ATTEMPTS = 3;
 /** Waits before trying a failed sync again while the computer is online. */
 const SYNC_RETRY_MS = [2_000, 5_000, 15_000, 60_000];
+/** How long the snapshot for the screens may wait when something changed that has nothing to do with the vault. */
+const PUBLISH_SOON_MS = 1_000;
 const DEFAULT_VAULT_NAME = 'My vault';
 const UNLOCK_PROMPT = 'Unlock your codes';
 
@@ -207,6 +211,8 @@ const READ_ONLY_REFUSED =
 interface Session {
   device: DeviceKeys;
   vault: OpenVault;
+  /** The state `vault` was opened from. */
+  from: VaultState;
 }
 
 /** Builds one entry from the state as it stands after the entries before it. */
@@ -361,9 +367,14 @@ class VaultEngine {
   private syncRunning: Promise<void> | null = null;
   private syncQueued = false;
   private syncRetry: ReturnType<typeof setTimeout> | null = null;
+  private publishTimer: ReturnType<typeof setTimeout> | null = null;
   private syncFailures = 0;
   /** Verified prefixes of each log, so a replay after a sync checks signatures only on new lines. */
   private readonly verified = new VerifyCache();
+  /** The proofs each state was replayed with (givesSameState). */
+  private readonly replayedWith = new WeakMap<VaultState, { forks: readonly ForkProof[]; sealProofs: readonly SealProof[] }>();
+  /** States whose seals to this device were all looked at and found right (proveOwnBadSeals). */
+  private readonly ownSealsRight = new WeakSet<VaultState>();
   /** True while the restore loop forgets a copy that lost: its attempts and pending record stay (Q2). */
   private keepingAttempts = false;
   /** Set by cancelRestore: the restore search stops before the next vault (nothing signed). */
@@ -394,7 +405,20 @@ class VaultEngine {
   }
 
   private replay(vaultId: string, logs: LocalLogs): VaultState {
-    return replayVault(vaultId, logs, this.replayOptions());
+    const state = replayVault(vaultId, logs, this.replayOptions());
+    this.replayedWith.set(state, { forks: this.forks, sealProofs: this.sealProofs });
+    return state;
+  }
+
+  /** Whether a replay of `logs` with the proofs kept now would only give the state this device has. */
+  private givesSameState(logs: LocalLogs): boolean {
+    const made = this.state && this.replayedWith.get(this.state);
+    return !!made && sameItems(made.forks, this.forks) && sameItems(made.sealProofs, this.sealProofs) && sameLogs(this.logs, logs);
+  }
+
+  /** Another reader of this device's copy (env/app.ts) replays it here, so that no signature the engine knows is checked again. */
+  replayCopy(vaultId: string, logs: LocalLogs, proofs: { forks: readonly ForkProof[]; sealProofs: readonly SealProof[] }): VaultState {
+    return replayVault(vaultId, logs, { ...proofs, cache: this.verified });
   }
 
   // --- Lifecycle --------------------------------------------------------------------------
@@ -407,11 +431,14 @@ class VaultEngine {
       } else if (msg.event.startsWith('vault.join.')) this.joins.handleEvent(msg.event, msg.data);
     });
     let wasOnline = useLive.getState().status === 'online';
-    const offLive = useLive.subscribe((live) => {
+    const offLive = useLive.subscribe((live, before) => {
       const online = live.status === 'online';
       if (online && !wasOnline) this.syncSoon();
       wasOnline = online;
-      this.publish();
+      // The snapshot names the computer and says whether it is there. All else that is live (the light of a key, the
+      // picture of an app, a message) has nothing to do with the vault.
+      if (live.status !== before.status || live.agent?.name !== before.agent?.name) this.publish();
+      else this.publishSoon();
     });
     const appState = AppState.addEventListener('change', (next) => this.onAppState(next));
     return () => {
@@ -421,6 +448,8 @@ class VaultEngine {
       this.joins.dispose();
       this.lock();
       if (this.syncRetry) clearTimeout(this.syncRetry);
+      if (this.publishTimer) clearTimeout(this.publishTimer);
+      this.publishTimer = null;
     };
   }
 
@@ -591,7 +620,14 @@ class VaultEngine {
     return isRemoved(this.state, this.prefs.deviceId);
   }
 
+  /** One snapshot for all that comes within a second, so that it is never far behind in what depends on the time. */
+  private publishSoon(): void {
+    this.publishTimer ??= setTimeout(() => this.publish(), PUBLISH_SOON_MS);
+  }
+
   private publish(): void {
+    if (this.publishTimer) clearTimeout(this.publishTimer);
+    this.publishTimer = null;
     const live = useLive.getState();
     const { warnings, secretsPaused } = this.warnings();
     const next = buildSnapshot({
@@ -747,7 +783,7 @@ class VaultEngine {
     const device = await loadDeviceKeys();
     if (!device) throw new Error("This device's keys are missing from secure storage. Restore the vault with your recovery phrase.");
     if (this.state.members[device.deviceId]?.removed) {
-      this.session = { device, vault: openRemovedVault(this.state, device) };
+      this.session = { device, vault: openRemovedVault(this.state, device), from: this.state };
       this.knownNames = this.session.vault.deviceNames;
       this.touch();
       return;
@@ -761,7 +797,7 @@ class VaultEngine {
       if (own.kind === 'lost') throw new Error(this.lostText(own.message), { cause: err });
       throw err;
     }
-    this.session = { device, vault };
+    this.session = { device, vault, from: this.state };
     this.knownNames = this.session.vault.deviceNames;
     await saveEpochKeys(vaultId, this.session.vault.keys);
     this.touch();
@@ -774,13 +810,17 @@ class VaultEngine {
   private async reopen(): Promise<void> {
     const session = this.session;
     if (!session || !this.state || !this.prefs.vaultId) return;
+    const same = session.from === this.state;
     if (this.isRemoved()) {
-      session.vault = openRemovedVault(this.state, session.device);
+      if (!same) session.vault = openRemovedVault(this.state, session.device);
+      session.from = this.state;
       this.tellRemoved();
       return;
     }
+    if (same) return;
     const epochBefore = session.vault.epoch;
     session.vault = openVault(this.state, session.device);
+    session.from = this.state;
     this.knownNames = session.vault.deviceNames;
     if (session.vault.epoch !== epochBefore) await saveEpochKeys(this.prefs.vaultId, session.vault.keys);
   }
@@ -1027,8 +1067,11 @@ class VaultEngine {
       // Solo: a proof about the recovery phrase only chooses which of its versions counts, so this
       // copy reads the same ones as the computer does (the folder's), never one only it holds.
       if (remoteState.kind === 'solo') this.forks = this.forks.filter((f) => Object.hasOwn(remoteState.members, f.deviceId) || folderForks.some((g) => g.deviceId === f.deviceId && g.seq === f.seq));
-      this.logs = merged.logs;
-      this.state = this.replay(vaultId, merged.logs);
+      // Most reads bring nothing new. The state then stays the very same, and so does all that was made from it: the
+      // open vault, its history, what was found out about its seals.
+      const state = this.givesSameState(merged.logs) ? this.state! : this.replay(vaultId, merged.logs);
+      if (state !== this.state) this.logs = merged.logs;
+      this.state = state;
       this.heads = check.heads;
       this.folderRejections = remoteState.rejected.filter((r) => !r.hash);
       if (!this.restoreRecordsSettled) this.restoreRecordsSettled = await this.settleHeldRestores(vaultId, remoteState);
@@ -1226,10 +1269,11 @@ class VaultEngine {
    */
   private proveOwnBadSeals(vaultId: string): void {
     const session = this.session;
-    if (!session || !this.state || this.isRemoved()) return;
+    if (!session || !this.state || this.isRemoved() || this.ownSealsRight.has(this.state)) return;
     const before = this.sealProofs.length;
     this.keepSealProofs(ownSealProofs(this.state, this.logs, session.device, this.ownSealsChecked));
     if (this.sealProofs.length !== before) this.state = this.replay(vaultId, this.logs);
+    else this.ownSealsRight.add(this.state);
   }
 
   /** Sends the folder the seal proofs it lacks; the computer checks each and refuses one that doesn't hold. */
@@ -1426,7 +1470,7 @@ class VaultEngine {
     if (this.ownHead) await saveOwnHead(vaultId, this.ownHead);
     await this.setPrefs({ vaultId, deviceId: device.deviceId, recoverySavedAt });
     this.keptHeadsLoaded = true;
-    this.session = { device, vault: openVault(this.state, device) };
+    this.session = { device, vault: openVault(this.state, device), from: this.state };
     this.knownNames = this.session.vault.deviceNames;
     await saveEpochKeys(vaultId, this.session.vault.keys);
     this.touch();
@@ -2373,6 +2417,9 @@ class VaultEngine {
 }
 
 const engine = new VaultEngine();
+
+/** A state of the vault from this device's own copy of the logs, as the engine would come to it (VaultEngine.replayCopy). */
+export const replayCopy: VaultEngine['replayCopy'] = (vaultId, logs, proofs) => engine.replayCopy(vaultId, logs, proofs);
 
 /** Starts the engine (native only); returns the function that stops it. */
 export function startVaultEngine(): () => void {

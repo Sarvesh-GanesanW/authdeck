@@ -14,9 +14,9 @@ import { connection } from '../../net/connection';
 import { useLive } from '../../state/live';
 import { cleanJoinName } from '../../vault/approval';
 import { fromBase64Url } from '../../vault/bytes';
-import { replayVault, type VaultState } from '../../vault/replay';
+import type { VaultState } from '../../vault/replay';
 import { loadForks, loadLogs, loadPrefs, loadSealProofs } from '../engine/localCopy';
-import { engineActions } from '../engine/engine';
+import { engineActions, replayCopy } from '../engine/engine';
 import { canUseAppLock, confirmOwner, loadDeviceKeys } from '../engine/secrets';
 import { useEngineVault } from '../engine/store';
 import { EnvEngine } from './engine';
@@ -64,7 +64,7 @@ async function replayedVault(): Promise<VaultState | null> {
   const { vaultId } = await loadPrefs();
   if (!vaultId) return null;
   const [logs, forks, sealProofs] = await Promise.all([loadLogs(vaultId), loadForks(vaultId), loadSealProofs(vaultId)]);
-  return replayVault(vaultId, logs, { forks, sealProofs });
+  return replayCopy(vaultId, logs, { forks, sealProofs });
 }
 
 /** The vault's current recovery identity: public keys only. */

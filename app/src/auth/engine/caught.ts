@@ -11,7 +11,7 @@ import { entryHash, type SignedEntry } from '../../vault/entry';
 import type { Box } from '../../vault/crypto';
 import type { AccountRecord, OpenAccount } from '../../vault/open';
 import type { HistoryItem, VaultState } from '../../vault/replay';
-import { bylines, openRecord, recoveryIds } from './history';
+import { bylines, openRecord, openRecordOnce, recoveryIds, type OpenedRecords } from './history';
 import type { LocalLogs } from './sync';
 
 /** What re-applying a caught change writes. */
@@ -33,6 +33,7 @@ export interface CaughtInput {
   accounts: Record<string, OpenAccount>;
   /** Entry hashes already re-applied or dismissed on this device. */
   handled: ReadonlySet<string>;
+  opened?: OpenedRecords;
 }
 
 /** The signed line behind a history item, only if it is the one the replay saw. */
@@ -106,7 +107,7 @@ function restoreReviewChanges(input: CaughtInput, byline: ReturnType<typeof byli
     if (!body.ok) continue;
     const account = body.body.account;
     const before = records.has(account) ? records.get(account)! : null;
-    records.set(account, entry.kind === 'account.put' ? openRecord(state, input.keys, { account, box: (body.body as unknown as { box: Box }).box, author: entry.author }) : null);
+    records.set(account, entry.kind === 'account.put' ? openRecordOnce(input.opened, item.hash, state, input.keys, { account, box: (body.body as unknown as { box: Box }).box, author: entry.author }) : null);
     if (!removed(item.author)) {
       runs.delete(account);
       continue;

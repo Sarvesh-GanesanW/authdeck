@@ -2,7 +2,7 @@
  * Builds what screens see (VaultSnapshot) from the engine's state. Pure; holds no secrets beyond
  * what it is handed and returns none.
  */
-import type { DeviceView, VaultSnapshot, VaultWarning } from '../contract';
+import type { CaughtChangeView, DeviceView, HistoryItem, VaultSnapshot, VaultWarning, VoidedChangeView } from '../contract';
 import { fromBase64Url } from '../../vault/bytes';
 import type { Rejection } from '../../vault/chain';
 import { keyWords } from '../../vault/crypto';
@@ -13,7 +13,7 @@ import { findBadSeals, judgeSealProof, type BadSeal, type SealProof, type SealVe
 import { sortAccounts, toAccountView } from './accounts';
 import { listCaughtChanges } from './caught';
 import { listVoidedChanges } from './voided';
-import { buildHistory } from './history';
+import { buildHistory, type OpenedRecords } from './history';
 import type { VaultPrefs } from './localCopy';
 import type { LocalLogs } from './sync';
 
@@ -95,52 +95,65 @@ export function deviceViews(
     .sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
 }
 
-/** Last result per replay, so a snapshot rebuilt for the same vault doesn't open every epoch again. */
-const prevKeyCache = new WeakMap<VaultState, { open: OpenVault; warnings: VaultWarning[] }>();
+/**
+ * What was worked out for an open vault, kept while everything it came from is the same. A snapshot is made anew at
+ * every small change, and opening every record again each time kept a slow phone busy for a second. The open vault
+ * itself holds what is kept, so none of it is left once the vault locks.
+ */
+function keptWhileOpen<T>(): (open: OpenVault, from: readonly unknown[], make: () => T) => T {
+  const kept = new WeakMap<OpenVault, { from: readonly unknown[]; made: T }>();
+  return (open, from, make) => {
+    const last = kept.get(open);
+    if (last && from.every((part, i) => part === last.from[i])) return last.made;
+    const made = make();
+    kept.set(open, { from, made });
+    return made;
+  };
+}
+
+const keptHistory = keptWhileOpen<HistoryItem[]>();
+const keptCaught = keptWhileOpen<CaughtChangeView[]>();
+const keptVoided = keptWhileOpen<VoidedChangeView[]>();
+const keptPrevKeys = keptWhileOpen<VaultWarning[]>();
+const keptBadSeals = keptWhileOpen<BadSeal[]>();
 
 /**
  * Key changes whose copy of the previous key doesn't open on this device, which holds both keys:
  * devices that join later can't read older accounts. Names the device that wrote each.
  */
 export function prevKeyWarnings(state: VaultState, open: OpenVault, logs: LocalLogs): VaultWarning[] {
-  const cached = prevKeyCache.get(state);
-  if (cached?.open === open) return cached.warnings;
-  const warnings = prevKeyProblems(state, open.keys, logs).map((problem): VaultWarning => {
-    const writer = open.deviceNames[problem.author] ?? 'Unnamed device';
-    return {
-      id: `prev-key-${problem.hash}`,
-      kind: 'prev-key',
-      text: `${writer} changed the vault key with a copy of the previous key that doesn't open. Devices that join from now on can't read accounts last changed before that. If you don't trust ${writer}, remove it; then change those accounts again so new devices can read them.`,
-      deviceId: problem.author,
-    };
-  });
-  prevKeyCache.set(state, { open, warnings });
-  return warnings;
+  return keptPrevKeys(open, [state], () =>
+    prevKeyProblems(state, open.keys, logs).map((problem): VaultWarning => {
+      const writer = open.deviceNames[problem.author] ?? 'Unnamed device';
+      return {
+        id: `prev-key-${problem.hash}`,
+        kind: 'prev-key',
+        text: `${writer} changed the vault key with a copy of the previous key that doesn't open. Devices that join from now on can't read accounts last changed before that. If you don't trust ${writer}, remove it; then change those accounts again so new devices can read them.`,
+        deviceId: problem.author,
+      };
+    }),
+  );
 }
 
 const NO_SEAL_PROOFS: readonly SealProof[] = [];
 
-/** Last result per replay, like prevKeyCache: judging seals takes a scalar multiplication each. */
-const badSealCache = new WeakMap<VaultState, { open: OpenVault; proofs: readonly SealProof[]; seals: BadSeal[] }>();
-
 /**
  * Bad seals this device knows of: the ones it finds wrong itself, holding their key, and the
  * ones a valid proof shows (made by their recipient, here or on another device). Once each.
+ * Kept while the vault is open: judging seals takes a scalar multiplication each.
  */
 export function knownBadSeals(state: VaultState, open: OpenVault, logs: LocalLogs, proofs: readonly SealProof[], verdicts: SealVerdicts): BadSeal[] {
-  const cached = badSealCache.get(state);
-  if (cached?.open === open && cached.proofs === proofs) return cached.seals;
-  const byId = new Map<string, BadSeal>();
-  for (const seal of findBadSeals(state, logs, open.keys, verdicts)) byId.set(`${seal.hash}:${seal.to}`, seal);
-  for (const proof of proofs) {
-    const id = `${proof.entry}:${proof.to}`;
-    if (byId.has(id)) continue;
-    const judged = judgeSealProof(state, logs, proof);
-    if (judged.ok) byId.set(id, { hash: judged.hash, author: judged.author, seq: judged.seq, to: judged.to, epoch: judged.epoch });
-  }
-  const seals = [...byId.values()];
-  badSealCache.set(state, { open, proofs, seals });
-  return seals;
+  return keptBadSeals(open, [state, proofs], () => {
+    const byId = new Map<string, BadSeal>();
+    for (const seal of findBadSeals(state, logs, open.keys, verdicts)) byId.set(`${seal.hash}:${seal.to}`, seal);
+    for (const proof of proofs) {
+      const id = `${proof.entry}:${proof.to}`;
+      if (byId.has(id)) continue;
+      const judged = judgeSealProof(state, logs, proof);
+      if (judged.ok) byId.set(id, { hash: judged.hash, author: judged.author, seq: judged.seq, to: judged.to, epoch: judged.epoch });
+    }
+    return [...byId.values()];
+  });
 }
 
 /** A bad seal in the change that made the current key: someone in the vault can't read new secrets. */
@@ -178,6 +191,22 @@ export function badSealWarnings(state: VaultState, open: OpenVault, thisDevice: 
   });
 }
 
+/**
+ * What the open vault has open already: the record of every account, under the hash of the change that wrote it. A
+ * counter can stand higher than its change says (openVault), so accounts with one are left out, and so is an account
+ * whose latest change is another than the one this record came from.
+ */
+function recordsInHand(state: VaultState, open: OpenVault): OpenedRecords {
+  const unread = new Set(open.rejected.map((r) => r.hash));
+  const opened: OpenedRecords = new Map();
+  for (const [id, latest] of Object.entries(state.accounts)) {
+    const account = Object.hasOwn(open.accounts, id) ? open.accounts[id]! : null;
+    if (!account || account.record.type === 'hotp' || unread.has(latest.hash)) continue;
+    if (account.author === latest.author && account.time === latest.time) opened.set(latest.hash, account.record);
+  }
+  return opened;
+}
+
 function lastChange(state: VaultState | null): number | null {
   const times = state?.history.filter((h) => h.status === 'applied').map((h) => h.time) ?? [];
   return times.length === 0 ? null : Math.max(...times);
@@ -188,36 +217,46 @@ export function buildSnapshot(input: SnapshotInput): VaultSnapshot {
   const status: VaultSnapshot['status'] = !input.loaded ? 'loading' : !prefs.vaultId ? 'none' : open ? 'open' : 'locked';
   const team = state?.kind === 'team' ? (open?.name ?? 'Team vault') : null;
   const isOpen = status === 'open' && state !== null && open !== null;
+  // Shared by the lists of this one snapshot, so that none of them opens a record another has open.
+  const opened: OpenedRecords = isOpen ? recordsInHand(state, open) : new Map();
   return {
     status,
     name: open?.name ?? '',
     accounts: isOpen ? sortAccounts(Object.values(open.accounts)).map((a) => toAccountView(a, team)) : [],
     devices: isOpen ? deviceViews(state, open, input.thisDevice, input.heardAt, input.forked) : [],
     history: isOpen
-      ? buildHistory({
-          state,
-          keys: open.keys,
-          deviceNames: open.deviceNames,
-          folderRejections: input.folderRejections,
-          unreadable: open.rejected,
-          readAt: input.readAt,
-        })
+      ? keptHistory(open, [state, ...(input.folderRejections.length > 0 ? [input.folderRejections, input.readAt] : [null, null])], () =>
+          buildHistory({
+            state,
+            keys: open.keys,
+            deviceNames: open.deviceNames,
+            folderRejections: input.folderRejections,
+            unreadable: open.rejected,
+            readAt: input.readAt,
+            opened,
+          }),
+        )
       : [],
     // A removed device can't write, so it has nothing to re-apply.
     caughtChanges:
       isOpen && input.removed === null
-        ? listCaughtChanges({
-            state,
-            logs: input.logs,
-            keys: open.keys,
-            deviceNames: open.deviceNames,
-            accounts: open.accounts,
-            handled: input.handledCaught,
-          }).map((c) => c.view)
+        ? keptCaught(open, [state, input.logs, input.handledCaught], () =>
+            listCaughtChanges({
+              state,
+              logs: input.logs,
+              keys: open.keys,
+              deviceNames: open.deviceNames,
+              accounts: open.accounts,
+              handled: input.handledCaught,
+              opened,
+            }).map((c) => c.view),
+          )
         : [],
     // Redone or dismissed voided changes share the caught-changes handled set (ids are entry hashes).
     voidedChanges: isOpen
-      ? listVoidedChanges({ state, logs: input.logs, deviceNames: open.deviceNames, me: input.thisDevice, handled: input.handledCaught })
+      ? keptVoided(open, [state, input.logs, input.thisDevice, input.handledCaught], () =>
+          listVoidedChanges({ state, logs: input.logs, deviceNames: open.deviceNames, me: input.thisDevice, handled: input.handledCaught }),
+        )
       : [],
     chainOk: input.folderRejections.length === 0 && input.rollbackWarning === null,
     rollbackWarning: input.rollbackWarning,

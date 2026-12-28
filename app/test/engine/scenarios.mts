@@ -755,6 +755,34 @@ switch (name) {
     stopAgain();
     break;
   }
+  case 'live-beside-the-vault': {
+    // Keys light up and pictures of apps come in while the vault is open: nobody goes through the vault for that.
+    await setUp();
+    const { useLive } = await import(new URL('../../src/state/live.ts', import.meta.url).href);
+    const { useEngineVault } = await import(new URL('../../src/auth/engine/store.ts', import.meta.url).href);
+    await sleep(1_300);
+    let made = 0;
+    useEngineVault.subscribe(() => made++);
+    const history = view().history;
+    for (let i = 0; i < 20; i++) useLive.setState({ icons: { ...useLive.getState().icons, [`app-${i}`]: null } });
+    useLive.getState().setKeyState('key', 'run');
+    out.atOnce = made;
+    await sleep(1_300);
+    out.later = made;
+    out.sameHistory = history.length > 0 && view().history === history;
+    // A read of the folder that brings nothing new leaves the open vault and all that was made from it.
+    await syncNow(800);
+    out.sameAfterSync = view().history === history;
+    await actions.addAccounts([{ ...ACCOUNT, issuer: 'Second' }]);
+    await syncNow(800);
+    out.newest = [view().history[0].text, view().accounts.length];
+    made = 0;
+    useLive.setState({ status: 'offline' });
+    out.offline = { made, online: view().computerOnline };
+    actions.lock();
+    out.locked = view().history.length;
+    break;
+  }
   default:
     throw new Error(`unknown scenario ${name}`);
 }

@@ -26,7 +26,11 @@ export interface HistoryInput {
   unreadable: Rejection[];
   /** When the folder was last read, the time shown for those. */
   readAt: number;
+  opened?: OpenedRecords;
 }
+
+/** Records opened already, by the hash of the change that wrote them. Only for the length of one piece of work: it holds secrets. */
+export type OpenedRecords = Map<string, AccountRecord | null>;
 
 /** What an applied account.put changed, from the decrypted records before and after. */
 interface AccountChangeNames {
@@ -47,8 +51,17 @@ export function openRecord(state: VaultState, keys: Record<number, Uint8Array>, 
   }
 }
 
+/** openRecord for a change with the hash `hash`, or what it gave before when `opened` has it. */
+export function openRecordOnce(opened: OpenedRecords | undefined, hash: string, state: VaultState, keys: Record<number, Uint8Array>, change: { account: string; box: Box; author: string }): AccountRecord | null {
+  const before = opened?.get(hash);
+  if (before !== undefined) return before;
+  const record = openRecord(state, keys, change);
+  opened?.set(hash, record);
+  return record;
+}
+
 /** Decrypts every applied account change once, so each history line can name its account. */
-function accountNames(state: VaultState, keys: Record<number, Uint8Array>): { puts: Map<string, AccountChangeNames>; deletes: Map<string, string> } {
+function accountNames(state: VaultState, keys: Record<number, Uint8Array>, opened: OpenedRecords | undefined): { puts: Map<string, AccountChangeNames>; deletes: Map<string, string> } {
   const latest = new Map<string, AccountRecord>();
   const puts = new Map<string, AccountChangeNames>();
   const deletes = new Map<string, string>();
@@ -59,7 +72,7 @@ function accountNames(state: VaultState, keys: Record<number, Uint8Array>): { pu
       latest.delete(change.account);
       continue;
     }
-    const record = openRecord(state, keys, change);
+    const record = openRecordOnce(opened, change.hash, state, keys, change);
     if (!record) continue;
     puts.set(change.hash, { title: accountTitle(record), previous, record });
     latest.set(change.account, record);
@@ -137,7 +150,7 @@ export function bylines(state: VaultState, deviceNames: Record<string, string | 
 export function buildHistory(input: HistoryInput): HistoryItem[] {
   const { state, deviceNames } = input;
   const recovery = recoveryIds(state.history);
-  const names = accountNames(state, input.keys);
+  const names = accountNames(state, input.keys, input.opened);
   const deviceName = (id: string | undefined) => own(deviceNames, id) || 'a device';
   const byline = bylines(state, deviceNames, recovery);
   const devicesAdded = new Set<string>();

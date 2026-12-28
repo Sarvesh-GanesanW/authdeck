@@ -166,6 +166,17 @@ export function mergeLogs(local: VaultLogs, localState: VaultState, remote: Vaul
   return { logs, diverged };
 }
 
+/** The same things in the same order. */
+export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a === b || (a.length === b.length && a.every((item, i) => item === b[i]));
+}
+
+/** The same lines of the same devices. */
+export function sameLogs(a: LocalLogs, b: LocalLogs): boolean {
+  const devices = Object.keys(a);
+  return devices.length === Object.keys(b).length && devices.every((id) => Object.hasOwn(b, id) && sameItems(a[id]!, b[id]!));
+}
+
 /** One vault.append: a plain append of new entries, or a repair with its proof. */
 export interface Upload {
   entries: VaultEntry[];

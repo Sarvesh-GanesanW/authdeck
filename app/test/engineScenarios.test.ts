@@ -254,6 +254,17 @@ describe('integration pass 3', () => {
     assert.equal(r.accounts, 1);
   });
 
+  it('lights of keys and pictures of apps cost one snapshot for all of them, a little later; the computer going away shows at once', () => {
+    const r = run('live-beside-the-vault');
+    assert.equal(r.atOnce, 0);
+    assert.equal(r.later, 1);
+    assert.equal(r.sameHistory, true);
+    assert.equal(r.sameAfterSync, true);
+    assert.deepEqual(r.newest, ['Added Second', 2]);
+    assert.deepEqual(r.offline, { made: 1, online: false });
+    assert.equal(r.locked, 0);
+  });
+
   it('concurrent typeCode calls for an HOTP account emit distinct codes and advance the counter once per call', () => {
     const r = run('concurrent-hotp-type');
     assert.deepEqual(r.firstBurst, r.expectedFirst);
