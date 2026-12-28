@@ -2,9 +2,8 @@
  * Mechanical key sounds, respecting the user's setting. The files come from
  * scripts/gen-sounds.mjs. Sound is decoration: if a player fails, the press goes on silently.
  */
-import { type AudioPlayer, createAudioPlayer, setAudioModeAsync } from 'expo-audio';
-
 import { useStore } from '../state/store';
+import { loadVoices, type Voice, voice } from './voices';
 
 const KEY_DOWN = [
   require('../../assets/sounds/key-down-1.wav'),
@@ -18,91 +17,36 @@ const KEY_UP = [
 ];
 const TICK = [require('../../assets/sounds/tick.wav')];
 
-/** Players per sound, so fast presses overlap instead of cutting each other off. */
-const POOL_SIZE = 6;
 const KEY_VOLUME = 0.55;
 const TICK_VOLUME = 0.35;
 
-/** A player in a ring, and whether it's waiting at the start of its sound. */
-interface Slot {
-  player: AudioPlayer;
-  rewound: boolean;
-}
+const keyDown = voice(KEY_DOWN, KEY_VOLUME);
+const keyUp = voice(KEY_UP, KEY_VOLUME);
+const tick = voice(TICK, TICK_VOLUME);
 
-/**
- * A ring of players cycling through a sound's variations. Each player rewinds as soon as
- * it finishes, so a press only has to start it: seeking first (slow on Android's ExoPlayer)
- * would make every click late.
- */
-class Voice {
-  private slots: Slot[] = [];
-  private next = 0;
-
-  constructor(
-    private readonly sources: number[],
-    private readonly volume: number,
-  ) {}
-
-  load() {
-    if (this.slots.length > 0) return;
-    for (let i = 0; i < POOL_SIZE; i++) {
-      const player = createAudioPlayer(this.sources[i % this.sources.length]);
-      player.volume = this.volume;
-      const slot: Slot = { player, rewound: true };
-      player.addListener('playbackStatusUpdate', (status) => {
-        if (!status.didJustFinish) return;
-        // ExoPlayer still wants to play after it ends, so a bare rewind would replay the sound.
-        player.pause();
-        player
-          .seekTo(0)
-          .then(() => {
-            slot.rewound = true;
-          })
-          .catch(() => undefined);
-      });
-      this.slots.push(slot);
-    }
-  }
-
-  play() {
-    const slot = this.slots[this.next];
-    if (!slot) return;
-    this.next = (this.next + 1) % this.slots.length;
-    // A player still sounding (very fast presses) restarts, as it always did.
-    if (!slot.rewound) slot.player.seekTo(0).catch(() => undefined);
-    slot.rewound = false;
-    slot.player.play();
-  }
-}
-
-const voices = {
-  keyDown: new Voice(KEY_DOWN, KEY_VOLUME),
-  keyUp: new Voice(KEY_UP, KEY_VOLUME),
-  tick: new Voice(TICK, TICK_VOLUME),
-};
-
-function play(voice: Voice) {
+function play(sound: Voice) {
   if (!useStore.getState().settings.keySounds) return;
   try {
-    voice.play();
+    sound.play();
   } catch {
     // A broken audio session must never break a key press.
   }
 }
 
 export const sounds = {
-  /** Creates every player up front so the first press isn't late. Call once at startup. */
+  /** Gets the sounds ready before the first press needs one, if the person wants them at all. Call once at startup; it returns how to stop waiting for that. */
   load() {
-    // Mix with the user's music, and stay quiet when the iOS silent switch is on.
-    setAudioModeAsync({ playsInSilentMode: false, interruptionMode: 'mixWithOthers' }).catch(() => undefined);
-    try {
-      Object.values(voices).forEach((v) => v.load());
-    } catch {
-      // Without players every play() is a no-op.
-    }
+    let ready = false;
+    const get = (wanted: boolean) => {
+      if (ready || !wanted) return;
+      ready = true;
+      loadVoices();
+    };
+    get(useStore.getState().settings.keySounds);
+    return useStore.subscribe((s) => get(s.settings.keySounds));
   },
-  keyDown: () => play(voices.keyDown),
-  keyUp: () => play(voices.keyUp),
+  keyDown: () => play(keyDown),
+  keyUp: () => play(keyUp),
   /** Small controls: tabs, buttons, switches. */
-  tick: () => play(voices.tick),
+  tick: () => play(tick),
 };
