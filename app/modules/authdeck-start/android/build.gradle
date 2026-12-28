@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.authdeck'
+version = '0.1.0'
+
+android {
+  namespace "dev.authdeck.start"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // It holds the start picture. The package comes built already, in the version that is installed.
+  implementation "host.exp.exponent:expo.modules.splashscreen:${new groovy.json.JsonSlurper().parse(file('../../../node_modules/expo-splash-screen/package.json')).version}"
+}

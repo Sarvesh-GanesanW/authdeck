@@ -265,8 +265,8 @@ function declaredNative(packageDirs, android) {
   const maven = new Map();
   const pods = new Map();
   const addMaven = (group, artifact, version) => {
-    // React Native's own libraries are the npm package react-native.
-    if (group === 'com.facebook.react') return;
+    // React Native's own libraries are the npm package react-native, those of Expo are its packages from npm.
+    if (group === 'com.facebook.react' || group === 'host.exp.exponent') return;
     const coordinate = `${group}:${artifact}`;
     const versions = maven.get(coordinate) ?? new Set();
     if (version && !/[$+]/.test(version)) versions.add(version);

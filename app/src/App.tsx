@@ -33,9 +33,10 @@ import { launchScreen, useSavedStateLoad } from './state/savedStorage';
 import { resetSavedDecksAndComputers, retryLoad, useStore } from './state/store';
 import { useUi } from './state/ui';
 import { COLORWAYS } from './theme/colorways';
-import { fontAssets } from './theme/type';
+import { fontFiles } from './theme/fontFiles';
 import { useBrowserLook } from './ui/browserLook';
 import { GhostButton, LinkButton, PrimaryButton } from './ui/controls';
+import { FirstPage } from './ui/firstPage';
 import { KeyWords } from './ui/KeyWords';
 import { LayerHost, useCovered } from './ui/layers';
 import { Text } from './ui/Text';
@@ -62,7 +63,7 @@ export default function App() {
 
 function Shell() {
   // A font that fails to load falls back to the system font rather than holding the splash.
-  const [fontsLoaded, fontError] = useFonts(fontAssets);
+  const [fontsLoaded, fontError] = useFonts(fontFiles);
   const screen = launchScreen(fontsLoaded || !!fontError, useSavedStateLoad());
   // The computer deck's sealed storage is damaged: nothing else can work until it is reset.
   const storageDamaged = useDeckStorageDamaged((s) => s.damaged) && deckBridge !== null;
@@ -73,14 +74,19 @@ function Shell() {
         <WindowBar>
           {storageDamaged ? (
             <DeckStorageDamaged bridge={deckBridge!} />
-          ) : screen === 'app' ? (
-            <RecoverFromCrash>
-              <Root />
-            </RecoverFromCrash>
-          ) : screen === 'recovery' ? (
-            <SavedStateRecovery />
-          ) : (
+          ) : screen === 'splash' ? (
             <Splash />
+          ) : (
+            <View style={styles.fill}>
+              {screen === 'recovery' ? (
+                <SavedStateRecovery />
+              ) : (
+                <RecoverFromCrash>
+                  <Root />
+                </RecoverFromCrash>
+              )}
+              <FirstPage />
+            </View>
           )}
         </WindowBar>
       </SafeAreaProvider>

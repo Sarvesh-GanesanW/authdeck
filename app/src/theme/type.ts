@@ -1,17 +1,10 @@
-/** Fonts load from assets/fonts so every weight ships with the app (their licence lies beside them). */
-export const fontAssets = {
-  GeistMono_400Regular: require('../../assets/fonts/GeistMono_400Regular.ttf'),
-  GeistMono_500Medium: require('../../assets/fonts/GeistMono_500Medium.ttf'),
-  Geist_400Regular: require('../../assets/fonts/Geist_400Regular.ttf'),
-  Geist_500Medium: require('../../assets/fonts/Geist_500Medium.ttf'),
-};
-
 export type FontWeight = 'regular' | 'medium';
 
 /**
  * Geist for everything the app says and everything people write; Geist Mono only for what a machine
  * reads or what must line up: codes, PINs, commands, paths, variable names, keys of the keyboard,
- * output. Each weight is a real font file, so nothing is synthetically bolded.
+ * output. Each weight is a real font file in assets/fonts (their licence lies beside them), so nothing is
+ * synthetically bolded.
  */
 export const fonts = {
   mono: { regular: 'GeistMono_400Regular', medium: 'GeistMono_500Medium' },
