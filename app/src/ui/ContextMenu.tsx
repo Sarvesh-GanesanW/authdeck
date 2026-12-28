@@ -18,6 +18,7 @@ import { Glyph, type GlyphName } from './Icon';
 import { ON_WEB, webProps } from './keyboard';
 import { InLayer } from './layers';
 import { Frame, LINE, MENU_FRAME, Plate, Rule } from './paper';
+import { useLast } from './Sheet';
 import { Text } from './Text';
 import { useColorway, useScreen } from './theme';
 
@@ -49,10 +50,8 @@ const MENU_PAD = 4;
 export function ContextMenu({
   anchor,
   at,
-  preview,
-  items,
-  label,
   onClose,
+  ...given
 }: {
   /** Where the item sits on screen (from measureInWindow). Null hides the menu. */
   anchor: Rect | null;
@@ -71,6 +70,8 @@ export function ContextMenu({
   const [shown, setShown] = useState<{ rect: Rect; at: Point | null } | null>(anchor ? { rect: anchor, at: at ?? null } : null);
   const p = useSharedValue(0);
   const list = useRef<HostInstance>(null);
+  // On its way out it still shows what it showed. By then it belongs to nothing, and it is given nothing.
+  const { preview, items, label } = useLast(anchor ? given : null) ?? given;
 
   useEffect(() => {
     if (anchor) {

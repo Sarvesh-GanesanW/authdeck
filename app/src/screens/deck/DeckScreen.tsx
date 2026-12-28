@@ -19,7 +19,7 @@ import { type Deck, type DeckKey, MAX_SLOTS, type Page, newId } from '../../stat
 import { entryFor, needsRepair, useActiveComputer, useActiveDeck, useStore } from '../../state/store';
 import { withAccountKeys } from '../../state/templates';
 import { useUi } from '../../state/ui';
-import { timings } from '../../theme/motion';
+import { LONG, timings } from '../../theme/motion';
 import { IN_DECK } from '../../platform/deviceNoun';
 import { ContextMenu, type MenuItem, type Point, type Rect } from '../../ui/ContextMenu';
 import { useInert, webProps } from '../../ui/keyboard';
@@ -202,7 +202,8 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     setPageOptions(null);
   }, [leaveEditing, stopEditing]);
 
-  // Pairing covers the deck. Whatever was open over it goes, and it isn't being changed any more.
+  // Pairing covers the deck. Whatever was open over it goes down while that page comes, and the deck isn't
+  // being changed any more. What was opened from those sheets goes with them, as soon as they are out of sight.
   const pairing = useUi((s) => s.pairing);
   const [sheetsOf, setSheetsOf] = useState(0);
   useEffect(() => {
@@ -214,7 +215,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
     setPageOptions(null);
     setShowSettings(false);
     setShowComputers(false);
-    setSheetsOf((n) => n + 1);
+    setTimeout(() => setSheetsOf((n) => n + 1), LONG);
   }, [pairing, stopEditing]);
 
   const covered = useAuthUi(vaultIsOpen) || pairing;
@@ -642,7 +643,7 @@ function Deck({ agentId, name, deck }: { agentId: string; name: string; deck: De
         ) : null}
       </View>
 
-      {/* Gone at once, with everything opened from them, when pairing covers the deck. */}
+      {/* Made anew, without anything that was opened from them, when pairing covers the deck. */}
       <Fragment key={sheetsOf}>
         {!wide && lastSelected.current ? (
           <KeyInspectorSheet
