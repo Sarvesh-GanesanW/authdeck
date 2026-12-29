@@ -99,7 +99,8 @@ const A_FIELD = 72;
 
 /**
  * `tallest` is the most a sheet may have, `covered` what the keyboard takes away at the lower edge, `stood` the
- * height of the sheet without the keyboard. `head` is what stands above its body, `foot` what is pinned under it.
+ * height of the sheet without the keyboard. `head` is what stands above its body, `foot` what is pinned under it,
+ * and `bar` the part of the foot that is only kept free for the phone, under which the keyboard reaches as well.
  *
  * `early`: the keyboard is only about to come. An iPhone says so before it moves. Whatever is laid out anew then
  * is seen: the lower part of the body would be gone at once, and empty paper would wait there for the keyboard.
@@ -107,11 +108,11 @@ const A_FIELD = 72;
  * On a small phone that lies on its side there is no room above the keyboard for both what is typed in and the
  * buttons under it. Then the buttons wait behind the keyboard.
  */
-export function sheetRoom({ tallest, covered, stood, head, foot, early }: Record<'tallest' | 'covered' | 'stood' | 'head' | 'foot', number> & { early: boolean }): SheetRoom {
+export function sheetRoom({ tallest, covered, stood, head, foot, bar, early }: Record<'tallest' | 'covered' | 'stood' | 'head' | 'foot' | 'bar', number> & { early: boolean }): SheetRoom {
   if (covered <= 0) return { most: tallest, lift: 0, blank: 0, over: 0, rise: 0, hidden: 0 };
   const room = Math.max(120, tallest - covered);
   const behind = Math.max(0, Math.min(stood, tallest) - room);
   const over = early ? behind : 0;
   const rise = room - head - foot >= A_FIELD ? over : 0;
-  return { most: room + behind, lift: covered - behind, blank: early ? 0 : behind, over, rise, hidden: rise > 0 ? over : Math.max(0, over - foot) };
+  return { most: room + behind, lift: covered - behind, blank: early ? 0 : behind, over, rise, hidden: rise > 0 || foot === 0 ? over : Math.max(0, over + bar - foot) };
 }

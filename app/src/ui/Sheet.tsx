@@ -576,7 +576,7 @@ export function Sheet({
   const headStood = useRef(0);
   const footStood = useRef(0);
   const { most, lift, blank, over, rise, hidden } = bottomSheet
-    ? sheetRoom({ tallest, covered, stood: stood.current, head: headStood.current, foot: footer ? footStood.current : 0, early: EARLY })
+    ? sheetRoom({ tallest, covered, stood: stood.current, head: headStood.current, foot: footer ? footStood.current : 0, bar: insets.bottom, early: EARLY })
     : { most: covered > 0 ? Math.max(120, tallest - covered) : tallest, lift: covered / 2, blank: 0, over: 0, rise: 0, hidden: 0 };
   hiddenNow.current = hidden;
   const lifted = useSharedValue(0);

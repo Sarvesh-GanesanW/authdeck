@@ -111,7 +111,7 @@ describe('the room a sheet makes for the keyboard', () => {
   ];
   const heights = [140, 300, 400, 407, 540.5, 623, 870, 1200];
   // The head of a sheet with a title and a line under it, and two rows of buttons.
-  const parts = { head: 80, foot: 144 };
+  const parts = { head: 80, foot: 144, bar: 0 };
 
   it('ends what can be used right above the keyboard, and keeps the upper edge on the screen', () => {
     for (const phone of phones) {
@@ -141,13 +141,17 @@ describe('the room a sheet makes for the keyboard', () => {
 
   it('leaves the buttons behind the keyboard where a field would have no room beside them', () => {
     // The small iPhone on its side: 161 dp above the keyboard, for a head of 53 and two rows of buttons.
-    const { over, rise, hidden } = sheetRoom({ tallest: 367, covered: 206, stood: 367, head: 53, foot: 144, early: true });
+    const small = { tallest: 367, covered: 206, stood: 367, head: 53, bar: 0, early: true };
+    const { over, rise, hidden } = sheetRoom({ ...small, foot: 144 });
     assert.equal(over, 206);
     assert.equal(rise, 0);
     // The body ends above the buttons: only what is above them is out of sight.
     assert.equal(hidden, 62);
     // Without buttons there is room for the field.
-    assert.equal(sheetRoom({ tallest: 367, covered: 206, stood: 367, head: 53, foot: 0, early: true }).hidden, 206);
+    assert.equal(sheetRoom({ ...small, foot: 0 }).hidden, 206);
+    // The big iPhone on its side, 440 dp high: its keyboard is 225 dp high and covers the 21 of the home bar as well.
+    // The body, which ends at 440 - 153, is out of sight from 440 - 225 on.
+    assert.equal(sheetRoom({ tallest: 432, covered: 204, stood: 432, head: 66, foot: 153, bar: 21, early: true }).hidden, 72);
   });
 
   it('is the whole room while there is no keyboard', () => {
