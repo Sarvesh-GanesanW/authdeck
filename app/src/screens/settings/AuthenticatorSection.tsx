@@ -5,6 +5,7 @@ import { View } from 'react-native';
 
 import { useAuthUi } from '../../auth/ui';
 import { useVault } from '../../auth/useVault';
+import { vaultTitle } from '../../lib/describe';
 import { haptics } from '../../lib/haptics';
 import { Choice, GhostButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
@@ -59,7 +60,7 @@ export function AuthenticatorSection({ onLeave }: { onLeave: () => void }) {
   return (
     <Section title="Authenticator" footer={offline}>
       <Group>
-        <Row label={vault.name} detail={vaultSummary(vault.accounts.length, vault.devices.length, vault.status === 'locked')}>
+        <Row label={vaultTitle(vault.name)} detail={vaultSummary(vault.accounts.length, vault.devices.length, vault.status === 'locked')}>
           <GhostButton small label="Open vault" icon="chevron-right" onPress={() => openSurface('vault')} />
         </Row>
         <Row label="Backup" detail={backupLine(vault.storage)} />

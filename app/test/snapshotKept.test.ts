@@ -6,6 +6,7 @@ import './native';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildHistory } from '../src/auth/engine/history';
+import { vaultTitle } from '../src/lib/describe';
 import { buildSnapshot, type SnapshotInput } from '../src/auth/engine/snapshot';
 import { afterOwnEntry, buildAccountDelete, buildAccountPut, buildDeviceAdd, buildDeviceHello, buildDeviceRemove, newAccountId } from '../src/vault/build';
 import { entryHash } from '../src/vault/entry';
@@ -115,5 +116,8 @@ describe('what a snapshot says about an open vault', () => {
     buildSnapshot(input);
     const locked = buildSnapshot({ ...input, open: null });
     assert.deepEqual([locked.status, locked.accounts, locked.devices, locked.history, locked.caughtChanges, locked.voidedChanges], ['locked', [], [], [], [], []]);
+    // Its name is gone as well. The settings still say what the row is about.
+    assert.equal(vaultTitle(locked.name), 'Vault');
+    assert.equal(vaultTitle(buildSnapshot(input).name), 'Home');
   });
 });

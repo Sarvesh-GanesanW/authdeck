@@ -157,6 +157,11 @@ export function accountName(account: { issuer: string; label: string }): string 
   return account.issuer || account.label || 'Unnamed account';
 }
 
+/** What a vault is called. Its name is encrypted like all that is in it, so there is none to read while it is locked. */
+export function vaultTitle(name: string): string {
+  return name || 'Vault';
+}
+
 /** "locks in 4 min" for the vault's auto-lock, rounded up. The running `second` (Unix time) counts as over: a vault that locks after 5 minutes never says 6. */
 export function locksInText(locksAt: number, second: number): string {
   const minutes = Math.max(1, Math.ceil((locksAt - (second + 1) * 1000) / 60_000));
