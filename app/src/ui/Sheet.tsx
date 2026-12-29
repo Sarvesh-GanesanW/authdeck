@@ -579,9 +579,6 @@ export function Sheet({
     ? sheetRoom({ tallest, covered, stood: stood.current, head: headStood.current, foot: footer ? footStood.current : 0, bar: insets.bottom, early: EARLY })
     : { most: covered > 0 ? Math.max(120, tallest - covered) : tallest, lift: covered / 2, blank: 0, over: 0, rise: 0, hidden: 0 };
   hiddenNow.current = hidden;
-  // The keyboard goes: the sheet keeps its height until it is down, whatever comes into it, so its upper edge goes
-  // only one way.
-  const kept = useStaying(over > 0 ? most : 0, BACK_MS);
   const lifted = useSharedValue(0);
   const carried = useSharedValue(0);
   useEffect(() => {
@@ -652,7 +649,7 @@ export function Sheet({
         bottomSheet
           ? {
               maxHeight: most,
-              height: tall ? most : kept > 0 ? kept : undefined,
+              height: tall || over > 0 ? most : undefined,
               paddingBottom: end + blank,
             }
           : {

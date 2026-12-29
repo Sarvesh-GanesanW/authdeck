@@ -29,6 +29,8 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
   // A vault on this device that is locked: the phrase opens it rather than restoring.
   const [unlocking] = useState(() => vault.status === 'locked');
   const [stage, setStage] = useState<Stage>(() => (deckBridge && !unlocking ? 'move' : 'enter'));
+  /** Said once the keyboard is gone. The words make the sheet higher, and until then it is on its way down. */
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [replacedAt, setReplacedAt] = useState<number | null>(null);
   // The computer doesn't show the restore yet: never called a success.
@@ -48,6 +50,7 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
   const restore = async () => {
     left.current = false;
     setStage('restoring');
+    setReading(false);
     setError(null);
     // It keeps the app busy for a moment. The sheet goes down along with the keyboard first.
     await keyboardGone(Keyboard);
@@ -55,6 +58,7 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
       setStage('enter');
       return;
     }
+    setReading(true);
     try {
       if (unlocking) await vault.unlockWithPhrase(entry.words);
       else {
@@ -164,7 +168,7 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
                 </Notice>
               )}
               {entry.fields}
-              {stage === 'restoring' && !unlocking ? (
+              {stage === 'restoring' && reading && !unlocking ? (
                 <Notice tone="info" icon="hourglass">{`Reading the vault folder on ${computer}, checking its history and adding this device…`}</Notice>
               ) : null}
               {error ? <Notice tone="danger">{error}</Notice> : null}
