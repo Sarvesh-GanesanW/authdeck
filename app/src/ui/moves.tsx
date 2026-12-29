@@ -4,6 +4,7 @@ import { type HostInstance, View, type ViewProps, type ViewStyle } from 'react-n
 import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { reachOf } from '../lib/reach';
 import { timings } from '../theme/motion';
 import { drawsSlowly } from './firstPage';
 import { StandsContext, useStands } from './stands';
@@ -93,7 +94,8 @@ export function Soon({ style, children }: { style?: ViewProps['style']; children
  * jumping there. The list is laid out once; the way is a transform.
  *
  * In the picture in which its place changes the row is put back to where it was (`back`), by the same
- * commit, so nothing is ever seen in the wrong place. From there `gone` takes it to the new one.
+ * commit, so nothing is ever seen in the wrong place. From there `gone` takes it to the new one, and out of
+ * the view around it. So that one reaches as far for touches, and takes none itself.
  */
 export function Glide({ children }: { children: ReactNode }) {
   const place = useRef<HostInstance>(null);
@@ -113,7 +115,7 @@ export function Glide({ children }: { children: ReactNode }) {
   }, [back, gone]);
   const way = useAnimatedStyle(() => ({ transform: [{ translateY: gone.value }] }));
   return (
-    <View ref={place} style={{ transform: [{ translateY: back }] }}>
+    <View ref={place} pointerEvents="box-none" hitSlop={reachOf(-back)} style={{ transform: [{ translateY: back }] }}>
       <Animated.View style={way}>{children}</Animated.View>
     </View>
   );
