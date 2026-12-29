@@ -35,6 +35,15 @@ describe('the look, in the code', () => {
     for (const field of fields) assert.match(field, /keyboardAppearance=\{cw\.dark \? 'dark' : 'light'\}/);
   });
 
+  it('goes to the next field with the key that says so, and keeps the keyboard meanwhile', () => {
+    const fields = files.flatMap((file) => file.text.match(/<(?:TextInput|WordField)\s[^]*?\/>/g) ?? []).filter((field) => /returnKeyType=[^\n]*'next'/.test(field));
+    assert.ok(fields.length >= 2);
+    for (const field of fields) {
+      assert.match(field, /onSubmitEditing=/);
+      assert.match(field, /submitBehavior=\{[^\n]*'submit'/);
+    }
+  });
+
   it('suggests no sparkles', () => {
     const picker = files.find((file) => file.name === 'screens/edit/GlyphPicker.tsx');
     assert.ok(picker);

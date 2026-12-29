@@ -5,8 +5,8 @@
  * dropped with the flow when the surface closes.
  */
 import { deckBridge, device } from '../../platform/device';
-import { type ReactNode, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type TextInputInstance, View } from 'react-native';
 
 import type { SurfaceProps } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
@@ -179,6 +179,7 @@ export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers;
   const [positions] = useState(() => pickCheckPositions());
   const [answers, setAnswers] = useState<string[]>(() => positions.map(() => ''));
   const [focused, setFocused] = useState<number | null>(null);
+  const fields = useRef<(TextInputInstance | null)[]>([]);
   const [wrong, setWrong] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -329,6 +330,12 @@ export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers;
     };
   }
 
+  const focusNext = (i: number) => fields.current[i + 1]?.focus();
+  const pick = (word: string) => {
+    if (focused === null) return;
+    setAnswer(focused, word);
+    focusNext(focused);
+  };
   const complete = answers.every((a) => normalizeWord(a) !== '');
   const suggestions = focused === null ? [] : suggestWords(answers[focused]!);
   return {
@@ -339,7 +346,7 @@ export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers;
       onClose: askClose,
       footer: (
         <View style={{ gap: 14 }}>
-          <Suggestions words={suggestions} onPick={(w) => focused !== null && setAnswer(focused, w)} />
+          <Suggestions words={suggestions} onPick={pick} />
           <PrimaryButton label="Check words" disabled={!complete} busy={busy} onPress={() => void check()} />
         </View>
       ),
@@ -350,6 +357,9 @@ export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers;
             {positions.map((p, i) => (
               <WordField
                 key={p}
+                ref={(el) => {
+                  fields.current[i] = el;
+                }}
                 number={p + 1}
                 flagged={wrong.includes(p)}
                 placeholder={`Word ${p + 1}`}
@@ -357,6 +367,8 @@ export function usePhraseSteps({ steps, onClose, onDone }: { steps: StepNumbers;
                 onChangeText={(t) => setAnswer(i, t)}
                 onFocus={() => setFocused(i)}
                 returnKeyType={i < positions.length - 1 ? 'next' : 'done'}
+                onSubmitEditing={() => focusNext(i)}
+                submitBehavior={i < positions.length - 1 ? 'submit' : 'blurAndSubmit'}
               />
             ))}
           </View>
