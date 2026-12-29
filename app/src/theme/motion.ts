@@ -39,6 +39,8 @@ export const springs = {
   arrive: { duration: 180, dampingRatio: 1 },
   /** A dragged key settling into its place, and the keys that make way for it. */
   settle: { duration: 190, dampingRatio: 0.92 },
+  /** What stands on the keyboard of an iPhone while that comes or goes. It moves as the keyboard does (measured in pictures), a little quicker because it starts a picture later. */
+  keyboard: { mass: 1, stiffness: 730, damping: 54 },
 } satisfies Record<string, WithSpringConfig>;
 
 export const timings = {
