@@ -29,6 +29,12 @@ describe('the look, in the code', () => {
     assert.deepEqual(linesWith(/icon="phone"|'tablet' : 'phone'/), []);
   });
 
+  it('brings the keyboard of an iPhone in the colours of the app', () => {
+    const fields = files.flatMap((file) => file.text.match(/<TextInput\s[^]*?\/>/g) ?? []);
+    assert.ok(fields.length >= 5);
+    for (const field of fields) assert.match(field, /keyboardAppearance=\{cw\.dark \? 'dark' : 'light'\}/);
+  });
+
   it('suggests no sparkles', () => {
     const picker = files.find((file) => file.name === 'screens/edit/GlyphPicker.tsx');
     assert.ok(picker);

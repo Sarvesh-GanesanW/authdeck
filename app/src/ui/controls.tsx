@@ -373,6 +373,7 @@ export function Field({ label, autoFocus = false, focusAgain, ...input }: Omit<T
           ref={field}
           placeholderTextColor={cw.textFaint}
           selectionColor={cw.ring}
+          keyboardAppearance={cw.dark ? 'dark' : 'light'}
           accessibilityLabel={label}
           autoCorrect={false}
           {...input}

@@ -338,6 +338,7 @@ export function PathField({
             placeholder={placeholder}
             placeholderTextColor={cw.textFaint}
             selectionColor={cw.ring}
+            keyboardAppearance={cw.dark ? 'dark' : 'light'}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             accessibilityLabel={label}

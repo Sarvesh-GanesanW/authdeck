@@ -194,6 +194,7 @@ export function WordField({ number, flagged, ref, ...input }: TextInputProps & {
         ref={ref}
         placeholderTextColor={cw.textFaint}
         selectionColor={cw.ring}
+        keyboardAppearance={cw.dark ? 'dark' : 'light'}
         accessibilityLabel={`Word ${number}`}
         autoCapitalize="none"
         autoCorrect={false}

@@ -121,6 +121,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
         placeholder="Search accounts"
         placeholderTextColor={cw.textFaint}
         selectionColor={cw.ring}
+        keyboardAppearance={cw.dark ? 'dark' : 'light'}
         accessibilityLabel="Search accounts"
         autoCorrect={false}
         autoCapitalize="none"
