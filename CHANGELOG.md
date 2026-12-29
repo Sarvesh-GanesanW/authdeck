@@ -6,7 +6,8 @@ What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
 ## 0.7.0
 
 This one is for your phone or tablet. Install it over the version you have; your keys, settings, codes
-and paired devices stay. AuthDeck Agent on your computer stays at 0.6.1.
+and paired devices stay. AuthDeck Agent for Windows, Mac and Linux carries the same number now and works
+as 0.6.1 did, so there is no hurry to install it again.
 
 **Sheets and pages follow your finger.** You can pull a sheet down from anywhere on it, catch it while it
 still moves, and change your mind. The pages of the deck stay closer to your finger, and a slow swipe
