@@ -76,7 +76,8 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
       const v = -speedOf(e.velocityX, follow(trail.value, e.translationX)) / stride;
       // From the page it was on its way to, so that two quick swipes go two pages far.
       const from = target.value;
-      let to = Math.round(pos.value + v * 0.18);
+      // From where the finger is by now: the last bit of its way may not have been drawn yet.
+      let to = Math.round(start.value - e.translationX / stride + v * 0.18);
       to = Math.max(from - 1, Math.min(from + 1, to));
       to = Math.max(0, Math.min(count - 1, to));
       target.value = to;
