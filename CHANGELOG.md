@@ -9,8 +9,9 @@ This one is for your phone or tablet. Install it over the version you have; your
 and paired devices stay. AuthDeck Agent on your computer stays at 0.6.1.
 
 **Sheets and pages follow your finger.** You can pull a sheet down from anywhere on it, catch it while it
-still moves, and change your mind. The pages of the deck stay closer to your finger. The vault and the
-pairing page slide in over the deck and slide out again. Menus, messages and new keys come and go softly.
+still moves, and change your mind. The pages of the deck stay closer to your finger, and a slow swipe
+turns the page as surely as a quick one. The vault and the pairing page slide in over the deck and slide
+out again. Menus, messages and new keys come and go softly.
 
 **Quicker on older and cheaper phones.** On Android the start picture stays until your deck is drawn, so
 you no longer look at an empty page in between. The app also listens to you much sooner after that.

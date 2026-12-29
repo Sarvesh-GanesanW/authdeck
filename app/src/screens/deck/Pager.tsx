@@ -17,6 +17,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { AT_REST, follow, speedOf, type Trail } from '../../lib/finger';
 import { whenIdle } from '../../lib/idle';
 import { loose, rubberBand } from '../../theme/motion';
 import { useInert } from '../../ui/keyboard';
@@ -47,6 +48,7 @@ interface Props {
 
 export function Pager({ count, index, pos, target, width, height, onIndex, pageKey, renderPage }: Props) {
   const start = useSharedValue(0);
+  const trail = useSharedValue<Trail>(AT_REST);
   const stride = width + PAGE_GAP;
 
   const pan = usePanGesture({
@@ -57,9 +59,11 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
       'worklet';
       cancelAnimation(pos);
       start.value = pos.value;
+      trail.value = AT_REST;
     },
     onUpdate: (e) => {
       'worklet';
+      trail.value = follow(trail.value, e.translationX);
       const raw = start.value - e.translationX / stride;
       const last = count - 1;
       if (raw < 0) pos.value = -rubberBand(-raw * stride, stride) / stride;
@@ -69,7 +73,7 @@ export function Pager({ count, index, pos, target, width, height, onIndex, pageK
     onDeactivate: (e) => {
       'worklet';
       if (e.canceled) return;
-      const v = -e.velocityX / stride;
+      const v = -speedOf(e.velocityX, follow(trail.value, e.translationX)) / stride;
       // From the page it was on its way to, so that two quick swipes go two pages far.
       const from = target.value;
       let to = Math.round(pos.value + v * 0.18);

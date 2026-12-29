@@ -37,6 +37,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { AT_REST, follow, speedOf, type Trail } from '../lib/finger';
 import { IN_DECK } from '../platform/deviceNoun';
 import { loose, timings, whenDrawn } from '../theme/motion';
 import { Backdrop } from './Backdrop';
@@ -257,6 +258,7 @@ export function Sheet({
   const from = useSharedValue(0);
   const base = useSharedValue(0);
   const movedAt = useSharedValue(0);
+  const trail = useSharedValue<Trail>(AT_REST);
   /** Thrown: it goes, and a finger can't catch it any more. The owner hears of it a moment later. */
   const thrown = useSharedValue(false);
   /** It is to be open. It may be closed again before it has set out. */
@@ -395,11 +397,13 @@ export function Sheet({
       pull.value = Math.max(0, at);
       from.value = pull.value;
       base.value = e.translationY;
+      trail.value = AT_REST;
       held.value = true;
     },
     onUpdate: (e) => {
       'worklet';
       movedAt.value = Date.now();
+      trail.value = follow(trail.value, e.translationY);
       if (!held.value) return;
       if (!byHead.value && scrolled.value > 0 && pull.value <= 0) {
         // The content still has some way to its top: from there on the sheet follows.
@@ -419,7 +423,8 @@ export function Sheet({
       held.value = false;
       if (pull.value <= 0) return;
       // A finger that rested before it let go throws nothing, nor does one that the system took away.
-      const speed = e.canceled || Date.now() - movedAt.value > 90 ? 0 : e.velocityY;
+      const rested = Date.now() - movedAt.value > 90;
+      const speed = e.canceled || rested ? 0 : speedOf(e.velocityY, follow(trail.value, e.translationY));
       const goes = !e.canceled && (speed > THROW || (pull.value > Math.min(LET_GO, way.value * 0.35) && speed > -200));
       if (!goes) {
         pull.value = loose(0, speed);
