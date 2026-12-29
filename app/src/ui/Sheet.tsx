@@ -11,6 +11,7 @@ import { createContext, type ReactNode, type RefObject, useCallback, useContext,
 import {
   FlatList,
   type FlatListProps,
+  type GestureResponderEvent,
   Keyboard,
   type LayoutChangeEvent,
   Modal,
@@ -44,7 +45,7 @@ import { loose, springs, timings, whenDrawn } from '../theme/motion';
 import { Backdrop } from './Backdrop';
 import { IconButton, TOUCH } from './controls';
 import { ON_WEB, useKeyboardLayer, webProps } from './keyboard';
-import { KeyboardScrollMemory, sheetRoom } from './keyboardScroll';
+import { AROUND_FIELD, KeyboardScrollMemory, scrollToFollow, scrollToShow, sheetRoom, type Span } from './keyboardScroll';
 import { carry, InLayer } from './layers';
 import { PanelFace } from './Panel';
 import { Standing, StandsContext } from './stands';
@@ -150,8 +151,8 @@ interface Held {
   byHead: SharedValue<boolean>;
   /** On Android: what makes the body under the finger scroll, 0 while there is none. */
   scroller: SharedValue<number>;
-  /** On an iPhone: how far the body goes on behind the keyboard, in dp. */
-  over: number;
+  /** On an iPhone: how much of the body is out of sight behind the keyboard, in dp. */
+  hidden: number;
 }
 /** Null where a sheet stays in its place: in a window, and in a browser. */
 const HeldContext = createContext<Held | null>(null);
@@ -162,7 +163,7 @@ const HeldContext = createContext<Held | null>(null);
  * fro, and it would throw its content away in the end; so there its part of the touch is over once the sheet
  * moves (`scroller`). Elsewhere it is put back.
  */
-function useHeldScroll({ pan, pull, scrolled, held, byHead, scroller, over }: Held) {
+function useHeldScroll({ pan, pull, scrolled, held, byHead, scroller, hidden }: Held) {
   const ref = useAnimatedRef<any>();
   /** How far it is scrolled past its own end, over the room there is for the keyboard. */
   const past = useSharedValue(0);
@@ -185,8 +186,9 @@ function useHeldScroll({ pan, pull, scrolled, held, byHead, scroller, over }: He
       if (EARLY) past.value = at - Math.max(0, e.contentSize.height - e.layoutMeasurement.height);
     },
   });
-  // It can be scrolled that much further. The room is there until everything is back in its place, or it would jump.
-  const room = useStaying(over, BACK_MS);
+  // It can be scrolled that much further, and the phone itself brings a field into sight by it. The room is there
+  // until everything is back in its place, or it would jump.
+  const room = useStaying(hidden > 0 ? hidden + AROUND_FIELD : 0, BACK_MS);
   return { ref, gesture, onScroll, past, contentInset: room > 0 ? { bottom: room } : undefined };
 }
 
@@ -208,11 +210,11 @@ const AnimatedList = Animated.createAnimatedComponent(FlatList) as unknown as ty
 
 function HeldList<T>({ held, ...props }: FlatListProps<T> & { held: Held }) {
   const { ref, gesture, onScroll, past, contentInset } = useHeldScroll(held);
-  const { over, scrolled } = held;
+  const { hidden, scrolled } = held;
   // The keyboard goes, and the end of the list goes down with it.
   useEffect(() => {
-    if (EARLY && over === 0 && past.value > 0) ref.current?.scrollToOffset({ offset: scrolled.value - past.value, animated: true });
-  }, [over, past, scrolled, ref]);
+    if (EARLY && hidden === 0 && past.value > 0) ref.current?.scrollToOffset({ offset: scrolled.value - past.value, animated: true });
+  }, [hidden, past, scrolled, ref]);
   return (
     <GestureDetector gesture={gesture}>
       <AnimatedList {...props} ref={ref} onScroll={onScroll as never} scrollEventThrottle={16} bounces={false} overScrollMode="never" contentInset={contentInset} />
@@ -475,11 +477,25 @@ export function Sheet({
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollMemory = useRef(new KeyboardScrollMemory());
   /** How much of the body is out of sight behind the keyboard. */
-  const overNow = useRef(0);
+  const hiddenNow = useRef(0);
   /** The keyboard has just come, and the focused field is about to be brought into view for that. */
   const making = useRef(false);
+  /** Where a finger last came down on the body, and how far that was scrolled then. */
+  const touch = useRef({ y: 0, offset: 0 });
+  /** Brings the field that is typed in into sight, above the keyboard. */
+  const showField = useCallback(() => {
+    const offset = scrolled.value;
+    // Android itself looks after the line with the cursor.
+    const touched = EARLY ? touch.current.y + touch.current.offset - offset : undefined;
+    measure(scrollRef.current, TextInput.State.currentlyFocusedInput(), hiddenNow.current, (room, field) => {
+      scrollMemory.current.fieldChanged(field.bottom - field.top);
+      scrollBy(scrollRef.current, offset, scrollToShow(room, field, touched), true);
+    });
+  }, [scrolled]);
   useEffect(() => {
     if (ON_WEB) return;
+    // The phone is being turned: the keyboard is told where it will be, and the sheet does not lie there yet.
+    if (EARLY && keyboard.up && keyboard.overlap === 0) return;
     const back = scrollMemory.current.overlapChanged(keyboard.overlap, scrolled.value);
     // On an iPhone the body goes along with the keyboard. Elsewhere the sheet has to be laid out in less room first.
     const wait = EARLY ? 0 : 80;
@@ -494,19 +510,48 @@ export function Sheet({
     // Bring the focused field into view, above the keyboard.
     const timer = setTimeout(() => {
       making.current = false;
-      scrollFocusedIntoView(scrollRef.current, scrolled.value, overNow.current);
+      showField();
     }, wait);
     return () => clearTimeout(timer);
-  }, [keyboard.overlap, scrolled]);
+  }, [keyboard.overlap, keyboard.up, scrolled, showField]);
   // What is pinned under the body grows when it has words to choose from. That takes room from the body while someone types in it.
   const onBodyLayout = useCallback(
     (e: LayoutChangeEvent) => {
       const lower = scrollMemory.current.heightChanged(e.nativeEvent.layout.height);
-      if (lower && !making.current) scrollFocusedIntoView(scrollRef.current, scrolled.value, overNow.current);
+      if (lower && !making.current) showField();
+    },
+    [showField],
+  );
+  const reveal = useCallback(
+    (target: Measurable | null) => {
+      const offset = scrolled.value;
+      measure(scrollRef.current, target, hiddenNow.current, (room, place) => scrollBy(scrollRef.current, offset, scrollToShow(room, place), true));
     },
     [scrolled],
   );
-  const reveal = useCallback((target: Measurable | null) => scrollIntoSight(scrollRef.current, target, scrolled.value, overNow.current), [scrolled]);
+  const onIphone = useMemo<ScrollViewProps | null>(
+    () =>
+      EARLY
+        ? {
+            onTouchStart: (e: GestureResponderEvent) => {
+              touch.current = { y: e.nativeEvent.pageY, offset: scrolled.value };
+            },
+            // The phone says that the keyboard comes before it says for which field.
+            onFocus: () => {
+              if (visibleNow.current && scrollMemory.current.typing) showField();
+            },
+            // New lines make a field longer. The body goes along, or they would be written behind the keyboard.
+            onContentSizeChange: () => {
+              if (!visibleNow.current || !scrollMemory.current.typing) return;
+              const offset = scrolled.value;
+              measure(scrollRef.current, TextInput.State.currentlyFocusedInput(), hiddenNow.current, (room, field) => {
+                scrollBy(scrollRef.current, offset, scrollToFollow(room, field, scrollMemory.current.fieldChanged(field.bottom - field.top)), false);
+              });
+            },
+          }
+        : null,
+    [scrolled, showField],
+  );
 
   // A phone on its side: less space kept above the sheet and in its header.
   const short = screen.height < SHORT_WINDOW;
@@ -522,28 +567,30 @@ export function Sheet({
   // The keyboard lifts the whole sheet by its transform, as far as there is room above it. What still lies
   // behind the keyboard then stays empty (`blank`). So nothing is laid out anew for a sheet that fits, and the
   // upper edge of a tall one never moves. On an iPhone nothing is laid out anew at all: the body goes on behind
-  // the keyboard, and what is pinned under it is carried up over it (`over`).
+  // the keyboard, and what is pinned under it is carried up over it (`rise`).
   const layerHeight = keyboard.layerHeight || screen.height;
   const tallest = bottomSheet ? layerHeight - insets.top - topGap : Math.min(layerHeight * 0.88, layerHeight - around - above);
   const covered = bottomSheet ? Math.max(0, keyboard.overlap - insets.bottom) : keyboard.overlap;
-  /** Its height without the keyboard. */
+  /** Its height without the keyboard, and what of it stands above and under the body. */
   const stood = useRef(0);
-  const { most, lift, blank, over } = bottomSheet
-    ? sheetRoom({ tallest, covered, stood: stood.current, early: EARLY })
-    : { most: covered > 0 ? Math.max(120, tallest - covered) : tallest, lift: covered / 2, blank: 0, over: 0 };
-  overNow.current = over;
+  const headStood = useRef(0);
+  const footStood = useRef(0);
+  const { most, lift, blank, over, rise, hidden } = bottomSheet
+    ? sheetRoom({ tallest, covered, stood: stood.current, head: headStood.current, foot: footer ? footStood.current : 0, early: EARLY })
+    : { most: covered > 0 ? Math.max(120, tallest - covered) : tallest, lift: covered / 2, blank: 0, over: 0, rise: 0, hidden: 0 };
+  hiddenNow.current = hidden;
   const lifted = useSharedValue(0);
   const carried = useSharedValue(0);
   useEffect(() => {
     if (EARLY) {
       lifted.value = withSpring(-lift, springs.keyboard);
-      carried.value = withSpring(-over, springs.keyboard);
+      carried.value = withSpring(-rise, springs.keyboard);
     } else lifted.value = withTiming(-lift, timings.open);
-  }, [lift, over, lifted, carried]);
+  }, [lift, rise, lifted, carried]);
   const place = useAnimatedStyle(() => ({ transform: [{ translateY: lifted.value }] }));
   const foot = useAnimatedStyle(() => ({ transform: [{ translateY: carried.value }] }));
 
-  const share = useMemo<Held>(() => ({ pan, pull, scrolled, held, byHead, scroller, over }), [pan, pull, scrolled, held, byHead, scroller, over]);
+  const share = useMemo<Held>(() => ({ pan, pull, scrolled, held, byHead, scroller, hidden }), [pan, pull, scrolled, held, byHead, scroller, hidden]);
 
   if (!mounted || coveredBySecureSheet) return null;
 
@@ -556,7 +603,7 @@ export function Sheet({
   };
 
   const header = (
-    <View onLayout={(e) => (head.value = e.nativeEvent.layout.height)} style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
+    <View onLayout={(e) => (head.value = headStood.current = e.nativeEvent.layout.height)} style={[{ paddingTop: bottomSheet ? (short ? 6 : 8) : IN_DECK ? 12 : 18, paddingBottom: IN_DECK ? 10 : 12 }, sides]}>
       {bottomSheet ? (
         <View style={{ alignSelf: 'center', width: 32, height: 3, borderRadius: 1.5, backgroundColor: cw.lineQuiet, marginBottom: short ? 6 : 12 }} />
       ) : null}
@@ -582,6 +629,7 @@ export function Sheet({
     contentContainerStyle: [bodyPad, { paddingTop: 2, paddingBottom: 8, gap: SHEET_GAP }],
     keyboardShouldPersistTaps: 'handled',
     onLayout: ON_WEB ? undefined : onBodyLayout,
+    ...onIphone,
     // A mouse needs to see that there is more, and something to drag.
     showsVerticalScrollIndicator: IN_DECK,
   };
@@ -636,7 +684,11 @@ export function Sheet({
           {content}
         </HeldScroll>
       )}
-      {footer ? <Foot style={[bodyPad, { paddingTop: 16 }, carriedUp]}>{footer}</Foot> : null}
+      {footer ? (
+        <Foot onLayout={carriedUp ? (e) => (footStood.current = e.nativeEvent.layout.height - UNDER) : undefined} style={[bodyPad, { paddingTop: 16 }, carriedUp]}>
+          {footer}
+        </Foot>
+      ) : null}
     </Animated.View>
   );
 
@@ -679,7 +731,7 @@ export function Sheet({
  * the layer's height (the layer fills the app window from its top). Measured rather than assumed,
  * so it is right whether or not the system also resized the window.
  */
-function useKeyboardOverlap(active: boolean): { overlap: number; layerHeight: number; onLayout: (e: LayoutChangeEvent) => void } {
+function useKeyboardOverlap(active: boolean): { up: boolean; overlap: number; layerHeight: number; onLayout: (e: LayoutChangeEvent) => void } {
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const [layerHeight, setLayerHeight] = useState(0);
   useEffect(() => {
@@ -694,7 +746,7 @@ function useKeyboardOverlap(active: boolean): { overlap: number; layerHeight: nu
   }, [active]);
   const onLayout = useCallback((e: LayoutChangeEvent) => setLayerHeight(e.nativeEvent.layout.height), []);
   const overlap = active && keyboardTop !== null && layerHeight > 0 ? Math.max(0, Math.round(layerHeight - keyboardTop)) : 0;
-  return { overlap, layerHeight, onLayout };
+  return { up: keyboardTop !== null, overlap, layerHeight, onLayout };
 }
 
 /** `value`, and when it has become 0 still the last one for `ms`. */
@@ -712,23 +764,17 @@ function useStaying(value: number, ms: number): number {
   return value > 0 ? value : last;
 }
 
-/** Scrolls so the focused text field sits inside the scroll view, with a little room around it. */
-function scrollFocusedIntoView(scroll: ScrollViewInstance | null, offset: number, over: number): void {
-  scrollIntoSight(scroll, TextInput.State.currentlyFocusedInput() ?? null, offset, over);
+/** Finds out where a field stands in the window, and the room for it in the scroll view around it. The last `hidden` dp of that are out of sight. */
+function measure(scroll: ScrollViewInstance | null, field: Measurable | null | undefined, hidden: number, then: (room: Span, field: Span) => void): void {
+  if (!scroll || !field) return;
+  scroll.measureInWindow((_x, top, _width, height) => {
+    if (height <= hidden) return;
+    field.measureInWindow((_fx, y, _fw, h) => then({ top, bottom: top + height - hidden }, { top: y, bottom: y + h }));
+  });
 }
 
-/** Scrolls so `input` sits inside the scroll view, with a little room around it. The last `over` dp of the scroll view are out of sight. */
-function scrollIntoSight(scroll: ScrollViewInstance | null, input: Measurable | null, offset: number, over: number): void {
-  if (!scroll || !input) return;
-  const margin = 16;
-  scroll.measureInWindow((_sx, sy, _sw, height) => {
-    const sh = height - over;
-    input.measureInWindow((_ix, iy, _iw, ih) => {
-      if (sh <= 0) return;
-      if (iy + ih + margin > sy + sh) scroll.scrollTo({ y: offset + iy + ih + margin - (sy + sh), animated: true });
-      else if (iy - margin < sy) scroll.scrollTo({ y: Math.max(0, offset - (sy - iy) - margin), animated: true });
-    });
-  });
+function scrollBy(scroll: ScrollViewInstance | null, offset: number, by: number, animated: boolean): void {
+  if (by !== 0) scroll?.scrollTo({ y: Math.max(0, offset + by), animated });
 }
 
 const styles = StyleSheet.create({
