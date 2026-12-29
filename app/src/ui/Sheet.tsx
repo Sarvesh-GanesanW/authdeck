@@ -476,6 +476,8 @@ export function Sheet({
   const scrollMemory = useRef(new KeyboardScrollMemory());
   /** How much of the body is out of sight behind the keyboard. */
   const overNow = useRef(0);
+  /** The keyboard has just come, and the focused field is about to be brought into view for that. */
+  const making = useRef(false);
   useEffect(() => {
     if (ON_WEB) return;
     const back = scrollMemory.current.overlapChanged(keyboard.overlap, scrolled.value);
@@ -487,11 +489,23 @@ export function Sheet({
       const timer = setTimeout(() => scrollRef.current?.scrollTo({ y: back.restoreTo, animated: true }), wait);
       return () => clearTimeout(timer);
     }
-    if (keyboard.overlap === 0) return;
+    making.current = keyboard.overlap > 0;
+    if (!making.current) return;
     // Bring the focused field into view, above the keyboard.
-    const timer = setTimeout(() => scrollFocusedIntoView(scrollRef.current, scrolled.value, overNow.current), wait);
+    const timer = setTimeout(() => {
+      making.current = false;
+      scrollFocusedIntoView(scrollRef.current, scrolled.value, overNow.current);
+    }, wait);
     return () => clearTimeout(timer);
   }, [keyboard.overlap, scrolled]);
+  // What is pinned under the body grows when it has words to choose from. That takes room from the body while someone types in it.
+  const onBodyLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const lower = scrollMemory.current.heightChanged(e.nativeEvent.layout.height);
+      if (lower && !making.current) scrollFocusedIntoView(scrollRef.current, scrolled.value, overNow.current);
+    },
+    [scrolled],
+  );
   const reveal = useCallback((target: Measurable | null) => scrollIntoSight(scrollRef.current, target, scrolled.value, overNow.current), [scrolled]);
 
   // A phone on its side: less space kept above the sheet and in its header.
@@ -567,6 +581,7 @@ export function Sheet({
     style: [{ flexGrow: tall || over > 0 ? 1 : 0, flexShrink: 1 }, inkGone],
     contentContainerStyle: [bodyPad, { paddingTop: 2, paddingBottom: 8, gap: SHEET_GAP }],
     keyboardShouldPersistTaps: 'handled',
+    onLayout: ON_WEB ? undefined : onBodyLayout,
     // A mouse needs to see that there is more, and something to drag.
     showsVerticalScrollIndicator: IN_DECK,
   };

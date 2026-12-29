@@ -5,6 +5,14 @@
  */
 export class KeyboardScrollMemory {
   private before: number | null = null;
+  private height = 0;
+
+  /** The body is `height` high now. True when it has become lower while someone types: what they type in may be out of sight. */
+  heightChanged(height: number): boolean {
+    const lower = height < this.height - 1;
+    this.height = height;
+    return lower && this.before !== null;
+  }
 
   /** The keyboard covers `overlap` now; `scrollY` is the body's offset at that moment. */
   overlapChanged(overlap: number, scrollY: number): { restoreTo: number } | null {

@@ -28,6 +28,28 @@ describe('a secure sheet’s scroll around the keyboard', () => {
   });
 });
 
+describe('a body that becomes lower while someone types', () => {
+  it('has to bring the field back into view', () => {
+    const memory = new KeyboardScrollMemory();
+    assert.equal(memory.heightChanged(400), false);
+    memory.overlapChanged(300, 0);
+    // A row with words to choose from comes, a second one, and both go again.
+    assert.equal(memory.heightChanged(342), true);
+    assert.equal(memory.heightChanged(288), true);
+    assert.equal(memory.heightChanged(400), false);
+  });
+
+  it('is nothing to care about without the keyboard, nor is a rounded half pixel', () => {
+    const memory = new KeyboardScrollMemory();
+    memory.heightChanged(400);
+    assert.equal(memory.heightChanged(300), false);
+    memory.overlapChanged(300, 0);
+    assert.equal(memory.heightChanged(299.5), false);
+    memory.overlapChanged(0, 0);
+    assert.equal(memory.heightChanged(200), false);
+  });
+});
+
 describe('the room a sheet makes for the keyboard', () => {
   // A small and a big iPhone, with the keyboard of each: what the sheet may have, and what the keyboard takes of it.
   const phones = [
