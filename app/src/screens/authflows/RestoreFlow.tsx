@@ -4,13 +4,14 @@
  * while this device's vault is locked, the same words unlock it instead: for app lock on a device
  * that can no longer prompt (its screen lock was removed), so app lock never locks anyone out.
  */
-import { useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Keyboard, View } from 'react-native';
 
 import type { SurfaceProps } from '../../auth/contract';
 import { useAuthUi } from '../../auth/ui';
 import { useVault } from '../../auth/useVault';
 import { haptics } from '../../lib/haptics';
+import { keyboardGone } from '../../lib/keyboardGone';
 import { vaultFeatures } from '../../vault/features';
 import { GhostButton, PrimaryButton } from '../../ui/controls';
 import { Text } from '../../ui/Text';
@@ -35,9 +36,25 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
   const entry = usePhraseEntry({ editable: stage === 'enter' });
   const ready = entry.ready && (unlocking || vault.computerOnline);
 
+  /** The sheet was closed before the words were looked at. */
+  const left = useRef(false);
+  useEffect(
+    () => () => {
+      left.current = true;
+    },
+    [],
+  );
+
   const restore = async () => {
+    left.current = false;
     setStage('restoring');
     setError(null);
+    // It keeps the app busy for a moment. The sheet goes down along with the keyboard first.
+    await keyboardGone(Keyboard);
+    if (left.current) {
+      setStage('enter');
+      return;
+    }
     try {
       if (unlocking) await vault.unlockWithPhrase(entry.words);
       else {
@@ -69,6 +86,7 @@ export function RestoreFlow({ onClose }: SurfaceProps) {
   const computer = vault.storage.computerName ?? 'your computer';
   // Closing the sheet mid-search stops it between vaults.
   const close = () => {
+    left.current = true;
     if (stage === 'restoring' && !unlocking) vault.cancelRestore();
     onClose();
   };
