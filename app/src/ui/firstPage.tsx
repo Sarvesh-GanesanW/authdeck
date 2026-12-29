@@ -1,4 +1,4 @@
-/** The first page is there. Only Android holds its start picture until then (firstPage.android.tsx). */
+/** The first page is there. A phone holds its start picture until then (firstPage.android.tsx, firstPage.ios.tsx); a window has none. */
 export function FirstPage(): null {
   return null;
 }
