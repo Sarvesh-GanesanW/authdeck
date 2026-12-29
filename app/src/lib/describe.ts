@@ -157,8 +157,8 @@ export function accountName(account: { issuer: string; label: string }): string 
   return account.issuer || account.label || 'Unnamed account';
 }
 
-/** "locks in 4 min" for the vault's auto-lock, rounded up so it never claims more time than is left. */
-export function locksInText(locksAt: number, now: number): string {
-  const minutes = Math.max(1, Math.ceil((locksAt - now) / 60_000));
+/** "locks in 4 min" for the vault's auto-lock, rounded up. The running `second` (Unix time) counts as over: a vault that locks after 5 minutes never says 6. */
+export function locksInText(locksAt: number, second: number): string {
+  const minutes = Math.max(1, Math.ceil((locksAt - (second + 1) * 1000) / 60_000));
   return `locks in ${minutes}\u00a0min`;
 }

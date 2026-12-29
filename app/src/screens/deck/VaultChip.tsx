@@ -73,7 +73,7 @@ function VaultChip({ compact, open, locksAt }: { compact: boolean; open: boolean
   const { width } = useScreen();
   const m = headerMetrics(compact);
   // Asked every second, drawn anew only when the words change.
-  const locksIn = useClock(open && locksAt !== null, (second) => (locksAt === null ? '' : locksInText(locksAt, second * 1000)));
+  const locksIn = useClock(open && locksAt !== null, (second) => (locksAt === null ? '' : locksInText(locksAt, second)));
   const lockText = open && locksIn ? locksIn : null;
   const text = !open ? 'Locked' : chipText(lockText, compact ? 'phone' : width < ROOMY_HEADER_W ? 'short' : 'full');
   const spoken = !open ? 'Vault locked' : lockText ? `Vault open, ${lockText}` : 'Vault open';
