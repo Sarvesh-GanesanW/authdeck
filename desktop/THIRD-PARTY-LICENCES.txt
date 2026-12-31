@@ -80,7 +80,7 @@ Windows installer: NSIS and its plug-ins 3.0.4.1 (Zlib AND bzip2 AND CPL-1.0 WIT
 Windows installer: StdUtils plug-in (LGPL-2.1-or-later)
 Windows installer: UAC plug-in (Zlib)
 Windows installer: WinShell plug-in (Freeware)
-ws 8.23.0 (MIT)
+ws 8.23.4 (MIT)
 zustand 5.1.0 (MIT)
 zxing-wasm (inside barcode-detector) 3.1.7 (MIT)
 
@@ -1569,7 +1569,7 @@ WinShell plug-in for NSIS, written by Anders, who gives it away as freeware.
 https://nsis.sourceforge.io/WinShell_plug-in
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-ws 8.23.0 (MIT)
+ws 8.23.4 (MIT)
 
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
 Copyright (c) 2013 Arnout Kazemier and contributors
