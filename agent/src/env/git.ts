@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { EnvCommit } from '../protocol';
+import { findGit } from '../safeGit';
 
 const GIT_TIMEOUT_MS = 10_000;
 /** History, file contents and blame of one set file stay well under this. */
@@ -72,8 +73,10 @@ function withSettings(env: NodeJS.ProcessEnv, settings: readonly GitSetting[]): 
 /** Runs git in `cwd`. Resolves with its exit code; rejects only when git can't be started. */
 export function runGit(cwd: string, args: readonly string[], input?: string, timeoutMs: number = GIT_TIMEOUT_MS, settings: readonly GitSetting[] = []): Promise<GitRun> {
   return new Promise((resolve, reject) => {
+    const git = findGit(cwd);
+    if (!git) return reject(new GitUnavailable('ENOENT'));
     const child = execFile(
-      'git',
+      git,
       [...SAFE_CONFIG, ...args],
       { cwd, encoding: 'buffer', env: withSettings(gitEnv(), settings), timeout: timeoutMs, maxBuffer: GIT_MAX_OUTPUT_BYTES, windowsHide: true, shell: false },
       (err, stdout) => {

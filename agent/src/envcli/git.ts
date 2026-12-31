@@ -15,6 +15,7 @@ import {
   ENV_MERGE_DRIVER_COMMAND,
   ENV_SET_NAME_PATTERN,
 } from '../envcore/types';
+import { findGit } from '../safeGit';
 import { EnvCliFailure } from './failure';
 import { groundworkName, projectAt, type Place } from './place';
 
@@ -28,7 +29,9 @@ interface GitOutcome {
 
 function git(cwd: string, args: string[]): Promise<GitOutcome> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, encoding: 'utf8', windowsHide: true }, (err, stdout) => {
+    const program = findGit(cwd);
+    if (!program) return reject(new EnvCliFailure({ code: 'failed', detail: 'Could not run git (ENOENT). Install git, or put it on the PATH.' }));
+    execFile(program, args, { cwd, encoding: 'utf8', windowsHide: true }, (err, stdout) => {
       if (!err) return resolve({ code: 0, stdout });
       const code = (err as { code?: unknown }).code;
       if (typeof code === 'number') return resolve({ code, stdout });
