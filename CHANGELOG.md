@@ -1,7 +1,16 @@
 # Changes
 
-What is new in each version of AuthDeck and AuthDeck Agent. Downloads are on
-[authdeck.in/authdeck](https://authdeck.in/authdeck#download).
+What is new in each version of AuthDeck and AuthDeck Agent. AuthDeck Agent is on
+[GitHub](https://github.com/Sarvesh-GanesanW/authdeck/releases).
+
+## AuthDeck Agent 0.7.1
+
+This one is for your computer and closes two security holes. Please install it over the version you have.
+Your keys, settings and paired devices stay, and the app on your phone or tablet stays as it is.
+
+- Somebody in the same network could bring the agent's connection to your phone to a stop from outside.
+- On Windows, a program named git that lay inside a project folder could be started instead of the real
+  one. Now only the git on your PATH is used.
 
 ## 0.7.0
 

@@ -98,7 +98,7 @@ On Windows, a program in the current folder needs `.\` in front (`authdeck env r
 
 ### On your computer
 
-Download AuthDeck Agent from [authdeck.in/authdeck](https://authdeck.in/authdeck#download), which also lists each file's SHA-256:
+Download AuthDeck Agent from its [releases on GitHub](https://github.com/Sarvesh-GanesanW/authdeck/releases), which also list each file's SHA-256:
 
 | System | File |
 | --- | --- |
